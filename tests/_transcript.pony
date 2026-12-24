@@ -5,6 +5,7 @@ class \nodoc\ _Transcript
   """
   let _limit: USize
   embed _bytes: String ref = String
+  var _lines: USize = 0
   var _overflow: Bool = false
 
   new create(limit: USize = 4096) =>
@@ -14,6 +15,21 @@ class \nodoc\ _Transcript
     let available = _limit - _bytes.size()
     if data.size() > available then _overflow = true end
     _bytes.append(data, 0, available)
+
+  fun ref startup(data: ByteSeq): (String | None) =>
+    """
+    Publish the prefix when either of the first two lines completes.
+    A worker can announce its address and readiness separately.
+    """
+    let offset = _bytes.size()
+    append(data)
+    if _lines < 2 then
+      let lines = _bytes.count("\n", offset.isize())
+      if lines > 0 then
+        _lines = _lines + lines
+        return string()
+      end
+    end
 
   fun starts_with(prefix: String): Bool => _bytes.at(prefix)
 

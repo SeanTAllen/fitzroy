@@ -27,4 +27,4 @@ jobs:
           CONFIG: ${{ matrix.config }}
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src "$IMAGE" \
-            sh -ec 'corral fetch && make lint test config="$1"' sh "$CONFIG"
+            sh -ec 'apk add --no-cache openssl-dev && corral fetch && make lint test config="$1"' sh "$CONFIG"

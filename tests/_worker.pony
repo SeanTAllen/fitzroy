@@ -67,7 +67,8 @@ actor \nodoc\ _Worker
     _deadline = next
     _timers(consume next)
 
-  be ready() =>
+  be output(prefix: String) =>
+    if _ready or (not prefix.at("ready\n")) then return end
     if (_timeout isnt None) or (_deadline is None) then return end
     match _child
     | let child: proc.ProcessMonitor =>
@@ -125,24 +126,21 @@ class \nodoc\ iso _Deadline is time.TimerNotify
     false
 
 class \nodoc\ iso _Capture is proc.ProcessNotify
-  let _worker: _Worker
+  let _worker: _Observer
   embed _out: _Transcript = _Transcript
   embed _err: _Transcript = _Transcript
-  var _ready: Bool = false
   embed _completion: _Completion = _Completion
   let _stop_after_output: Bool
 
-  new iso create(worker: _Worker, stop_after_output: Bool) =>
+  new iso create(worker: _Observer, stop_after_output: Bool = false) =>
     _worker = worker
     _stop_after_output = stop_after_output
 
   fun ref stdout(process: proc.ProcessMonitor ref, data: Array[U8] iso) =>
-    _out.append(consume data)
-    _check_stop(process)
-    if (not _ready) and _out.starts_with("ready\n") then
-      _ready = true
-      _worker.ready()
+    match _out.startup(consume data)
+    | let prefix: String => _worker.output(prefix)
     end
+    _check_stop(process)
 
   fun ref stderr(process: proc.ProcessMonitor ref, data: Array[U8] iso) =>
     _err.append(consume data)
