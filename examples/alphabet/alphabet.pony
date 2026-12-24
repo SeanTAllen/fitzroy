@@ -11,11 +11,14 @@ actor Main
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
-      let input = f.TCPSourceConfig[Votes].u32_be(_Decode, "127.0.0.1", 0)
+      let input = f.TCPSourceConfig[Votes].u32_be(VotesWire, "127.0.0.1", 0)
       let output = f.TCPSinkConfig[LetterTotal](_Encode, "127.0.0.1", port)
       let votes = f.Fitzroy.source[Votes]("Input", input)
       let totals = votes.key_by(ByLetter).to(AddVotes where max_keys = 26)
-      f.Fitzroy.build_application(env, "Alphabet", totals.to_sink(output))
+      let app = totals.to_sink(output)
+        .with_codec[Votes](VotesWire)
+        .with_codec[LetterTotal](LetterTotalWire)
+      f.Fitzroy.build_application(env, "Alphabet", app)
     else
       env.err.print("usage: alphabet SINK_PORT")
       env.exitcode(1)
@@ -68,13 +71,66 @@ primitive AddVotes is f.StateComputation[Votes, LetterTotal, LetterState]
     state.count = state.count +? input.count.u64()
     LetterTotal(input.letter, state.count)
 
-primitive _Decode
+primitive VotesWire is f.Codec[Votes]
+  """
+  Use the TCP input frame body format. A lowercase ASCII letter
+  precedes a four-byte big-endian count.
+  """
+  fun schema(): String =>
+    """
+    Identify the first version of the vote format.
+    """
+    "votes/1"
+
+  fun encode(input: Votes, writer: buffered.Writer): Array[ByteSeq] val ? =>
+    """
+    Reject any letter outside the lowercase ASCII range.
+    """
+    _CheckLetter(input.letter)?
+    writer .> u8(input.letter) .> u32_be(input.count).done()
+
   fun decode(body: Array[U8] val): Votes ? =>
+    """
+    Read a lowercase ASCII letter and a four-byte count.
+    """
     if body.size() != 5 then error end
     let letter = body(0)?
-    if (letter < 'a') or (letter > 'z') then error end
+    _CheckLetter(letter)?
     let raw = body.read_u32(1)?
     Votes(letter, ifdef littleendian then raw.bswap() else raw end)
+
+primitive LetterTotalWire is f.Codec[LetterTotal]
+  """
+  Encode one letter and an eight-byte big-endian count.
+  """
+  fun schema(): String =>
+    """
+    Identify the first version of the total format.
+    """
+    "letter-total/1"
+
+  fun encode(input: LetterTotal, writer: buffered.Writer)
+    : Array[ByteSeq] val ?
+  =>
+    """
+    Reject any letter outside the lowercase ASCII range.
+    """
+    _CheckLetter(input.letter)?
+    writer .> u8(input.letter) .> u64_be(input.count).done()
+
+  fun decode(body: Array[U8] val): LetterTotal ? =>
+    """
+    Read a lowercase ASCII letter and an eight-byte count.
+    """
+    if body.size() != 9 then error end
+    let letter = body(0)?
+    _CheckLetter(letter)?
+    let raw = body.read_u64(1)?
+    LetterTotal(letter, ifdef littleendian then raw.bswap() else raw end)
+
+primitive _CheckLetter
+  fun apply(letter: U8) ? =>
+    if (letter < 'a') or (letter > 'z') then error end
 
 primitive _Encode
   fun apply(total: LetterTotal, writer: buffered.Writer): Array[ByteSeq] val =>

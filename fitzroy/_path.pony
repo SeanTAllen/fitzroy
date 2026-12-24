@@ -5,6 +5,7 @@ interface val _Path[A: Any val]
   fun framing(): _Framing ?
   fun issue(): (String | None)
   fun position(): USize
+  fun describe(coverage: _Coverage): (String | None)
   fun val bind(dest: _Step[A]): _Step[Array[U8] val]
 
 class val _Start[A: Any val] is _Path[A]
@@ -17,6 +18,10 @@ class val _Start[A: Any val] is _Path[A]
   fun framing(): _Framing ? => _input._framing()?
   fun issue(): (String | None) => None
   fun position(): USize => 0
+
+  fun describe(coverage: _Coverage): (String | None) =>
+    coverage.raw(_Body)
+    if not coverage.add[A](_Decoded) then "input / missing codec" end
 
   fun val bind(dest: _Step[A]): _Step[Array[U8] val] =>
     _Read[A](_input._decode_with(), dest)
@@ -55,6 +60,14 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun label(): String =>
     _StageLabel(_position, _computation.name())
 
+  fun describe(coverage: _Coverage): (String | None) =>
+    match _path.describe(coverage)
+    | let reason: String => return reason
+    end
+    if not (coverage.add[A](_Selected) and coverage.add[B](_Computed)) then
+      label() + "missing codec"
+    end
+
   fun val bind(dest: _Step[B]): _Step[Array[U8] val] =>
     _path.bind(_Keyed[A, B, S](this, dest))
 
@@ -92,6 +105,12 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
 
   fun label(): String =>
     _StageLabel(_position, _computation.name())
+
+  fun describe(coverage: _Coverage): (String | None) =>
+    match _path.describe(coverage)
+    | let reason: String => return reason
+    end
+    if not coverage.add[B](_Computed) then label() + "missing codec" end
 
   fun val bind(dest: _Step[B]): _Step[Array[U8] val] =>
     _path.bind(_Expand[A, B](this, dest))

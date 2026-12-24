@@ -12,8 +12,8 @@ Uses `TCPSourceConfig.framed` with a `FramedSourceHandler` to read a marker and 
 
 ## [alphabet](alphabet/)
 
-Keeps a running total for each lowercase ASCII letter. Use this example to see how `key_by` selects state and how `to` changes the pipeline's output type from `Votes` to `LetterTotal`.
+Keeps a running total for each lowercase ASCII letter. Use this example to see how `key_by` selects state and how `to` changes the pipeline's output type from `Votes` to `LetterTotal`. The example registers a worker codec for each type.
 
 ## [word_count](word_count/)
 
-Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage.
+Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage. The worker codec for `WordTotal` reuses the word buffer.

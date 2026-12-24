@@ -32,3 +32,9 @@ argument not assignable to parameter
       words.key_by(_Key)
 argument not assignable to parameter
       words.to_sink(output)
+argument not assignable to parameter
+      app.with_codec[U32](_WrongEncode)
+argument not assignable to parameter
+      app.with_codec[U32](_WrongDecode)
+type argument is outside its constraint
+      app.with_codec[Array[U8]](_Mutable)

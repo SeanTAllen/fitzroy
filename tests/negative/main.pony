@@ -34,6 +34,9 @@ actor Main
       let words = pipeline.to[String](_Words, 1)
       words.key_by(_Key)
       words.to_sink(output)
+      app.with_codec[U32](_WrongEncode)
+      app.with_codec[U32](_WrongDecode)
+      app.with_codec[Array[U8]](_Mutable)
     else
       env.exitcode(1)
     end
@@ -93,3 +96,19 @@ primitive _MutableResult
 
   fun apply(input: U32): Iterator[Array[U32]] =>
     Array[Array[U32]].values()
+
+primitive _WrongEncode
+  fun schema(): String => "wrong"
+
+  fun encode(input: String, writer: buffered.Writer): Array[ByteSeq] val =>
+    [input]
+
+  fun decode(data: Array[U8] val): U32 => 0
+
+primitive _WrongDecode
+  fun schema(): String => "wrong"
+
+  fun encode(input: U32, writer: buffered.Writer): Array[ByteSeq] val =>
+    [input.string()]
+
+  fun decode(data: Array[U8] val): String => String.from_array(data)

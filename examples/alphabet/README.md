@@ -42,3 +42,9 @@ All integers use big-endian byte order. The four-byte length counts only the byt
 | Output | 9 | The same letter, then its U64 total |
 
 The decoder rejects other body sizes and letters. The computation fails if the new total exceeds the range of U64. Either error stops the run. A new run starts from zero for every letter.
+
+## Worker codecs
+
+The application registers `VotesWire` for `Votes` and `LetterTotalWire` for `LetterTotal`. The worker codecs use a letter followed by a big-endian count. A vote has a four-byte count. A total has an eight-byte count. Neither codec includes a length header.
+
+Fitzroy currently runs one worker and ignores the registrations. The TCP source also uses `VotesWire.decode` to read the body of each input frame.
