@@ -1,0 +1,39 @@
+"""
+The compiler must reject the four invalid calls in this client.
+"""
+use buffered = "buffered"
+use f = "fitzroy"
+
+actor Main
+  new create(env: Env) =>
+    try
+      let port = env.args(1)?.u16()?
+      let input = f.TCPSourceConfig[U32].u32_be(_Size, "127.0.0.1", 0)
+      let output = f.TCPSinkConfig[U32](_Length, "127.0.0.1", port)
+      let pipeline = f.Fitzroy.source[U32]("Input", input)
+      let app = pipeline.to_sink(output)
+      f.Fitzroy.build_application(env, "Typed", pipeline)
+      app.to_sink(output)
+      let sink = f.TCPSinkConfig[String](_Text, "127.0.0.1", port)
+      pipeline.to_sink(sink)
+      f.TCPSourceConfig[Array[U8]].u32_be(_Mutable, "127.0.0.1", 0)
+    else
+      env.exitcode(1)
+    end
+
+primitive _Size
+  fun decode(data: Array[U8] val): U32 ? =>
+    if (data.size() > 0) and (data(0)? == 255) then error end
+    data.size().u32()
+
+primitive _Length
+  fun apply(size: U32, writer: buffered.Writer): Array[ByteSeq] val =>
+    writer.u32_be(size)
+    writer.done()
+
+primitive _Text
+  fun apply(text: String, writer: buffered.Writer): Array[ByteSeq] val =>
+    [text]
+
+primitive _Mutable
+  fun decode(data: Array[U8] val): Array[U8] => data.clone()

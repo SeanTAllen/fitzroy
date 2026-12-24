@@ -7,43 +7,60 @@ use time = "time"
 
 primitive \nodoc\ _AwaitClient
 primitive \nodoc\ _AwaitInput
-type _ExpectedExit is (USize | String | _AwaitClient | _AwaitInput)
+primitive \nodoc\ _AwaitDrain
+primitive \nodoc\ _LoseSink
+
+type _ExpectedExit is
+  (USize | String | _AwaitClient | _AwaitInput | _AwaitDrain | _LoseSink)
+
+primitive \nodoc\ _WaitPhase
+  fun apply(result: _ExpectedExit): (String | None) =>
+    match result
+    | _AwaitClient => "setup"
+    | _AwaitInput => "input"
+    | _AwaitDrain => "drain"
+    end
 
 class \nodoc\ iso _TestPassthrough is pt.UnitTest
   let _case: String
+  let _program: String
   let _next: ((USize, String) | None)
   let _input: String
   let _expected: String
   let _result: _ExpectedExit
+  let _pause: U64
 
   new iso create(
     case_name: String,
     input: String,
     expected: String,
     result: _ExpectedExit,
-    next: ((USize, String) | None) = None)
+    next: ((USize, String) | None) = None,
+    program: String = "passthrough",
+    pause: U64 = 0)
   =>
     _case = case_name
+    _program = program
     _next = next
     _input = input
     _expected = expected
     _result = result
+    _pause = pause
 
   fun name(): String => "integration/passthrough/" + _case
 
   fun apply(h: pt.TestHelper) ? =>
     let bin = files.Path.dir(h.env.args(0)?)
     let path =
-      files.FilePath(
-        files.FileAuth(h.env.root),
-        files.Path.join(bin, "passthrough"))
+      files.FilePath(files.FileAuth(h.env.root), files.Path.join(bin, _program))
     let seconds: U64 =
-      if (_result is _AwaitClient) or (_result is _AwaitInput) then 45
+      if (_WaitPhase(_result) isnt None) or (_pause > 0) then 45
       else 15
       end
     h.long_test(time.Nanos.from_seconds(seconds))
-    let probe = _Probe(h, path, _input, _expected, _result, _next)
     let timers = time.Timers
+    let probe =
+      _Probe(h, path, _input, _expected, _result, _next, timers, _pause)
     h.dispose_when_done(probe)
     h.dispose_when_done(timers)
     // Leave five seconds for the process monitor to reap the child.
@@ -65,6 +82,15 @@ class \nodoc\ iso _ProbeDeadline is time.TimerNotify
   fun ref cancel(timer: time.Timer) =>
     _probe.timeout("probe timer cancelled")
 
+class \nodoc\ iso _ResumeInput is time.TimerNotify
+  let _probe: _Probe
+
+  new iso create(probe: _Probe) => _probe = probe
+
+  fun ref apply(timer: time.Timer, count: U64): Bool =>
+    _probe.resume_input()
+    false
+
 primitive \nodoc\ _Running
 primitive \nodoc\ _Stopping
 primitive \nodoc\ _Done
@@ -75,12 +101,19 @@ actor \nodoc\ _Probe is
   let _input: String
   let _expected: String
   let _result: _ExpectedExit
-  let _launch: U64 = time.Time.nanos()
+  let _path: files.FilePath
+  let _receiver: _Receiver
+  let _timers: time.Timers
+  var _pause: U64
+  var _paused: Bool = false
+  var _receiver_closed: Bool = false
+  var _launch: U64 = 0
   var _child: (proc.ProcessMonitor | None) = None
   var _socket: net.TCPConnection = net.TCPConnection.none()
   var _address: String = ""
   var _connected: Bool = false
   var _ready: Bool = false
+  var _receiver_ready: Bool = false
   var _started: Bool = false
   var _sent: Bool = false
   var _closed: Bool = false
@@ -94,20 +127,32 @@ actor \nodoc\ _Probe is
     input: String,
     expected: String,
     result: _ExpectedExit,
-    next: ((USize, String) | None))
+    next: ((USize, String) | None),
+    timers: time.Timers,
+    pause: U64)
   =>
     _h = h
+    _timers = timers
+    _pause = pause
     _next = next
     _input = input
     _expected = expected
     _result = result
-    let args: Array[String] val = [path.path; "--ponymaxthreads=2"]
+    _path = path
+    _receiver =
+      _Receiver(this, net.TCPListenAuth(h.env.root), result is _AwaitDrain)
+
+  be listened(port: U16) =>
+    if _state isnt _Running then return end
+    _launch = time.Time.nanos()
+    let args: Array[String] val =
+      [_path.path; port.string(); "--ponymaxthreads=2"]
     let started =
       proc.StartProcess(
-        proc.StartProcessAuth(h.env.root),
-        bp.ApplyReleaseBackpressureAuth(h.env.root),
+        proc.StartProcessAuth(_h.env.root),
+        bp.ApplyReleaseBackpressureAuth(_h.env.root),
         _Capture(this),
-        path,
+        _path,
         args,
         [])
     match \exhaustive\ started
@@ -156,11 +201,19 @@ actor \nodoc\ _Probe is
   fun ref _on_connection_failure(reason: net.ConnectionFailureReason) =>
     _fail("could not connect to worker")
 
+  be receiver_ready() =>
+    _receiver_ready = true
+    _start()
+
   fun ref _start() =>
+    if not _receiver_ready then return end
     if _state isnt _Running then return end
     if _started or (not _connected) or (not _ready) then return end
     _started = true
-    if _result is _AwaitInput then return end
+    if _result is _LoseSink then
+      _receiver.shutdown()
+      return
+    end
     if _input.size() == 0 then
       _socket.close()
       return
@@ -170,7 +223,8 @@ actor \nodoc\ _Probe is
   fun ref _write(input: String) =>
     _sent = false
     match _socket.send(input)
-    | net.SendAccepted => if _next is None then _socket.close() end
+    | net.SendAccepted =>
+      if (_next is None) and (_result isnt _AwaitInput) then _socket.close() end
     else _fail("client could not queue input")
     end
 
@@ -180,16 +234,31 @@ actor \nodoc\ _Probe is
 
   be _continue() =>
     if (_state isnt _Running) or (not _sent) or _closed then return end
+    if _paused then return end
     match _next
     | (let after: USize, let input: String) if _received == after =>
+      if _pause > 0 then
+        _paused = true
+        _timers(time.Timer(_ResumeInput(this), time.Nanos.from_seconds(_pause)))
+        return
+      end
       _next = None
       _write(input)
     end
 
+  be resume_input() =>
+    _paused = false
+    _pause = 0
+    _continue()
+
   fun ref _on_send_failed(token: net.SendToken) => _fail("input write failed")
 
   fun ref _on_received(data: Array[U8] iso): net.ReadAction =>
-    let bytes: String val = String.from_iso_array(consume data)
+    _fail("worker wrote to its input socket")
+    net.KeepReading
+
+  be received(bytes: String) =>
+    if _state isnt _Running then return end
     if not _expected.at(bytes, _received.isize()) then
       _fail("wrong response at offset " + _received.string())
     end
@@ -199,7 +268,10 @@ actor \nodoc\ _Probe is
       if _received > after then _fail("response before second write") end
       if _received == after then _continue() end
     end
-    net.KeepReading
+
+  be receiver_closed() =>
+    _receiver_closed = true
+    _complete()
 
   fun _early(): Bool =>
     (time.Time.nanos() - _launch) < time.Nanos.from_millis(29_900)
@@ -232,28 +304,39 @@ actor \nodoc\ _Probe is
     | let exit: proc.Exited =>
       let prefix: String val = _address + "ready\n"
       _h.assert_false(overflow)
-      if (_result is _AwaitClient) or (_result is _AwaitInput) then
+      let label =
+        if files.Path.base(_path.path) == "typed" then "Typed / Input / "
+        else "Passthrough / Input / "
+        end
+      match _WaitPhase(_result)
+      | let phase: String =>
         _h.assert_true(_address != "")
         _h.assert_false(_early(), "worker deadline fired early")
         _h.assert_eq[I32](1, exit.exit_code())
-        _CheckStream(_h, "stderr", "worker deadline exceeded\n", err)
+        let expected: String val = label + phase + " / deadline exceeded\n"
+        _CheckStream(_h, "stderr", expected, err)
+        if _result is _AwaitDrain then _receiver.release() end
       end
       match \exhaustive\ _result
       | _AwaitClient =>
         _CheckStream(_h, "stdout", _address, out)
-        _state = _Done
-        _h.complete(true)
+        _closed = true
+        _complete()
         return
-      | _AwaitInput => _CheckStream(_h, "stdout", prefix, out)
+      | _AwaitInput | _AwaitDrain => _CheckStream(_h, "stdout", prefix, out)
       | let count: USize =>
         _h.assert_eq[I32](0, exit.exit_code())
         let expected: String val = prefix + "records " + count.string() + "\n"
         _CheckStream(_h, "stdout", expected, out)
         _CheckStream(_h, "stderr", "", err)
+      | _LoseSink =>
+        _h.assert_eq[I32](1, exit.exit_code())
+        _CheckStream(_h, "stdout", prefix, out)
+        _CheckStream(_h, "stderr", label + "output / sink closed\n", err)
       | let failure: String =>
         _h.assert_eq[I32](1, exit.exit_code())
         _CheckStream(_h, "stdout", prefix, out)
-        _CheckStream(_h, "stderr", failure + "\n", err)
+        _CheckStream(_h, "stderr", label + failure + "\n", err)
       end
       if not _started then _fail("missing handshake") else _complete() end
     else
@@ -261,11 +344,15 @@ actor \nodoc\ _Probe is
     end
 
   fun ref _complete() =>
-    if (_child is None) and _closed and (_state is _Running) then
+    if (_child is None) and _closed and _receiver_closed and
+      (_state is _Running)
+    then
       _state = _Done
       _h.assert_eq[USize](_expected.size(), _received)
       _h.complete(true)
     end
+
+  be failed(reason: String) => _fail(reason)
 
   be timeout(reason: String) => _fail(reason)
 
@@ -282,6 +369,7 @@ actor \nodoc\ _Probe is
     end
 
   be dispose() =>
+    _receiver.shutdown()
     _state = _Done
     match _child
     | let child: proc.ProcessMonitor => child.dispose()

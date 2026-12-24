@@ -4,4 +4,4 @@ Each directory contains a standalone Pony program.
 
 ## [passthrough](passthrough/)
 
-Accepts one loopback connection and returns each length-prefixed payload without its header. The connection actor calls `net.TCPConnection.mute()` to pause reads until the current write completes. It counts empty records even though they add no bytes to the response.
+Reads length-prefixed records from a sender and forwards the bodies to a separate TCP receiver. It connects a `TCPSourceConfig.u32_be` source to a `TCPSinkConfig` sink with `Pipeline.to_sink`. The receiver gets the bodies in order. Empty records contribute to the count even though they produce no bytes.
