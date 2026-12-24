@@ -4,12 +4,10 @@ actor _Source[A: Any val] is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
   let _run: _Run[A]
   let _sink: _Sink[A]
-  let _step: _Step[Array[U8] val]
+  embed _driver: _Driver
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _frames: _Frames
   embed _deadline: _Deadline = _Deadline
-  var _waiting: Bool = false
-  var _records: U64 = 0
   var _failure: (String | None) = None
 
   new create(
@@ -23,7 +21,7 @@ actor _Source[A: Any val] is
   =>
     _run = run
     _sink = sink
-    _step = path.bind(_Write[A](encoder))
+    _driver = _Driver(path.bind(_Write[A](encoder)))
     _frames = _Frames(_Limits.bytes(), framing)
     _socket = net.TCPConnection.server(auth, fd, this, this)
 
@@ -49,27 +47,16 @@ actor _Source[A: Any val] is
   be _resume() => _advance(false)
 
   fun ref _advance(reading: Bool) =>
-    if _socket.is_closed() or _waiting then return end
+    if _socket.is_closed() or _driver.blocked() then return end
+    if _driver.pending() then
+      _dispatch(_driver.resume())
+      return
+    end
     match \exhaustive\ _frames.next()
     | let payload: Array[U8] val =>
       if reading then _socket.mute() end
       _deadline.cancel(_socket)
-      match \exhaustive\ _step(payload)
-      | let output: Array[ByteSeq] val =>
-        try
-          _records = _records +? 1
-        else
-          _fail("input / record count overflow")
-          return
-        end
-        if output.size() == 0 then
-          _resume()
-        else
-          _waiting = true
-          _sink.write(output, this)
-        end
-      | let reason: String => _fail(reason)
-      end
+      _dispatch(_driver.start(payload))
     | _Oversized => _fail("input / frame exceeds limit")
     | _InvalidHeader => _fail("input / invalid header")
     | None =>
@@ -80,11 +67,15 @@ actor _Source[A: Any val] is
       end
     end
 
-  be written() =>
-    if _waiting then
-      _waiting = false
-      _advance(false)
+  fun ref _dispatch(action: _Action) =>
+    match \exhaustive\ action
+    | let output: Array[ByteSeq] val => _sink.write(output, this)
+    | let reason: String => _fail(reason)
+    | None => _resume()
     end
+
+  be written() =>
+    if _driver.written() then _advance(false) end
 
   fun ref _on_timer(token: net.TimerToken) =>
     if _deadline.fired(token) then _fail("input / deadline exceeded") end
@@ -96,12 +87,16 @@ actor _Source[A: Any val] is
     _socket.hard_close()
 
   fun ref _on_closed() =>
+    let unfinished = _driver.close()
     match _failure
     | let reason: String => _run.failed(reason)
     else
-      if _waiting then _run.failed("output / incomplete write")
-      elseif not _frames.empty() then _run.failed("input / truncated frame")
-      else _run.end_input(_records)
+      match unfinished
+      | let reason: String => _run.failed(reason)
+      else
+        if not _frames.empty() then _run.failed("input / truncated frame")
+        else _run.end_input(_driver.records())
+        end
       end
     end
 

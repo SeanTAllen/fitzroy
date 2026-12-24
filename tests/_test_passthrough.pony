@@ -306,6 +306,7 @@ actor \nodoc\ _Probe is
       _h.assert_false(overflow)
       let label =
         match files.Path.base(_path.path)
+        | "word_count" => "Word Count / Input / "
         | "alphabet" => "Alphabet / Input / "
         | "typed" => "Typed / Input / "
         | "short_frames" => "ShortFrames / Input / "

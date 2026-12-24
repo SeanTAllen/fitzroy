@@ -53,7 +53,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     end
 
   fun label(): String =>
-    "stage " + _position.string() + " / " + _computation.name() + " / "
+    _StageLabel(_position, _computation.name())
 
   fun val bind(dest: _Step[B]): _Step[Array[U8] val] =>
     _path.bind(_Keyed[A, B, S](this, dest))
@@ -61,3 +61,44 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun key(input: A): String => _key(input)
   fun limit(): USize => _max
   fun computation(): StateComputation[A, B, S] => _computation
+
+class val _Split[A: Any val, B: Any val] is _Path[B]
+  let _path: _Path[A]
+  let _computation: StatelessComputation[A, B]
+  let _max: USize
+  let _position: USize
+
+  new val create(
+    path: _Path[A],
+    computation': StatelessComputation[A, B],
+    max_outputs: USize)
+  =>
+    _path = path
+    _computation = computation'
+    _max = max_outputs
+    _position = path.position() + 1
+
+  fun address(): String => _path.address()
+  fun service(): U16 => _path.service()
+  fun framing(): _Framing ? => _path.framing()?
+  fun position(): USize => _position
+
+  fun issue(): (String | None) =>
+    match _path.issue()
+    | let reason: String => reason
+    else
+      if _max == 0 then label() + "max_outputs must be positive" end
+    end
+
+  fun label(): String =>
+    _StageLabel(_position, _computation.name())
+
+  fun val bind(dest: _Step[B]): _Step[Array[U8] val] =>
+    _path.bind(_Expand[A, B](this, dest))
+
+  fun limit(): USize => _max
+  fun computation(): StatelessComputation[A, B] => _computation
+
+primitive _StageLabel
+  fun apply(position: USize, name: String): String =>
+    "stage " + position.string() + " / " + name + " / "

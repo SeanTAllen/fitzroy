@@ -1,10 +1,15 @@
 use buffered = "buffered"
 use c = "collections"
 
+type _Result is (Array[ByteSeq] val | String | _Pending)
+
+interface ref _Pending
+  fun ref pull(): (_Result | None)
+
 // Only the encoder produces buffers. A String from an intermediate
 // computation is ordinary data, even when it looks like a diagnostic.
 interface ref _Step[A: Any val]
-  fun ref apply(input: A): (Array[ByteSeq] val | String)
+  fun ref apply(input: A, frame: U64): _Result
 
 class _Read[A: Any val] is _Step[Array[U8] val]
   let _handler: SourceHandler[A]
@@ -14,8 +19,8 @@ class _Read[A: Any val] is _Step[Array[U8] val]
     _handler = handler
     _dest = dest
 
-  fun ref apply(input: Array[U8] val): (Array[ByteSeq] val | String) =>
-    try _dest(_handler.decode(input)?) else "input / decode failed" end
+  fun ref apply(input: Array[U8] val, frame: U64): _Result =>
+    try _dest(_handler.decode(input)?, frame) else "input / decode failed" end
 
 class _Keyed[A: Any val, B: Any val, S: Any ref] is _Step[A]
   let _stage: _Via[A, B, S]
@@ -26,7 +31,7 @@ class _Keyed[A: Any val, B: Any val, S: Any ref] is _Step[A]
     _stage = stage
     _dest = dest
 
-  fun ref apply(input: A): (Array[ByteSeq] val | String) =>
+  fun ref apply(input: A, frame: U64): _Result =>
     let key = _stage.key(input)
     let computation = _stage.computation()
     let state =
@@ -37,7 +42,7 @@ class _Keyed[A: Any val, B: Any val, S: Any ref] is _Step[A]
         end
         _states.insert(key, computation.initial_state())
       end
-    try _dest(computation(input, state)?)
+    try _dest(computation(input, state)?, frame)
     else
       _stage.label() + "computation failed"
     end
@@ -47,7 +52,7 @@ class _Write[A: Any val] is _Step[A]
 
   new create(encoder: TCPSinkEncoder[A]) => _encoder = encoder
 
-  fun ref apply(value: A): (Array[ByteSeq] val | String) =>
+  fun ref apply(value: A, frame: U64): (Array[ByteSeq] val | String) =>
     // An encoder can return its own buffers without draining the writer.
     let chunks = _encoder(value, buffered.Writer)
     if chunks.size() > _Limits.buffers() then
@@ -66,3 +71,46 @@ class _Write[A: Any val] is _Step[A]
       if chunk.size() > 0 then output.push(chunk) end
     end
     consume output
+
+class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
+  let _stage: _Split[A, B]
+  let _dest: _Step[B]
+  var _values: (Iterator[B] | None) = None
+  var _frame: U64 = 0
+  var _emitted: USize = 0
+
+  new create(stage: _Split[A, B], dest: _Step[B]) =>
+    _stage = stage
+    _dest = dest
+
+  fun ref apply(input: A, frame: U64): _Result =>
+    // One frame can supply several inputs to the same stage.
+    if frame != _frame then
+      _frame = frame
+      _emitted = 0
+    end
+    try
+      _values = _stage.computation()(input)?
+      this
+    else
+      _stage.label() + "computation failed"
+    end
+
+  fun ref pull(): (_Result | None) =>
+    match _values
+    | let values: Iterator[B] =>
+      if not values.has_next() then
+        _values = None
+        return None
+      end
+      if _emitted >= _stage.limit() then
+        return _stage.label() + "output limit " + _stage.limit().string()
+      end
+      _emitted = _emitted + 1
+      try _dest(values.next()?, _frame)
+      else
+        _stage.label() + "iterator failed"
+      end
+    else
+      _Unreachable()
+    end

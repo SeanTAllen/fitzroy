@@ -1,0 +1,103 @@
+"""
+Count occurrences of each word and emit the updated total in stream order.
+"""
+use buffered = "buffered"
+use f = "fitzroy"
+
+actor Main
+  new create(env: Env) =>
+    try
+      if env.args.size() != 2 then error end
+      let arg = env.args(1)?
+      let port = arg.u16()?
+      if (port == 0) or (port.string() != arg) then error end
+      let input = f.TCPSourceConfig[String].u32_be(_Decode, "127.0.0.1", 0)
+      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", port)
+      let lines = f.Fitzroy.source[String]("Input", input)
+      // A 1 MiB body holds up to 524,288 one-byte words with separators.
+      let words = lines.to(Split where max_outputs = 524_288)
+      let totals = words.key_by(_ByWord).to(AddCount where max_keys = 1_000_000)
+      f.Fitzroy.build_application(env, "Word Count", totals.to_sink(output))
+    else
+      env.err.print("usage: word_count SINK_PORT")
+      env.exitcode(1)
+    end
+
+primitive _Decode
+  fun decode(body: Array[U8] val): String => String.from_array(body)
+
+primitive Split is f.StatelessComputation[String, String]
+  """
+  Split the input at ASCII punctuation and whitespace. Skip empty words.
+  """
+  fun name(): String => "Split (256 bytes per word)"
+  fun apply(input: String): Iterator[String] => _Words(input)
+
+class _Words is Iterator[String]
+  let _input: String
+  var _offset: USize = 0
+
+  new create(input: String) => _input = input
+
+  fun ref has_next(): Bool =>
+    try
+      while _separator(_input(_offset)?) do _offset = _offset + 1 end
+      true
+    else
+      false
+    end
+
+  fun ref next(): String ? =>
+    if not has_next() then error end
+    let start = _offset
+    while _offset < _input.size() do
+      if _separator(_input(_offset)?) then break end
+      if (_offset - start) == 256 then error end
+      _offset = _offset + 1
+    end
+    // A shared slice could keep a whole frame alive for a single key.
+    let word = _input.substring(start.isize(), _offset.isize())
+    word.lower_in_place()
+    consume word
+
+  fun _separator(b: U8): Bool =>
+    ((b >= 9) and (b <= 13)) or
+      ((b >= 32) and (b <= 47)) or
+      ((b >= 58) and (b <= 64)) or
+      ((b >= 91) and (b <= 96)) or
+      ((b >= 123) and (b <= 126))
+
+primitive _ByWord
+  fun apply(word: String): String => word
+
+class WordState
+  """
+  The number of occurrences of one word.
+  """
+  var count: U64 = 0
+
+class val WordTotal
+  """
+  A word and its updated count.
+  """
+  let word: String
+  let count: U64
+
+  new val create(word': String, count': U64) =>
+    word = word'
+    count = count'
+
+primitive AddCount is f.StateComputation[String, WordTotal, WordState]
+  """
+  Count this occurrence. Stop the run on overflow.
+  """
+  fun name(): String => "Count"
+  fun initial_state(): WordState => WordState
+
+  fun apply(input: String, state: WordState): WordTotal ? =>
+    state.count = state.count +? 1
+    WordTotal(input, state.count)
+
+primitive _Encode
+  fun apply(total: WordTotal, writer: buffered.Writer): Array[ByteSeq] val =>
+    [total.word; ", "; total.count.string(); "\n"]

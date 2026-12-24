@@ -26,13 +26,17 @@ integration: build
 EXAMPLE := examples/passthrough
 SHORT := examples/short_frames
 ALPHABET := examples/alphabet
+WORDS := examples/word_count
+EXAMPLES := $(EXAMPLE) $(SHORT) $(ALPHABET) $(WORDS)
+EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
+WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
 EXAMPLE_SOURCES := $(EXAMPLE) $(wildcard $(EXAMPLE)/*.pony)
 COMMON := Makefile lock.json corral.json
 LIB := fitzroy $(wildcard fitzroy/*.pony) $(COMMON)
 
 build: $(BUILD_DIR)/typed $(BUILD_DIR)/tests $(BUILD_DIR)/fixture \
-       $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames $(BUILD_DIR)/alphabet
+       $(EXAMPLE_BINS)
 
 $(BUILD_DIR)/typed: tests/typed $(wildcard tests/typed/*.pony) $(LIB)
 	$(PONYC) tests/typed
@@ -46,7 +50,10 @@ $(BUILD_DIR)/short_frames: $(SHORT) $(wildcard $(SHORT)/*.pony) $(LIB)
 $(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
 	$(PONYC) $(ALPHABET)
 
-$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(LIB)
+$(BUILD_DIR)/word_count: $(WORD_SOURCES) $(LIB)
+	$(PONYC) $(WORDS)
+
+$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(WORD_SOURCES) $(LIB)
 	$(PONYC) tests
 
 $(BUILD_DIR)/fixture: tests/fixture $(wildcard tests/fixture/*.pony) $(COMMON)
@@ -62,8 +69,8 @@ typecheck: $(BUILD_DIR)/typed
 
 lint:
 	PONYPATH="$(CURDIR)$${PONYPATH:+:$$PONYPATH}" \
-	  corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLE) $(SHORT) $(ALPHABET)
+	  corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLES)
 
 clean:
 	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests \
-	  $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames $(BUILD_DIR)/alphabet
+	  $(BUILD_DIR)/fixture $(EXAMPLE_BINS)

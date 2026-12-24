@@ -13,14 +13,14 @@ class \nodoc\ iso _TestState is pt.UnitTest
     let branch = path.bind(_Write[String](_Text))
 
     // Count occurrences of each word, then occurrences of each count.
-    _Value(h, left("a".array()), "1")
-    _Value(h, left("a".array()), "1")
-    _Value(h, left("b".array()), "2")
-    _Value(h, right("b".array()), "1")
-    _Value(h, branch("a".array()), "1")
-    _Value(h, right("a".array()), "2")
+    _Value(h, left("a".array(), 1), "1")
+    _Value(h, left("a".array(), 1), "1")
+    _Value(h, left("b".array(), 1), "2")
+    _Value(h, right("b".array(), 1), "1")
+    _Value(h, branch("a".array(), 1), "1")
+    _Value(h, right("a".array(), 1), "2")
     h.assert_eq[String](
-      "stage 2 / Count / key limit 2", left("a".array()) as String)
+      "stage 2 / Count / key limit 2", left("a".array(), 1) as String)
     let bad = _Tally(_Tally(_Words(), 0), 1)
     h.assert_eq[String](
       "stage 1 / Count / max_keys must be positive", bad.issue() as String)
@@ -41,7 +41,7 @@ class \nodoc\ iso _TestState is pt.UnitTest
             let key = keys(id)?
             let count = counts(id)? + 1
             counts(id)? = count
-            _Value(check, bound(key.array()), count.string())
+            _Value(check, bound(key.array(), 1), count.string())
           else
             check.fail("invalid model index")
           end
@@ -65,7 +65,7 @@ primitive \nodoc\ _Text
 primitive \nodoc\ _Value
   fun apply(
     h: (pt.TestHelper | pt.PropertyHelper),
-    output: (Array[ByteSeq] val | String),
+    output: _Result,
     expected: String)
   =>
     match \exhaustive\ output
@@ -75,6 +75,7 @@ primitive \nodoc\ _Value
       else h.fail("missing text")
       end
     | let reason: String => h.fail(reason)
+    | let pending: _Pending => h.fail("unexpected pending work")
     end
 
 primitive \nodoc\ _Tally
@@ -101,7 +102,7 @@ class \nodoc\ iso _TestStateCalls is pt.UnitTest
     let path =
       _Via[String, String, _Counter](_Words(), _Word, _Observe(calls), 1)
     let bound = path.bind(_Write[String](_Text))
-    let payload = bound("first".array()) as Array[ByteSeq] val
+    let payload = bound("first".array(), 1) as Array[ByteSeq] val
     let send: _Send = _Send
     let socket = _ScriptedSender(send, payload)
     h.assert_true(send.offer(payload, socket))
@@ -109,13 +110,13 @@ class \nodoc\ iso _TestStateCalls is pt.UnitTest
     h.assert_true(send.sent(1, socket))
     h.assert_eq[USize](2, socket.attempts)
     h.assert_eq[String](
-      "stage 1 / Checked / key limit 1", bound("second".array()) as String)
+      "stage 1 / Checked / key limit 1", bound("second".array(), 1) as String)
 
     let failing = path.bind(_Write[String](_Text))
-    _Value(h, failing("key".array()), "1")
+    _Value(h, failing("key".array(), 1), "1")
     h.assert_eq[String](
       "stage 1 / Checked / computation failed",
-      failing("key".array()) as String)
+      failing("key".array(), 1) as String)
     calls.check()
 
 class \nodoc\ val _Observe
@@ -157,8 +158,8 @@ class \nodoc\ iso _TestSingleResult is pt.UnitTest
     let second =
       _Via[None, Array[U8] val, _Counter](first, _UnitKey, _Collect, 1)
     let bound = second.bind(_Write[Array[U8] val](_Length))
-    _Value(h, bound("a".array()), "0")
-    _Value(h, bound("b".array()), "2")
+    _Value(h, bound("a".array(), 1), "0")
+    _Value(h, bound("b".array(), 1), "2")
 
 primitive \nodoc\ _ProduceNone
   fun name(): String => "Nothing"

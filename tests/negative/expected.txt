@@ -22,3 +22,13 @@ argument not assignable to parameter
       keyed.to[String, Array[U32]](_Convert, 1)
 argument not assignable to parameter
       text.to_sink(output)
+argument not assignable to parameter
+      pipeline.to[String](_InputMismatch, 1)
+argument not assignable to parameter
+      pipeline.to[U32](_Words, 1)
+type argument is outside its constraint
+      pipeline.to[Array[U32]](_MutableResult, 1)
+argument not assignable to parameter
+      words.key_by(_Key)
+argument not assignable to parameter
+      words.to_sink(output)

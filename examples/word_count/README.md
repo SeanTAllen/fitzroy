@@ -1,0 +1,43 @@
+# Word Count
+
+Send a frame with two lines of text. The worker emits the new total for each word in order. Repeated words in one frame and in later frames use the same counter.
+
+Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the receiver in the first terminal.
+
+```sh
+nc -l 127.0.0.1 9001 </dev/null
+```
+
+In the second terminal, start the worker.
+
+```sh
+build/release/word_count 9001
+```
+
+The worker prints `listening 127.0.0.1 PORT`. In the third terminal, replace `PORT` with that number. Connect within 30 seconds of starting the worker.
+
+```sh
+printf '\000\000\000\016Blue,,blue\nRED' | nc -N 127.0.0.1 PORT
+```
+
+The four-byte big-endian length specifies 14 bytes. The worker reports `records 1` because the sender sent one frame. The receiver gets three lines.
+
+```text
+blue, 1
+blue, 2
+red, 1
+```
+
+## What counts as a word
+
+`Split` treats ASCII punctuation and whitespace as separators. It skips empty words and converts ASCII uppercase letters to lowercase. It preserves all other bytes, including NUL and bytes outside ASCII. A passage without ASCII separators forms one word. This rule does not implement Unicode word boundaries.
+
+Each output contains the word bytes, a comma, a space, the decimal total and a line feed. A frame that contains only separators produces no output. A word ends at the frame boundary even if the next frame starts with a letter.
+
+## Limits
+
+The worker accepts up to 1 MiB of text per frame, excluding the four-byte header. Even with one-byte words and one-byte separators, a frame can produce at most 524,288 words.
+
+This example accepts up to 256 bytes per word and 1,000,000 distinct words per run. It copies each word into a compact string so one key cannot keep a whole frame in memory. The stage stores up to 256 MB of key bytes, plus the table, counters and allocation overhead.
+
+A word over the length limit, a new word beyond capacity or a count over the U64 maximum stops the run. The receiver can already have earlier results from the same frame.
