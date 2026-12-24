@@ -102,4 +102,5 @@ actor _Source[A: Any val] is
 
 primitive _Limits
   fun bytes(): USize => 1_048_576
+  fun description(): USize => 1_048_576
   fun buffers(): USize => 64

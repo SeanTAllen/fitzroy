@@ -47,9 +47,16 @@ primitive _BytesCodec is Codec[Array[U8] val]
 primitive _Body
 primitive _Decoded
 primitive _Selected
-primitive _Computed
 primitive _Encoded
 type _Kind is (_Body | _Decoded | _Selected | _Computed | _Encoded)
+
+class val _Computed
+  let name: String
+  let limit: USize
+
+  new val create(name': String, limit': USize) =>
+    name = name'
+    limit = limit'
 
 class val _Edge
   let position: USize
@@ -68,12 +75,18 @@ class val _Edge
     schema = schema'
     _entry = entry
 
+  fun computed(): Bool =>
+    match kind
+    | let stage: _Computed => true
+    else false
+    end
+
   fun label(): String =>
     match \exhaustive\ kind
     | _Body => "frame body"
     | _Decoded => "decoded input"
     | _Selected => "stage " + position.string() + " key"
-    | _Computed => "stage " + position.string() + " result"
+    | let stage: _Computed => "stage " + position.string() + " result"
     | _Encoded => "encoded output"
     end
 

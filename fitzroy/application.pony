@@ -30,3 +30,18 @@ class val Application
     | let entries: Array[_Edge] val => _Routes(_start, entries)
     | let reason: String => reason
     end
+
+  fun _job(name: String, revision: String): (_Job | String) =>
+    if revision.size() == 0 then return "empty application revision" end
+    let routes =
+      match \exhaustive\ _prepare()
+      | let value: _Routes => value
+      | let reason: String => return reason
+      end
+    match \exhaustive\ _start.endpoints()
+    | let config: _Endpoints =>
+      try _Job(name, revision, config, routes)?
+      else "job description too large"
+      end
+    | let reason: String => reason
+    end

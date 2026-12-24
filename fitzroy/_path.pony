@@ -80,10 +80,11 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     match _path.describe(coverage)
     | let reason: String => return reason
     end
+    let stage = _Computed(_computation.name(), _max)
     if not (coverage.add[A](_position, _Selected) and
-      coverage.add[B](_position, _Computed))
+      coverage.add[B](_position, stage))
     then
-      label() + "missing codec"
+      _StageLabel(_position, stage.name) + "missing codec"
     end
 
   fun val bind(dest: _Step[B], distributed: Bool = false): _Head =>
@@ -93,12 +94,12 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     if edge.position != _position then return _path.before(edge)? end
     match edge.kind
     | _Selected => _path.bind(_Pack[A](edge, _key)?, true)
-    | _Computed => bind(_Pack[B](edge)?, true)
+    | let stage: _Computed => bind(_Pack[B](edge)?, true)
     else error
     end
 
   fun val after(edge: _Edge, dest: _Step[B]): _Head ? =>
-    if (edge.position == _position) and (edge.kind is _Computed) then
+    if (edge.position == _position) and edge.computed() then
       return _Unpack[B](edge, dest)?
     end
     let keyed = _Keyed[A, B, S](this, dest, true)
@@ -145,8 +146,9 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
     match _path.describe(coverage)
     | let reason: String => return reason
     end
-    if not coverage.add[B](_position, _Computed) then
-      label() + "missing codec"
+    let stage = _Computed(_computation.name(), _max)
+    if not coverage.add[B](_position, stage) then
+      _StageLabel(_position, stage.name) + "missing codec"
     end
 
   fun val bind(dest: _Step[B], distributed: Bool = false): _Head =>
@@ -154,14 +156,14 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
 
   fun val before(edge: _Edge): _Head ? =>
     if edge.position != _position then return _path.before(edge)? end
-    if edge.kind isnt _Computed then error end
+    if not edge.computed() then error end
     bind(_Pack[B](edge)?, true)
 
   fun val after(edge: _Edge, dest: _Step[B]): _Head ? =>
     if edge.position != _position then
       return _path.after(edge, _Expand[A, B](this, dest))?
     end
-    if edge.kind isnt _Computed then error end
+    if not edge.computed() then error end
     _Unpack[B](edge, dest)?
 
   fun limit(): USize => _max

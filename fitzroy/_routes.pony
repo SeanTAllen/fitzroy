@@ -12,7 +12,7 @@ class val _Routes
     for (i, edge) in edges.pairs() do
       match edge.kind
       | _Selected => return i
-      | _Computed => return i - 1
+      | let stage: _Computed => return i - 1
       end
     end
     1

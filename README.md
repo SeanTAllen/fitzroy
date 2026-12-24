@@ -107,6 +107,8 @@ Change the schema name when the format changes. A codec converts one value to a 
 
 The worker tests split a pipeline at each possible boundary. Two independent drivers exchange MessagePack records in one process. A record carries a transfer sequence number and the original frame number. If the pipeline splits after key selection, the record also carries the key. These tests exercise the worker protocol without a peer connection.
 
+The worker tests also compare two job descriptions in memory. Each description includes the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, codec schemas and the selected boundary. Each description includes a nonempty application revision. A change to how a custom handler interprets a header requires a new revision. The encoded description can use up to 1 MiB. This limit excludes the handshake header.
+
 For distributed execution, each value must fit in 1 MiB across at most 64 buffers. A key has a separate 1 MiB allowance. Fitzroy checks the key at extraction and checks the encoded value on transfer. Stages on the same worker can pass a value directly, so a size error can depend on placement. Local runs retain the input and output limits below.
 
 ### TCP connections
