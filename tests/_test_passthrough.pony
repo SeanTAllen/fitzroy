@@ -305,7 +305,9 @@ actor \nodoc\ _Probe is
       let prefix: String val = _address + "ready\n"
       _h.assert_false(overflow)
       let label =
-        if files.Path.base(_path.path) == "typed" then "Typed / Input / "
+        match files.Path.base(_path.path)
+        | "typed" => "Typed / Input / "
+        | "short_frames" => "ShortFrames / Input / "
         else "Passthrough / Input / "
         end
       match _WaitPhase(_result)

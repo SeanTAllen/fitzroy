@@ -7,6 +7,8 @@ actor \nodoc\ Main is pt.TestList
 
   fun tag tests(test: pt.PonyTest) =>
     test(_TestFrames)
+    test(_TestCustomFrames)
+    test(_TestHeaderCalls)
     test(_TestSend)
     test(_TestOutputDeadline)
     test(_TestCodec)
@@ -62,9 +64,10 @@ primitive \nodoc\ _CheckChunks
   fun apply(
     h: (pt.TestHelper | pt.PropertyHelper),
     stream: String,
-    mask: U16)
+    mask: U16,
+    framing: _Framing = None)
   =>
-    let decoder = _Frames(2)
+    let decoder = _Frames(2, framing)
     let actual = Array[String]
     var start: USize = 0
     var i: USize = 0
@@ -82,7 +85,7 @@ primitive \nodoc\ _CheckChunks
             end
             actual.push(String.from_array(bytes))
           | None => break
-          | _Oversized =>
+          | _Oversized | _InvalidHeader =>
             h.fail("rejected valid stream at " + i.string())
             return
           end

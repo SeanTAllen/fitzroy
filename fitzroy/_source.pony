@@ -7,7 +7,7 @@ actor _Source[A: Any val] is
   let _sink: _Sink[A]
   embed _codec: _Codec[A]
   var _socket: net.TCPConnection = net.TCPConnection.none()
-  embed _frames: _Frames = _Frames(_Limits.bytes())
+  embed _frames: _Frames
   embed _deadline: _Deadline = _Deadline
   var _waiting: Bool = false
   var _records: U64 = 0
@@ -19,11 +19,13 @@ actor _Source[A: Any val] is
     fd: U32,
     handler: SourceHandler[A],
     encoder: TCPSinkEncoder[A],
-    sink: _Sink[A])
+    sink: _Sink[A],
+    framing: _Framing)
   =>
     _run = run
     _sink = sink
     _codec = _Codec[A](handler, encoder)
+    _frames = _Frames(_Limits.bytes(), framing)
     _socket = net.TCPConnection.server(auth, fd, this, this)
 
   fun ref _connection(): net.TCPConnection => _socket
@@ -70,6 +72,7 @@ actor _Source[A: Any val] is
       | let reason: String => _fail(reason)
       end
     | _Oversized => _fail("input / frame exceeds limit")
+    | _InvalidHeader => _fail("input / invalid header")
     | None =>
       if (not _frames.empty()) and (not _deadline.arm(_socket)) then
         _fail("input / timer failed")

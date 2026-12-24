@@ -6,3 +6,7 @@ argument not assignable to parameter
       pipeline.to_sink(sink)
 type argument is outside its constraint
       f.TCPSourceConfig[Array[U8]].u32_be(_Mutable, "127.0.0.1", 0)
+argument not assignable to parameter
+      f.TCPSourceConfig[U32].framed(_Size, "127.0.0.1", 0)
+argument not assignable to parameter
+      f.TCPSourceConfig[U32].framed(handler, "127.0.0.1", 0)

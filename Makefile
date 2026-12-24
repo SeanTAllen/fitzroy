@@ -24,17 +24,22 @@ integration: build
 	$(BUILD_DIR)/tests --ponymaxthreads=2 --only=$(DEADLINES)
 
 EXAMPLE := examples/passthrough
+SHORT := examples/short_frames
 EXAMPLE_SOURCES := $(EXAMPLE) $(wildcard $(EXAMPLE)/*.pony)
 COMMON := Makefile lock.json corral.json
 LIB := fitzroy $(wildcard fitzroy/*.pony) $(COMMON)
 
-build: $(BUILD_DIR)/typed $(BUILD_DIR)/tests $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough
+build: $(BUILD_DIR)/typed $(BUILD_DIR)/tests $(BUILD_DIR)/fixture \
+       $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames
 
 $(BUILD_DIR)/typed: tests/typed $(wildcard tests/typed/*.pony) $(LIB)
 	$(PONYC) tests/typed
 
 $(BUILD_DIR)/passthrough: $(EXAMPLE_SOURCES) $(LIB)
 	$(PONYC) $(EXAMPLE)
+
+$(BUILD_DIR)/short_frames: $(SHORT) $(wildcard $(SHORT)/*.pony) $(LIB)
+	$(PONYC) $(SHORT)
 
 $(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(LIB)
 	$(PONYC) tests
@@ -51,7 +56,8 @@ typecheck: $(BUILD_DIR)/typed
 	  | diff -u tests/negative/expected.txt - || { cat $(TYPE_ERRORS); exit 1; }
 
 lint:
-	corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLE)
+	corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLE) $(SHORT)
 
 clean:
-	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough
+	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests \
+	  $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames
