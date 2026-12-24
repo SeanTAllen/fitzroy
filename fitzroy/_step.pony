@@ -1,12 +1,15 @@
 use buffered = "buffered"
 use c = "collections"
 
+type _Bytes is Array[U8] val
+type _Head is _Step[_Bytes]
+
 type _Result is (Array[ByteSeq] val | String | _Pending)
 
 interface ref _Pending
   fun ref pull(): (_Result | None)
 
-// Only the encoder produces buffers. A String from an intermediate
+// Only a terminal step produces buffers. A String from an intermediate
 // computation is ordinary data, even when it looks like a diagnostic.
 interface ref _Step[A: Any val]
   fun ref apply(input: A, frame: U64): _Result
@@ -22,17 +25,24 @@ class _Read[A: Any val] is _Step[Array[U8] val]
   fun ref apply(input: Array[U8] val, frame: U64): _Result =>
     try _dest(_handler.decode(input)?, frame) else "input / decode failed" end
 
-class _Keyed[A: Any val, B: Any val, S: Any ref] is _Step[A]
+class _Keyed[A: Any val, B: Any val, S: Any ref] is (_Step[A] & _ByKey[A])
   let _stage: _Via[A, B, S]
   let _dest: _Step[B]
   embed _states: c.Map[String, S] = c.Map[String, S]
+  let _distributed: Bool
 
-  new create(stage: _Via[A, B, S], dest: _Step[B]) =>
+  new create(stage: _Via[A, B, S], dest: _Step[B], distributed: Bool) =>
+    _distributed = distributed
     _stage = stage
     _dest = dest
 
   fun ref apply(input: A, frame: U64): _Result =>
-    let key = _stage.key(input)
+    selected(input, _stage.key(input), frame)
+
+  fun ref selected(input: A, key: String, frame: U64): _Result =>
+    if _distributed and (key.size() > _Limits.bytes()) then
+      return _stage.label() + "key too large"
+    end
     let computation = _stage.computation()
     let state =
       try _states(key)?
@@ -40,7 +50,9 @@ class _Keyed[A: Any val, B: Any val, S: Any ref] is _Step[A]
         if _states.size() >= _stage.limit() then
           return _stage.label() + "key limit " + _stage.limit().string()
         end
-        _states.insert(key, computation.initial_state())
+        // A short key can keep the entire receive buffer alive.
+        let stored: String val = if _distributed then key.clone() else key end
+        _states.insert(stored, computation.initial_state())
       end
     try _dest(computation(input, state)?, frame)
     else
@@ -55,15 +67,9 @@ class _Write[A: Any val] is _Step[A]
   fun ref apply(value: A, frame: U64): (Array[ByteSeq] val | String) =>
     // An encoder can return its own buffers without draining the writer.
     let chunks = _encoder(value, buffered.Writer)
-    if chunks.size() > _Limits.buffers() then
-      return "output / too many buffers"
-    end
-    var remaining = _Limits.bytes()
-    var empty: USize = 0
-    for chunk in chunks.values() do
-      if chunk.size() > remaining then return "output / record too large" end
-      remaining = remaining - chunk.size()
-      if chunk.size() == 0 then empty = empty + 1 end
+    (_, let empty, let failure) = _Measure(chunks, "output")
+    match failure
+    | let reason: String => return reason
     end
     if empty == 0 then return chunks end
     let output = recover trn Array[ByteSeq](chunks.size() - empty) end
@@ -71,6 +77,24 @@ class _Write[A: Any val] is _Step[A]
       if chunk.size() > 0 then output.push(chunk) end
     end
     consume output
+
+primitive _Measure
+  fun apply(chunks: Array[ByteSeq] val, phase: String)
+    : (USize, USize, (String | None))
+  =>
+    if chunks.size() > _Limits.buffers() then
+      return (0, 0, phase + " / too many buffers")
+    end
+    var remaining = _Limits.bytes()
+    var empty: USize = 0
+    for chunk in chunks.values() do
+      if chunk.size() > remaining then
+        return (0, 0, phase + " / record too large")
+      end
+      remaining = remaining - chunk.size()
+      if chunk.size() == 0 then empty = empty + 1 end
+    end
+    (_Limits.bytes() - remaining, empty, None)
 
 class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
   let _stage: _Split[A, B]

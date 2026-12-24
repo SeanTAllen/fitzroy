@@ -1,6 +1,8 @@
 use net = "net"
 
 interface val _Launch
+  fun val before(edge: _Edge): _Head ?
+  fun val after(edge: _Edge): _Head ?
   fun apply(env: Env, name: String)
   fun edges(codecs: _Registrations): (Array[_Edge] | String)
 
@@ -13,6 +15,20 @@ class val _Direct[A: Any val] is _Launch
     _name = name
     _input = input
     _output = output
+
+  fun val before(edge: _Edge): _Head ? =>
+    if edge.kind is _Encoded then
+      _input.bind(_PackOutput[A](_output._encode_with()), true)
+    else
+      _input.before(edge)?
+    end
+
+  fun val after(edge: _Edge): _Head ? =>
+    if edge.kind is _Encoded then
+      _Unpack[_Bytes](edge, _OutputBytes)?
+    else
+      _input.after(edge, _Write[A](_output._encode_with()))?
+    end
 
   fun edges(codecs: _Registrations): (Array[_Edge] | String) =>
     let coverage: _Coverage = _Coverage

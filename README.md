@@ -20,6 +20,8 @@ Fitzroy has no release yet. To use the development branch in a Corral project, f
 
 Use [ponyc 0.78.2](https://github.com/ponylang/ponyc/releases/tag/0.78.2), [Corral 0.9.2](https://github.com/ponylang/corral/releases/tag/0.9.2) and the OpenSSL 3 development libraries. Pony's `net` package requires an SSL backend even for these plaintext connections.
 
+Corral fetches [MessagePack 0.8.0](https://github.com/ponylang/msgpack/tree/0.8.0) for the internal worker protocol.
+
 ## Usage
 
 Start the TCP receiver first. This program connects to port 9001 and listens on an available loopback port. Each input record starts with an unsigned four-byte big-endian body length. The receiver gets just the body.
@@ -102,6 +104,10 @@ Each call to `Application.with_codec` returns a new application. Register each t
 Give each combination of type and format revision a unique, nonempty schema name such as `votes/1`. The built-in codecs reserve `fitzroy/string/1` and `fitzroy/bytes/1`.
 
 Change the schema name when the format changes. A codec converts one value to a sequence of buffers and back. The decoded value must give downstream stages the same data and key bytes. An empty encoding still represents one value. Raise an error if the codec cannot encode or decode the value.
+
+The worker tests split a pipeline at each possible boundary. Two independent drivers exchange MessagePack records in one process. A record carries a transfer sequence number and the original frame number. If the pipeline splits after key selection, the record also carries the key. These tests exercise the worker protocol without a peer connection.
+
+For distributed execution, each value must fit in 1 MiB across at most 64 buffers. A key has a separate 1 MiB allowance. Fitzroy checks the key at extraction and checks the encoded value on transfer. Stages on the same worker can pass a value directly, so a size error can depend on placement. Local runs retain the input and output limits below.
 
 ### TCP connections
 

@@ -52,14 +52,30 @@ primitive _Encoded
 type _Kind is (_Body | _Decoded | _Selected | _Computed | _Encoded)
 
 class val _Edge
+  let position: USize
   let kind: _Kind
   let schema: String
   let _entry: _Registration
 
-  new val create(kind': _Kind, schema': String, entry: _Registration) =>
+  new val create(
+    position': USize,
+    kind': _Kind,
+    schema': String,
+    entry: _Registration)
+  =>
+    position = position'
     kind = kind'
     schema = schema'
     _entry = entry
+
+  fun label(): String =>
+    match \exhaustive\ kind
+    | _Body => "frame body"
+    | _Decoded => "decoded input"
+    | _Selected => "stage " + position.string() + " key"
+    | _Computed => "stage " + position.string() + " result"
+    | _Encoded => "encoded output"
+    end
 
   fun codec[A: Any val](): Codec[A] ? =>
     match _entry
@@ -93,13 +109,13 @@ class _Coverage
     end
 
   fun ref raw(kind: (_Body | _Encoded)) =>
-    if not add[Array[U8] val](kind) then _Unreachable() end
+    if not add[Array[U8] val](0, kind) then _Unreachable() end
 
-  fun ref add[A: Any val](kind: _Kind): Bool =>
+  fun ref add[A: Any val](position: USize, kind: _Kind): Bool =>
     for (entry, schema) in _entries.values() do
       match entry
       | let known: _CodecFor[A] =>
-        edges.push(_Edge(kind, schema, entry))
+        edges.push(_Edge(position, kind, schema, entry))
         return true
       end
     end
