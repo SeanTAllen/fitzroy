@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '27 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [debug, release]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build, lint and test
+        env:
+          IMAGE: ${{ github.event_name == 'schedule' && 'ghcr.io/ponylang/shared-docker-ci-standard-builder:nightly' || 'ghcr.io/ponylang/ponyc:0.78.2' }}
+          CONFIG: ${{ matrix.config }}
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src "$IMAGE" \
+            sh -ec 'corral fetch && make lint test config="$1"' sh "$CONFIG"
