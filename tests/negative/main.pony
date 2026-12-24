@@ -37,6 +37,8 @@ actor Main
       app.with_codec[U32](_WrongEncode)
       app.with_codec[U32](_WrongDecode)
       app.with_codec[Array[U8]](_Mutable)
+      f.Fitzroy.build_application(env, "Typed", app, port)
+      f.WorkerConfig.listen("v1", port.u32())
     else
       env.exitcode(1)
     end

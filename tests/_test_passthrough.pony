@@ -3,15 +3,27 @@ use files = "files"
 use net = "net"
 use pt = "pony_test"
 use proc = "process"
+use signals = "signals"
 use time = "time"
 
 primitive \nodoc\ _AwaitClient
 primitive \nodoc\ _AwaitInput
 primitive \nodoc\ _AwaitDrain
+
+class \nodoc\ val _InputFailure
+  let reason: String
+
+  new val create(reason': String) => reason = reason'
+
+primitive \nodoc\ _OccupiedPort
+primitive \nodoc\ _WrongJob
+primitive \nodoc\ _LoseConnector
+primitive \nodoc\ _LosePeer
 primitive \nodoc\ _LoseSink
 
 type _ExpectedExit is
-  (USize | String | _AwaitClient | _AwaitInput | _AwaitDrain | _LoseSink)
+  ( USize | String | _AwaitClient | _AwaitInput | _AwaitDrain | _LoseSink
+    | _WrongJob | _LosePeer | _LoseConnector | _InputFailure | _OccupiedPort )
 
 primitive \nodoc\ _WaitPhase
   fun apply(result: _ExpectedExit): (String | None) =>
@@ -28,6 +40,7 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
   let _input: String
   let _expected: String
   let _result: _ExpectedExit
+  let _paired: Bool
   let _pause: U64
 
   new iso create(
@@ -37,8 +50,10 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
     result: _ExpectedExit,
     next: ((USize, String) | None) = None,
     program: String = "passthrough",
-    pause: U64 = 0)
+    pause: U64 = 0,
+    paired: Bool = false)
   =>
+    _paired = paired
     _case = case_name
     _program = program
     _next = next
@@ -60,7 +75,8 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
     h.long_test(time.Nanos.from_seconds(seconds))
     let timers = time.Timers
     let probe =
-      _Probe(h, path, _input, _expected, _result, _next, timers, _pause)
+      _Probe(
+        h, path, _input, _expected, _result, _next, timers, _pause, _paired)
     h.dispose_when_done(probe)
     h.dispose_when_done(timers)
     // Leave five seconds for the process monitor to reap the child.
@@ -104,6 +120,10 @@ actor \nodoc\ _Probe is
   let _path: files.FilePath
   let _receiver: _Receiver
   let _timers: time.Timers
+  let _paired: Bool
+  var _peer: (proc.ProcessMonitor | None) = None
+  var _announcement: String = ""
+  var _port: U16 = 0
   var _pause: U64
   var _paused: Bool = false
   var _receiver_closed: Bool = false
@@ -129,9 +149,11 @@ actor \nodoc\ _Probe is
     result: _ExpectedExit,
     next: ((USize, String) | None),
     timers: time.Timers,
-    pause: U64)
+    pause: U64,
+    paired: Bool)
   =>
     _h = h
+    _paired = paired
     _timers = timers
     _pause = pause
     _next = next
@@ -145,25 +167,132 @@ actor \nodoc\ _Probe is
   be listened(port: U16) =>
     if _state isnt _Running then return end
     _launch = time.Time.nanos()
-    let args: Array[String] val =
-      [_path.path; port.string(); "--ponymaxthreads=2"]
+    _port = port
+    if _result is _OccupiedPort then
+      let args: Array[String] val =
+        [ _path.path; port.string(); "listen"; port.string()
+          "--ponymaxthreads=2" ]
+      _child = _launch_child(this, args)
+    elseif _paired then
+      let args: Array[String] val =
+        [_path.path; port.string(); "listen"; "0"; "--ponymaxthreads=2"]
+      _peer = _launch_child(_ListenerCapture(this), args)
+    else
+      let args: Array[String] val =
+        [_path.path; port.string(); "--ponymaxthreads=2"]
+      _child = _launch_child(this, args)
+    end
+
+  be peer_address(prefix: String) =>
+    if (_state isnt _Running) or (_announcement != "") then return end
+    if not prefix.contains("\n") then return end
+    try
+      let line = prefix.trim(0, prefix.find("\n")?.usize())
+      let marker = "peer 127.0.0.1 "
+      if not line.at(marker) then error end
+      let port = line.trim(marker.size())
+      if (port.u16()? == 0) or (port.u16()?.string() != port) then error end
+      _announcement = line + "\n"
+      let sink =
+        if _result is _WrongJob then
+          if _port == 1 then "2" else "1" end
+        else
+          _port.string()
+        end
+      let args: Array[String] val =
+        [_path.path; sink; "connect"; port; "--ponymaxthreads=2"]
+      _child = _launch_child(this, args)
+    else
+      _fail("invalid peer address")
+    end
+
+  fun ref _launch_child(observer: _Observer, args: Array[String] val)
+    : (proc.ProcessMonitor | None)
+  =>
     let started =
       proc.StartProcess(
         proc.StartProcessAuth(_h.env.root),
         bp.ApplyReleaseBackpressureAuth(_h.env.root),
-        _Capture(this),
+        _Capture(observer),
         _path,
         args,
         [])
     match \exhaustive\ started
     | let child: proc.ProcessMonitor =>
-      _child = child
       child.done_writing()
+      child
     | let err: proc.ProcessError => _fail(err.string())
+    end
+
+  fun _label(): String =>
+    match files.Path.base(_path.path)
+    | "word_count" => "Word Count / Input / "
+    | "alphabet" => "Alphabet / Input / "
+    | "typed" => "Typed / Input / "
+    | "short_frames" => "ShortFrames / Input / "
+    else "Passthrough / Input / "
+    end
+
+  fun _check_signal(killed: proc.Signaled) =>
+    let signal = killed.signal()
+    _h.assert_true((signal == signals.Sig.term()) or
+      (signal == signals.Sig.kill()))
+
+  be listener_finished(
+    status: _Status,
+    out: String,
+    err: String,
+    overflow: Bool)
+  =>
+    _peer = None
+    if _state is _Done then return end
+    if _state is _Stopping then
+      _stopping(status)
+      return
+    end
+    _h.assert_false(overflow)
+    let label = _label()
+    match (_result, status)
+    | (let count: USize, let exit: proc.Exited) =>
+      _h.assert_eq[I32](0, exit.exit_code())
+      let expected: String val =
+        _announcement + "records " + count.string() + "\n"
+      _CheckStream(_h, "stdout", expected, out)
+      _CheckStream(_h, "stderr", "", err)
+    | (_LosePeer, let killed: proc.Signaled) =>
+      _check_signal(killed)
+      _CheckStream(_h, "stdout", _announcement, out)
+    | (let failure: (_LoseSink | _WrongJob | _LoseConnector | String
+          | _InputFailure),
+        let exit: proc.Exited) =>
+      _h.assert_eq[I32](1, exit.exit_code())
+      let expected =
+        match \exhaustive\ failure
+        | _LoseSink => "output / sink closed"
+        | _WrongJob | _LoseConnector | let _: _InputFailure =>
+          "peer / connection lost"
+        | let message: String => message
+        end
+      _CheckStream(_h, "stdout", _announcement, out)
+      _CheckStream(_h, "stderr", label + expected + "\n", err)
+    else
+      _fail("unexpected peer exit " + status.string())
+      return
+    end
+    if _announcement == "" then _fail("missing peer address")
+    else _complete()
     end
 
   be output(prefix: String) =>
     if _state isnt _Running then return end
+    if _result is _OccupiedPort then
+      _fail("peer started on an occupied port")
+      return
+    end
+    if _result is _WrongJob then
+      _fail("input opened before job agreement")
+      return
+    end
     if _address == "" then
       if not prefix.contains("\n") then return end
       try
@@ -202,6 +331,10 @@ actor \nodoc\ _Probe is
     _fail("could not connect to worker")
 
   be receiver_ready() =>
+    if _result is _WrongJob then
+      _fail("sink opened before job agreement")
+      return
+    end
     _receiver_ready = true
     _start()
 
@@ -210,6 +343,13 @@ actor \nodoc\ _Probe is
     if _state isnt _Running then return end
     if _started or (not _connected) or (not _ready) then return end
     _started = true
+    if _result is _LosePeer then
+      match _peer
+      | let peer: proc.ProcessMonitor => peer.dispose()
+      else _fail("missing peer")
+      end
+      return
+    end
     if _result is _LoseSink then
       _receiver.shutdown()
       return
@@ -263,6 +403,12 @@ actor \nodoc\ _Probe is
       _fail("wrong response at offset " + _received.string())
     end
     _received = _received + bytes.size()
+    if (_result is _LoseConnector) and (_received == _expected.size()) then
+      match _child
+      | let child: proc.ProcessMonitor => child.dispose()
+      else _fail("missing connector")
+      end
+    end
     match _next
     | (let after: USize, _) =>
       if _received > after then _fail("response before second write") end
@@ -291,27 +437,25 @@ actor \nodoc\ _Probe is
   be finished(status: _Status, out: String, err: String, overflow: Bool) =>
     _child = None
     if _state is _Done then return end
+    if _state is _Stopping then
+      _stopping(status)
+      return
+    end
     match status
     | let err': proc.ProcessError if err'.error_type is proc.WaitpidError =>
       _h.fail("child cleanup unverified")
     end
-    if _state is _Stopping then
-      _state = _Done
-      _h.complete(false)
-      return
-    end
     match status
+    | let killed: proc.Signaled if _result is _LoseConnector =>
+      _check_signal(killed)
+      _h.assert_false(overflow)
+      _CheckStream(_h, "stdout", _address + "ready\n", out)
+      _CheckStream(_h, "stderr", "", err)
+      _complete()
     | let exit: proc.Exited =>
       let prefix: String val = _address + "ready\n"
       _h.assert_false(overflow)
-      let label =
-        match files.Path.base(_path.path)
-        | "word_count" => "Word Count / Input / "
-        | "alphabet" => "Alphabet / Input / "
-        | "typed" => "Typed / Input / "
-        | "short_frames" => "ShortFrames / Input / "
-        else "Passthrough / Input / "
-        end
+      let label = _label()
       match _WaitPhase(_result)
       | let phase: String =>
         _h.assert_true(_address != "")
@@ -333,14 +477,35 @@ actor \nodoc\ _Probe is
         let expected: String val = prefix + "records " + count.string() + "\n"
         _CheckStream(_h, "stdout", expected, out)
         _CheckStream(_h, "stderr", "", err)
-      | _LoseSink =>
+      | _WrongJob | _OccupiedPort =>
+        _h.assert_eq[I32](1, exit.exit_code())
+        _CheckStream(_h, "stdout", "", out)
+        let reason =
+          if _result is _WrongJob then "peer / job mismatch"
+          else "peer / listen failed"
+          end
+        _CheckStream(_h, "stderr", label + reason + "\n", err)
+        _closed = true
+        _complete()
+        return
+      | let input: _InputFailure =>
         _h.assert_eq[I32](1, exit.exit_code())
         _CheckStream(_h, "stdout", prefix, out)
-        _CheckStream(_h, "stderr", label + "output / sink closed\n", err)
+        _CheckStream(_h, "stderr", label + input.reason + "\n", err)
+      | _LoseConnector => _fail("connector exited before interruption")
+      | _LosePeer | _LoseSink =>
+        _h.assert_eq[I32](1, exit.exit_code())
+        _CheckStream(_h, "stdout", prefix, out)
+        let why =
+          if _paired then "peer / connection lost"
+          else "output / sink closed"
+          end
+        _CheckStream(_h, "stderr", label + why + "\n", err)
       | let failure: String =>
         _h.assert_eq[I32](1, exit.exit_code())
         _CheckStream(_h, "stdout", prefix, out)
-        _CheckStream(_h, "stderr", label + failure + "\n", err)
+        let why = if _paired then "peer / connection lost" else failure end
+        _CheckStream(_h, "stderr", label + why + "\n", err)
       end
       if not _started then _fail("missing handshake") else _complete() end
     else
@@ -348,12 +513,17 @@ actor \nodoc\ _Probe is
     end
 
   fun ref _complete() =>
-    if (_child is None) and _closed and _receiver_closed and
-      (_state is _Running)
+    if (_child isnt None) or (_peer isnt None) or (not _closed) or
+      (_state isnt _Running)
     then
+      return
+    end
+    if _receiver_closed then
       _state = _Done
       _h.assert_eq[USize](_expected.size(), _received)
       _h.complete(true)
+    elseif (_result is _WrongJob) or (_result is _OccupiedPort) then
+      _receiver.verify_unused()
     end
 
   be failed(reason: String) => _fail(reason)
@@ -363,21 +533,32 @@ actor \nodoc\ _Probe is
   fun ref _fail(reason: String) =>
     if _state isnt _Running then return end
     _h.fail(reason)
-    match _child
-    | let child: proc.ProcessMonitor =>
-      _state = _Stopping
-      child.dispose()
-    else
+    _state = _Stopping
+    _stop_children()
+    _stopping()
+
+  fun ref _stopping(status: (_Status | None) = None) =>
+    match status
+    | let err: proc.ProcessError if err.error_type is proc.WaitpidError =>
+      _h.fail("child cleanup unverified")
+    end
+    if (_child is None) and (_peer is None) then
       _state = _Done
       _h.complete(false)
+    end
+
+  fun _stop_children() =>
+    match _child
+    | let child: proc.ProcessMonitor => child.dispose()
+    end
+    match _peer
+    | let peer: proc.ProcessMonitor => peer.dispose()
     end
 
   be dispose() =>
     _receiver.shutdown()
     _state = _Done
-    match _child
-    | let child: proc.ProcessMonitor => child.dispose()
-    end
+    _stop_children()
     if (_address != "") and (_result isnt _AwaitClient) then
       _socket.hard_close()
     end

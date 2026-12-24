@@ -23,7 +23,7 @@ class \nodoc\ iso _TestRoutes is pt.UnitTest
     end
     for i in plan.edges.keys() do
       let left = plan.sender(i)?
-      let right = plan.receiver(i)?
+      let right = _Driver(plan.receiver(i)?)
       for (j, text) in inputs.pairs() do
         let result = _RunFrame(left, text.array(), right)?
         h.assert_eq[String](outputs(j)?, result, "edge " + i.string())
@@ -36,7 +36,7 @@ class \nodoc\ iso _TestRoutes is pt.UnitTest
     let keyed = counts.to_sink(sink)._prepare() as _Routes
     h.assert_eq[USize](2, keyed.preferred())
     let first = keyed.sender(2)?
-    let second = keyed.receiver(2)?
+    let second = _Driver(keyed.receiver(2)?)
     let binary = String.from_array([255; 0])
     h.assert_eq[String]("1", _RunFrame(first, [], second)?)
     h.assert_eq[String]("1", _RunFrame(first, binary.array(), second)?)
@@ -54,7 +54,7 @@ class \nodoc\ iso _TestRoutes is pt.UnitTest
     let route = values._prepare() as _Routes
     for i in route.edges.keys() do
       h.assert_eq[String](
-        "0202", _RunFrame(route.sender(i)?, [], route.receiver(i)?)?)
+        "0202", _RunFrame(route.sender(i)?, [], _Driver(route.receiver(i)?))?)
     end
 
 primitive \nodoc\ _RunFrame
@@ -111,12 +111,16 @@ class \nodoc\ iso _TestOwnership is pt.UnitTest
     let right = _plan(_Located(calls, "R"))?
     for i in left.edges.keys() do
       let before = left.sender(i)?
-      let after = right.receiver(i)?
+      let after = _Driver(right.receiver(i)?)
       h.assert_eq[String]("a1", _RunFrame(before, "a".array(), after)?)
       let raw: _Bytes = [255; 0]
       h.assert_eq[String](
         String.from_array([255; 0; '2']), _RunFrame(before, raw, after)?)
     end
+    let bad: _Bytes = [0x96; 1; 1; 1; 3; 0xc4; 1; 'k'; 0xc4; 1; 'x']
+    h.assert_eq[String](
+      "peer / invalid frame / stage 1 key",
+      _Driver(right.receiver(2)?).start(bad) as String)
     calls.check()
 
   fun _plan(at: _Located): _Routes ? =>
@@ -193,7 +197,7 @@ class \nodoc\ iso _TestRemoteFailure is pt.UnitTest
     let app = Pipeline[String]._from("Input", _Nested(3)).to_sink(sink)
     let plan = app._prepare() as _Routes
     let left = plan.sender(2)?
-    let right = plan.receiver(2)?
+    let right = _Driver(plan.receiver(2)?)
     h.assert_eq[String]("abc", _RunFrame(left, "a,bc".array(), right)?)
     h.assert_eq[String](
       "xyzstage 2 / Letters / output limit 3",
@@ -218,7 +222,7 @@ class \nodoc\ iso _TestRemoteFailure is pt.UnitTest
         else "stage 1 / Count / key too large"
         end
       h.assert_eq[String](
-        reason, _RunFrame(routes.sender(i)?, [], routes.receiver(i)?)?)
+        reason, _RunFrame(routes.sender(i)?, [], _Driver(routes.receiver(i)?))?)
     end
     let local: _Driver = _Driver(path.bind(_Write[String](_Text)))
     h.assert_eq[String]("1", _RunFrame(local, [])?)
@@ -231,7 +235,7 @@ class \nodoc\ iso _TestRemoteFailure is pt.UnitTest
     h.assert_eq[String](
       "peer / decoded input / value encoding failed",
       sender.start([]) as String)
-    let receiver = failing.receiver(1)?
+    let receiver = _Driver(failing.receiver(1)?)
     let valid: _Bytes = [0x96; 1; 1; 1; 1; 0xc0; 0xc4; 0]
     h.assert_eq[String](
       "peer / decoded input / value decoding failed",
@@ -262,14 +266,23 @@ class \nodoc\ iso _TestTransferSequence is pt.UnitTest
     let second: _Bytes = [0x96; 1; 1; 2; 3; 0xc0; 0xc4; 1; 'b']
     let third: _Bytes = [0x96; 1; 1; 3; 5; 0xc0; 0xc4; 1; 'c']
     let old: _Bytes = [0x96; 1; 1; 2; 2; 0xc0; 0xc4; 1; 'b']
-    let invalid = "peer / invalid transfer / decoded input"
-    let valid = plan.receiver(plan.preferred())?
+    h.assert_eq[String](
+      "peer / invalid frame / decoded input",
+      _Driver(plan.receiver(plan.preferred())?).start(first) as String)
+    let split = Pipeline[String]._from("Input", _Words())
+      .to[String](_Repeat, 2)
+      .to_sink(out)
+      ._prepare() as _Routes
+    let invalid = "peer / invalid transfer / stage 1 result"
+    let head = split.receiver(2)?
+    let valid = _Driver(head)
     h.assert_eq[String]("a", _RunFrame(valid, first)?)
     h.assert_eq[String]("b", _RunFrame(valid, second)?)
     h.assert_eq[String]("c", _RunFrame(valid, third)?)
+    h.assert_eq[U64](5, head.original_frame())
     let bad: Array[_Bytes] val = [first; third; old]
     for packet in bad.values() do
-      let receiver = plan.receiver(1)?
+      let receiver = _Driver(split.receiver(2)?)
       h.assert_eq[String]("a", _RunFrame(receiver, first)?)
       h.assert_eq[String](invalid, _RunFrame(receiver, packet)?)
       h.assert_true(receiver.blocked())
@@ -277,7 +290,7 @@ class \nodoc\ iso _TestTransferSequence is pt.UnitTest
 
     // Zero external bytes must not strand the sending driver.
     let sender = plan.sender(2)?
-    let receiver = plan.receiver(2)?
+    let receiver = _Driver(plan.receiver(2)?)
     h.assert_eq[String]("", _RunFrame(sender, [], receiver)?)
     h.assert_eq[String]("y", _RunFrame(sender, "y".array(), receiver)?)
     h.assert_eq[U64](2, receiver.records())

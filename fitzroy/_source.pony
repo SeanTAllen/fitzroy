@@ -1,27 +1,27 @@
 use net = "net"
 
-actor _Source[A: Any val] is
+actor _Source is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
-  let _run: _Run[A]
-  let _sink: _Sink[A]
-  embed _driver: _Driver
+  let _run: _Run
+  let _sink: _Writer
+  let _driver: _Driver
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _frames: _Frames
   embed _deadline: _Deadline = _Deadline
+  var _started: Bool = false
   var _failure: (String | None) = None
 
   new create(
-    run: _Run[A],
+    run: _Run,
     auth: net.TCPServerAuth,
     fd: U32,
-    path: _Path[A],
-    encoder: TCPSinkEncoder[A],
-    sink: _Sink[A],
+    driver: _Driver iso,
+    sink: _Writer,
     framing: _Framing)
   =>
     _run = run
     _sink = sink
-    _driver = _Driver(path.bind(_Write[A](encoder)))
+    _driver = consume driver
     _frames = _Frames(_Limits.bytes(), framing)
     _socket = net.TCPConnection.server(auth, fd, this, this)
 
@@ -33,7 +33,9 @@ actor _Source[A: Any val] is
     _run.ready()
 
   be start_reading() =>
-    if not _socket.is_closed() then _socket.unmute() end
+    if _socket.is_closed() then return end
+    _started = true
+    _socket.unmute()
 
   fun ref _on_start_failure(reason: net.StartFailureReason) =>
     _run.failed("setup / source connection failed")
@@ -87,15 +89,31 @@ actor _Source[A: Any val] is
     _socket.hard_close()
 
   fun ref _on_closed() =>
-    let unfinished = _driver.close()
-    match _failure
+    match \exhaustive\ _InputEnd(_started, _driver, _frames, _failure)
+    | let count: U64 => _run.end_input(count)
     | let reason: String => _run.failed(reason)
+    end
+
+primitive _InputEnd
+  fun apply(
+    started: Bool,
+    driver: _Driver,
+    frames: _Frames,
+    failure: (String | None))
+    : (U64 | String)
+  =>
+    // A socket error can close the muted connection before the peer
+    // handshake completes. No input can finish during setup.
+    if not started then return "setup / source connection failed" end
+    let unfinished = driver.close()
+    match failure
+    | let reason: String => reason
     else
       match unfinished
-      | let reason: String => _run.failed(reason)
+      | let reason: String => reason
       else
-        if not _frames.empty() then _run.failed("input / truncated frame")
-        else _run.end_input(_driver.records())
+        if not frames.empty() then "input / truncated frame"
+        else driver.records()
         end
       end
     end

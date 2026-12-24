@@ -6,9 +6,9 @@ interface val _Path[A: Any val]
   fun issue(): (String | None)
   fun position(): USize
   fun describe(coverage: _Coverage): (String | None)
-  fun val bind(dest: _Step[A], distributed: Bool = false): _Head
-  fun val before(edge: _Edge): _Head ?
-  fun val after(edge: _Edge, dest: _Step[A]): _Head ?
+  fun val bind(dest: _Step[A], cut: (_Cut | None) = None): _Head
+  fun val before(cut: _Cut): _Head ?
+  fun val after(cut: _Cut, dest: _Step[A]): _Inbound ?
 
 class val _Start[A: Any val] is _Path[A]
   let _input: TCPSourceConfig[A]
@@ -25,20 +25,20 @@ class val _Start[A: Any val] is _Path[A]
     coverage.raw(_Body)
     if not coverage.add[A](0, _Decoded) then "input / missing codec" end
 
-  fun val bind(dest: _Step[A], distributed: Bool = false): _Head =>
+  fun val bind(dest: _Step[A], cut: (_Cut | None) = None): _Head =>
     _Read[A](_input._decode_with(), dest)
 
-  fun val before(edge: _Edge): _Head ? =>
-    match edge.kind
-    | _Body => _Pack[_Bytes](edge)?
-    | _Decoded => bind(_Pack[A](edge)?, true)
+  fun val before(cut: _Cut): _Head ? =>
+    match cut.edge.kind
+    | _Body => _Pack[_Bytes](cut.edge)?
+    | _Decoded => bind(_Pack[A](cut.edge)?, cut)
     else error
     end
 
-  fun val after(edge: _Edge, dest: _Step[A]): _Head ? =>
-    match edge.kind
-    | _Body => _Unpack[_Bytes](edge, bind(dest, true))?
-    | _Decoded => _Unpack[A](edge, dest)?
+  fun val after(cut: _Cut, dest: _Step[A]): _Inbound ? =>
+    match cut.edge.kind
+    | _Body => _Unpack[_Bytes](cut, bind(dest, cut))?
+    | _Decoded => _Unpack[A](cut, dest)?
     else error
     end
 
@@ -87,25 +87,25 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
       _StageLabel(_position, stage.name) + "missing codec"
     end
 
-  fun val bind(dest: _Step[B], distributed: Bool = false): _Head =>
-    _path.bind(_Keyed[A, B, S](this, dest, distributed), distributed)
+  fun val bind(dest: _Step[B], cut: (_Cut | None) = None): _Head =>
+    _path.bind(_Keyed[A, B, S](this, dest, cut), cut)
 
-  fun val before(edge: _Edge): _Head ? =>
-    if edge.position != _position then return _path.before(edge)? end
-    match edge.kind
-    | _Selected => _path.bind(_Pack[A](edge, _key)?, true)
-    | let stage: _Computed => bind(_Pack[B](edge)?, true)
+  fun val before(cut: _Cut): _Head ? =>
+    if cut.edge.position != _position then return _path.before(cut)? end
+    match cut.edge.kind
+    | _Selected => _path.bind(_Pack[A](cut.edge, _key)?, cut)
+    | let stage: _Computed => bind(_Pack[B](cut.edge)?, cut)
     else error
     end
 
-  fun val after(edge: _Edge, dest: _Step[B]): _Head ? =>
-    if (edge.position == _position) and edge.computed() then
-      return _Unpack[B](edge, dest)?
+  fun val after(cut: _Cut, dest: _Step[B]): _Inbound ? =>
+    if (cut.edge.position == _position) and cut.edge.computed() then
+      return _Unpack[B](cut, dest)?
     end
-    let keyed = _Keyed[A, B, S](this, dest, true)
-    if edge.position != _position then return _path.after(edge, keyed)? end
-    if edge.kind isnt _Selected then error end
-    _Unpack[A].selected(edge, keyed)?
+    let keyed = _Keyed[A, B, S](this, dest, cut)
+    if cut.edge.position != _position then return _path.after(cut, keyed)? end
+    if cut.edge.kind isnt _Selected then error end
+    _Unpack[A].selected(cut, keyed)?
 
   fun key(input: A): String => _key(input)
   fun limit(): USize => _max
@@ -151,20 +151,20 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
       _StageLabel(_position, stage.name) + "missing codec"
     end
 
-  fun val bind(dest: _Step[B], distributed: Bool = false): _Head =>
-    _path.bind(_Expand[A, B](this, dest), distributed)
+  fun val bind(dest: _Step[B], cut: (_Cut | None) = None): _Head =>
+    _path.bind(_Expand[A, B](this, dest, cut), cut)
 
-  fun val before(edge: _Edge): _Head ? =>
-    if edge.position != _position then return _path.before(edge)? end
-    if not edge.computed() then error end
-    bind(_Pack[B](edge)?, true)
+  fun val before(cut: _Cut): _Head ? =>
+    if cut.edge.position != _position then return _path.before(cut)? end
+    if not cut.edge.computed() then error end
+    bind(_Pack[B](cut.edge)?, cut)
 
-  fun val after(edge: _Edge, dest: _Step[B]): _Head ? =>
-    if edge.position != _position then
-      return _path.after(edge, _Expand[A, B](this, dest))?
+  fun val after(cut: _Cut, dest: _Step[B]): _Inbound ? =>
+    if cut.edge.position != _position then
+      return _path.after(cut, _Expand[A, B](this, dest, cut))?
     end
-    if not edge.computed() then error end
-    _Unpack[B](edge, dest)?
+    if not cut.edge.computed() then error end
+    _Unpack[B](cut, dest)?
 
   fun limit(): USize => _max
   fun computation(): StatelessComputation[A, B] => _computation

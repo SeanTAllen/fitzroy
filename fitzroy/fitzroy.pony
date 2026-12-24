@@ -20,10 +20,19 @@ primitive Fitzroy
     """
     Pipeline[A]._create(name, config)
 
-  fun build_application(env: Env, name: String, app: Application) =>
+  fun build_application(
+    env: Env,
+    name: String,
+    app: Application,
+    worker: (WorkerConfig | None) = None)
+  =>
     """
-    Start a fresh run. The worker reports its listening address, readiness
-    and final record count on stdout. On failure, the worker stops the run,
+    Start a local run or one side of a two-worker run. The input owner
+    reports its listening address and readiness on stdout. Each worker
+    reports the final input count on success. On failure the worker stops,
     reports the phase on stderr and sets a nonzero process exit code.
     """
-    app._launch(env, name)
+    match \exhaustive\ worker
+    | None => app._launch(env, name)
+    | let config: WorkerConfig => config._start(env, name, app)
+    end

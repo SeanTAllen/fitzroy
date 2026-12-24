@@ -16,4 +16,4 @@ Keeps a running total for each lowercase ASCII letter. Use this example to see h
 
 ## [word_count](word_count/)
 
-Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage. The worker codec for `WordTotal` reuses the word buffer.
+Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage. Run the same program in one process or use `WorkerConfig` to split the pipeline across two processes on loopback. The worker codec for `WordTotal` reuses the word buffer.

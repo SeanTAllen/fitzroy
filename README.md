@@ -4,7 +4,7 @@ Fitzroy is a stream processing library in Pony. It reads framed TCP records and 
 
 ## Status
 
-Fitzroy is in development. Each run handles one input connection and one output connection. It has no replay or recovery yet.
+Fitzroy is in development. Run a pipeline in one process or split it across two processes on the same host. Each run handles one input connection and one output connection. It has no replay or recovery yet.
 
 ## Installation
 
@@ -89,9 +89,41 @@ Set a positive `max_keys` for each stage. At capacity, the stage can still updat
 
 A computation error also stops the run. Fitzroy reports the stage number and name. Stage numbers start at 1 after the source. Fitzroy does not roll back earlier updates.
 
+### Two workers
+
+Run two copies of the same executable on a trusted host. Pass a [WorkerConfig](fitzroy/worker_config.pony) as the fourth argument to `Fitzroy.build_application`. Omit the argument to run locally. The [Word Count example](examples/word_count/README.md) shows both modes.
+
+If you declare a structural interface for `build_application`, include the fourth parameter `worker: (f.WorkerConfig | None) = None`. To keep a local callback that takes only an application, use `f.Fitzroy~build_application(env, name where worker = None)`.
+
+Start the sink receiver first. In the first process, use a listening worker.
+
+```pony
+let worker = f.WorkerConfig.listen("word-count/1", 0)
+f.Fitzroy.build_application(env, "Word Count", app, worker)
+```
+
+The worker prints `peer 127.0.0.1 PORT`. Pass that port as a nonzero `U16` to the second process.
+
+```pony
+let worker = f.WorkerConfig.connect("word-count/1", port)
+f.Fitzroy.build_application(env, "Word Count", app, worker)
+```
+
+The peer connection uses plaintext TCP on IPv4 loopback. Fitzroy does not authenticate the processes. After each worker validates its configuration and binds its stages, it has 30 seconds to complete network setup. This includes the connection from the input sender.
+
+Before opening either application socket, the workers compare the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, codec schemas for the stream types in the pipeline and where the pipeline splits. Use the same spelling for addresses. Each encoded job description can use up to 1 MiB, excluding the handshake header.
+
+Give both workers the same nonempty application revision. Change it when you change callback behavior. For example, two handlers can interpret the same four header bytes differently. Fitzroy cannot detect that change from the header length.
+
+Fitzroy splits the pipeline automatically. The listening worker connects to the sink. The connecting worker opens the input listener and prints `listening` and `ready` as in a local run. In Word Count, the connecting worker decodes each input frame. The listening worker splits the text and updates the counters.
+
+The connecting worker waits for the listening worker to finish each transfer. During processing, the listening worker sends a progress message every 10 seconds if no peer write is pending. Once the connecting worker finishes writing a transfer, it stops the run if it receives neither progress nor completion for 30 seconds. Progress messages indicate that the network actor can respond. A computation can still take an unlimited amount of time.
+
+Check both process exit codes. Each worker prints `records COUNT` on success. The count includes every original input frame, even a frame that produces no output. A failure during the final exchange can leave one process reporting success while the other fails. Fitzroy does not retry the connection or roll back output.
+
 ### Worker codecs
 
-Worker transport is in development. You can register a [Codec](fitzroy/codec.pony) for each custom stream type. Local runs ignore these registrations. Fitzroy currently runs one worker.
+Register a [Codec](fitzroy/codec.pony) for each custom stream type before a two-worker run. Fitzroy checks every possible boundary at startup. Local runs ignore these registrations.
 
 ```pony
 let app = totals.to_sink(output)
@@ -105,11 +137,9 @@ Give each combination of type and format revision a unique, nonempty schema name
 
 Change the schema name when the format changes. A codec converts one value to a sequence of buffers and back. The decoded value must give downstream stages the same data and key bytes. An empty encoding still represents one value. Raise an error if the codec cannot encode or decode the value.
 
-The worker tests split a pipeline at each possible boundary. Two independent drivers exchange MessagePack records in one process. A record carries a transfer sequence number and the original frame number. If the pipeline splits after key selection, the record also carries the key. These tests exercise the worker protocol without a peer connection.
+Workers exchange MessagePack records. Each record carries a transfer sequence number and the original frame number. If the pipeline splits after key selection, the record also carries the key.
 
-The worker tests also compare two job descriptions in memory. Each description includes the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, codec schemas and the selected boundary. Each description includes a nonempty application revision. A change to how a custom handler interprets a header requires a new revision. The encoded description can use up to 1 MiB. This limit excludes the handshake header.
-
-For distributed execution, each value must fit in 1 MiB across at most 64 buffers. A key has a separate 1 MiB allowance. Fitzroy checks the key at extraction and checks the encoded value on transfer. Stages on the same worker can pass a value directly, so a size error can depend on placement. Local runs retain the input and output limits below.
+Each encoded value sent between workers must fit in 1 MiB across at most 64 buffers. A key has a separate 1 MiB allowance. Fitzroy checks the key at extraction and checks the encoded value on transfer. Stages on the same worker can pass a value directly, so a size error can depend on placement. Local runs retain the input and output limits below.
 
 ### TCP connections
 
@@ -136,6 +166,6 @@ make test
 make test config=debug
 ```
 
-`make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
+`make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both commands run tests sequentially. When tests overlap, a child process can keep another test’s socket open.
 
-`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [twenty invalid calls](tests/negative/main.pony).
+`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [invalid calls](tests/negative/main.pony).
