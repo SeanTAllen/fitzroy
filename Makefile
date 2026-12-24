@@ -17,11 +17,11 @@ DEADLINES := integration/passthrough/deadline/
 
 test: build typecheck
 	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --exclude=$(DEADLINES)
-	$(BUILD_DIR)/tests --ponymaxthreads=4 --only=$(DEADLINES)
+	$(BUILD_DIR)/tests --ponymaxthreads=2 --only=$(DEADLINES)
 
 integration: build
 	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --only=integration/ --exclude=$(DEADLINES)
-	$(BUILD_DIR)/tests --ponymaxthreads=4 --only=$(DEADLINES)
+	$(BUILD_DIR)/tests --ponymaxthreads=2 --only=$(DEADLINES)
 
 EXAMPLE := examples/passthrough
 EXAMPLE_SOURCES := $(EXAMPLE) $(wildcard $(EXAMPLE)/*.pony)

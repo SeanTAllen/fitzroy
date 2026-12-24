@@ -64,7 +64,7 @@ A truncated or oversized frame, a decode error, an output limit violation or a t
 
 ## Build and test
 
-The test harness needs Linux with kernel 5.3 or later and GNU Make. Run these commands from the project root.
+The test harness needs two physical CPU cores, Linux with kernel 5.3 or later and GNU Make. Run these commands from the project root.
 
 ```sh
 corral fetch
@@ -73,6 +73,6 @@ make test
 make test config=debug
 ```
 
-`make build` compiles the example, test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests together.
+`make build` compiles the example, test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
 
 `make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [four invalid calls](tests/negative/main.pony).
