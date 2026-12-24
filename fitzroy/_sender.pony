@@ -15,6 +15,17 @@ class _Send
 
   fun idle(): Bool => _state is _Idle
 
+  fun refused(): Bool =>
+    match _state
+    | let pending: Array[ByteSeq] val => true
+    else false
+    end
+
+  // Replacing a refused heartbeat with credit preserves the write deadline.
+  fun ref replace(data: Array[ByteSeq] val) ? =>
+    if not refused() then error end
+    _state = data
+
   fun ref offer(data: Array[ByteSeq] val, socket: _Sender): Bool =>
     _state = data
     flush(socket)

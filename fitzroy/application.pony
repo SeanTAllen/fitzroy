@@ -18,6 +18,8 @@ class val Application
     """
     Application._create(_start, _codecs.push(_Registered[A](codec)))
 
+  fun _label(name: String): String => _start.label(name)
+
   fun _launch(env: Env, name: String) => _start(env, name)
 
   fun _edges(): (Array[_Edge] val | String) =>

@@ -47,4 +47,4 @@ The decoder rejects other body sizes and letters. The computation fails if the n
 
 The application registers `VotesWire` for `Votes` and `LetterTotalWire` for `LetterTotal`. The worker codecs use a letter followed by a big-endian count. A vote has a four-byte count. A total has an eight-byte count. Neither codec includes a length header.
 
-Fitzroy currently runs one worker and ignores the registrations. The TCP source also uses `VotesWire.decode` to read the body of each input frame.
+This example runs locally, so Fitzroy ignores the registrations. The TCP source also uses `VotesWire.decode` to read the body of each input frame.

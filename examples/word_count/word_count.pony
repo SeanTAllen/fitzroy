@@ -7,7 +7,21 @@ use f = "fitzroy"
 actor Main
   new create(env: Env) =>
     try
-      if env.args.size() != 2 then error end
+      let worker =
+        match env.args.size()
+        | 2 => None
+        | 4 =>
+          let peer = env.args(3)?
+          let number = peer.u16()?
+          if number.string() != peer then error end
+          let revision = "word-count/1"
+          match env.args(2)?
+          | "listen" => f.WorkerConfig.listen(revision, number)
+          | "connect" if number != 0 => f.WorkerConfig.connect(revision, number)
+          else error
+          end
+        else error
+        end
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
@@ -18,9 +32,9 @@ actor Main
       let words = lines.to(Split where max_outputs = 524_288)
       let totals = words.key_by(_ByWord).to(AddCount where max_keys = 1_000_000)
       let app = totals.to_sink(output).with_codec(WordTotalWire)
-      f.Fitzroy.build_application(env, "Word Count", app)
+      f.Fitzroy.build_application(env, "Word Count", app, worker)
     else
-      env.err.print("usage: word_count SINK_PORT")
+      env.err.print("usage: word_count SINK_PORT [listen|connect PORT]")
       env.exitcode(1)
     end
 

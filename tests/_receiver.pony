@@ -38,6 +38,14 @@ actor \nodoc\ _Receiver is net.TCPListenerActor
     | let collector: _Collector => collector.release()
     end
 
+  be verify_unused() =>
+    if _collector isnt None then _probe.failed("unexpected sink connection")
+    else
+      _stopped = true
+      _socket.close()
+      _probe.receiver_closed()
+    end
+
   be shutdown() =>
     _stopped = true
     _socket.close()

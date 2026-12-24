@@ -1,54 +1,54 @@
 use net = "net"
 use time = "time"
 
-primitive _Connecting
-primitive _Binding
-primitive _Listening
-primitive _Starting
-primitive _Running
-primitive _Draining
-primitive _Finished
-
-actor _Run[A: Any val] is net.TCPListenerActor
+actor _Run is net.TCPListenerActor
   let _env: Env
   let _label: String
-  let _input: _Path[A]
-  let _output: TCPSinkConfig[A]
-  let _framing: _Framing
+  let _config: _Endpoints
+  var _driver: (_Driver iso | None)
   let _timers: time.Timers = time.Timers
-  let _sink: _Sink[A]
+  let _sink: (_Sink | _Connect)
   var _socket: net.TCPListener = net.TCPListener.none()
-  var _source: (_Source[A] | None) = None
-  var _phase:
-    ( _Connecting | _Binding | _Listening | _Starting | _Running | _Draining
-      | _Finished ) = _Connecting
+  var _source: (_Source | None) = None
+  embed _life: _Lifecycle = _Lifecycle(_Connecting)
   var _records: U64 = 0
 
   new create(
     env: Env,
     label: String,
-    input: _Path[A],
-    output: TCPSinkConfig[A],
-    framing: _Framing)
+    config: _Endpoints,
+    driver: _Driver iso)
   =>
     _env = env
     _label = label
-    _input = input
-    _output = output
-    _framing = framing
-    _sink = _Sink[A](this, net.TCPConnectAuth(env.root), output)
-    _timers(time.Timer(_Startup[A](this), time.Nanos.from_seconds(30)))
+    _config = config
+    _driver = consume driver
+    _sink = _Sink(this, net.TCPConnectAuth(env.root), config)
+    _timers(time.Timer(_Startup(this), time.Nanos.from_seconds(30)))
+
+  new connect(
+    env: Env,
+    label: String,
+    job: _Job,
+    port: U16,
+    driver: _Driver iso)
+  =>
+    _env = env
+    _label = label
+    _config = job.endpoints
+    _driver = consume driver
+    _sink = _Connect(this, net.TCPConnectAuth(env.root), job, port)
+    _timers(time.Timer(_Startup(this), time.Nanos.from_seconds(30)))
 
   be connected() =>
-    if _phase isnt _Connecting then return end
-    _phase = _Binding
+    if not _life.connected() then return end
     match net.MakeMaxSpawn(1)
     | let limit: net.MaxSpawn =>
       _socket =
         net.TCPListener(
           net.TCPListenAuth(_env.root),
-          _input.address(),
-          _input.service().string(),
+          _config.host,
+          _config.port.string(),
           this where limit = limit)
     else
       _Unreachable()
@@ -58,15 +58,14 @@ actor _Run[A: Any val] is net.TCPListenerActor
 
   fun ref _on_listening() =>
     // A startup failure can arrive before the asynchronous bind completes.
-    if _phase isnt _Binding then
+    if not _life.bound() then
       _socket.close()
       return
     end
-    _phase = _Listening
     try
       // Pony maps wildcard addresses to loopback in local_address().
       (_, let port) = _socket.local_address().name()?
-      _env.out.print("listening " + _input.address() + " " + port)
+      _env.out.print("listening " + _config.host + " " + port)
       _env.out.flush()
     else
       _fail("setup / cannot read listener address")
@@ -75,71 +74,70 @@ actor _Run[A: Any val] is net.TCPListenerActor
   fun ref _on_listen_failure() => _fail("setup / listen failed")
 
   fun ref _on_closed() =>
-    if _phase is _Listening then _fail("setup / listener closed") end
+    if _life.listening() then _fail("setup / listener closed") end
 
-  fun ref _on_accept(fd: U32): _Source[A] ? =>
-    if _phase isnt _Listening then error end
-    _phase = _Starting
+  fun ref _on_accept(fd: U32): _Source ? =>
+    if not _life.accept() then error end
     let auth = net.TCPServerAuth(net.TCPListenAuth(_env.root))
-    let source =
-      _Source[A](
-        this,
-        auth,
-        fd,
-        _input,
-        _output._encode_with(),
-        _sink,
-        _framing)
+    let driver: _Driver iso =
+      match _driver = None
+      | let value: _Driver iso => consume value
+      else error
+      end
+    let source = _Source(this, auth, fd, consume driver, _sink, _config.framing)
     _source = source
     dispose()
     source
 
   be ready() =>
-    if _phase isnt _Starting then return end
-    _phase = _Running
+    if not _life.starting() then return end
+    match \exhaustive\ _sink
+    | let peer: _Connect => peer.input_ready()
+    | let local: _Sink => _ready()
+    end
+
+  be started() => _ready()
+
+  fun ref _ready() =>
+    if not _life.started() then return end
     _timers.dispose()
     _env.out.print("ready")
     _env.out.flush()
     match _source
-    | let source: _Source[A] => source.start_reading()
+    | let source: _Source => source.start_reading()
     else _Unreachable()
     end
 
   be end_input(count: U64) =>
-    if _phase isnt _Running then return end
-    _phase = _Draining
+    if not _life.drain() then return end
     _records = count
-    _sink.drain()
+    _sink.drain(count)
 
   be drained() =>
-    if _phase isnt _Draining then return end
-    _phase = _Finished
+    if not _life.drained() then return end
     _env.out.print("records " + _records.string())
 
   be startup_failed(reason: String) =>
-    match _phase
-    | _Connecting | _Binding | _Listening | _Starting => _fail(reason)
-    end
+    if _life.setup() then _fail(reason) end
 
   be failed(reason: String) => _fail(reason)
 
   fun ref _fail(reason: String) =>
-    if _phase is _Finished then return end
-    let listening = _phase is _Listening
-    _phase = _Finished
+    let listening = _life.listening()
+    if not _life.fail() then return end
     _timers.dispose()
     if listening then _socket.close() end
     match _source
-    | let source: _Source[A] => source.dispose()
+    | let source: _Source => source.dispose()
     end
     _sink.dispose()
     _env.err.print(_label + " / " + reason)
     _env.exitcode(1)
 
-class iso _Startup[A: Any val] is time.TimerNotify
-  let _run: _Run[A]
+class iso _Startup is time.TimerNotify
+  let _run: _StartTimeout
 
-  new iso create(run: _Run[A]) => _run = run
+  new iso create(run: _StartTimeout) => _run = run
 
   fun ref apply(timer: time.Timer, count: U64): Bool =>
     _run.startup_failed("setup / deadline exceeded")

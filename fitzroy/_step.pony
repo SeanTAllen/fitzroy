@@ -30,25 +30,33 @@ class _Keyed[A: Any val, B: Any val, S: Any ref] is (_Step[A] & _ByKey[A])
   let _dest: _Step[B]
   embed _states: c.Map[String, S] = c.Map[String, S]
   let _distributed: Bool
+  let _label: (String | None)
 
-  new create(stage: _Via[A, B, S], dest: _Step[B], distributed: Bool) =>
-    _distributed = distributed
+  new create(stage: _Via[A, B, S], dest: _Step[B], cut: (_Cut | None)) =>
+    _distributed = cut isnt None
+    _label = _BoundLabel(stage.position(), cut)
     _stage = stage
     _dest = dest
 
   fun ref apply(input: A, frame: U64): _Result =>
     selected(input, _stage.key(input), frame)
 
+  fun _name(): String =>
+    match _label
+    | let label: String => label
+    else _stage.label()
+    end
+
   fun ref selected(input: A, key: String, frame: U64): _Result =>
     if _distributed and (key.size() > _Limits.bytes()) then
-      return _stage.label() + "key too large"
+      return _name() + "key too large"
     end
     let computation = _stage.computation()
     let state =
       try _states(key)?
       else
         if _states.size() >= _stage.limit() then
-          return _stage.label() + "key limit " + _stage.limit().string()
+          return _name() + "key limit " + _stage.limit().string()
         end
         // A short key can keep the entire receive buffer alive.
         let stored: String val = if _distributed then key.clone() else key end
@@ -56,7 +64,7 @@ class _Keyed[A: Any val, B: Any val, S: Any ref] is (_Step[A] & _ByKey[A])
       end
     try _dest(computation(input, state)?, frame)
     else
-      _stage.label() + "computation failed"
+      _name() + "computation failed"
     end
 
 class _Write[A: Any val] is _Step[A]
@@ -98,12 +106,14 @@ primitive _Measure
 
 class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
   let _stage: _Split[A, B]
+  let _label: (String | None)
   let _dest: _Step[B]
   var _values: (Iterator[B] | None) = None
   var _frame: U64 = 0
   var _emitted: USize = 0
 
-  new create(stage: _Split[A, B], dest: _Step[B]) =>
+  new create(stage: _Split[A, B], dest: _Step[B], cut: (_Cut | None) = None) =>
+    _label = _BoundLabel(stage.position(), cut)
     _stage = stage
     _dest = dest
 
@@ -117,7 +127,13 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
       _values = _stage.computation()(input)?
       this
     else
-      _stage.label() + "computation failed"
+      _name() + "computation failed"
+    end
+
+  fun _name(): String =>
+    match _label
+    | let label: String => label
+    else _stage.label()
     end
 
   fun ref pull(): (_Result | None) =>
@@ -128,13 +144,19 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
         return None
       end
       if _emitted >= _stage.limit() then
-        return _stage.label() + "output limit " + _stage.limit().string()
+        return _name() + "output limit " + _stage.limit().string()
       end
       _emitted = _emitted + 1
       try _dest(values.next()?, _frame)
       else
-        _stage.label() + "iterator failed"
+        _name() + "iterator failed"
       end
     else
       _Unreachable()
+    end
+
+primitive _BoundLabel
+  fun apply(position: USize, cut: (_Cut | None)): (String | None) =>
+    match cut
+    | let split: _Cut => split.label(position)
     end

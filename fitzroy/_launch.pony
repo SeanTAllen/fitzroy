@@ -1,8 +1,9 @@
 use net = "net"
 
 interface val _Launch
-  fun val before(edge: _Edge): _Head ?
-  fun val after(edge: _Edge): _Head ?
+  fun label(name: String): String
+  fun val before(cut: _Cut): _Head ?
+  fun val after(cut: _Cut): _Inbound ?
   fun apply(env: Env, name: String)
   fun endpoints(): (_Endpoints | String)
   fun edges(codecs: _Registrations): (Array[_Edge] | String)
@@ -17,18 +18,18 @@ class val _Direct[A: Any val] is _Launch
     _input = input
     _output = output
 
-  fun val before(edge: _Edge): _Head ? =>
-    if edge.kind is _Encoded then
-      _input.bind(_PackOutput[A](_output._encode_with()), true)
+  fun val before(cut: _Cut): _Head ? =>
+    if cut.edge.kind is _Encoded then
+      _input.bind(_PackOutput[A](_output._encode_with()), cut)
     else
-      _input.before(edge)?
+      _input.before(cut)?
     end
 
-  fun val after(edge: _Edge): _Head ? =>
-    if edge.kind is _Encoded then
-      _Unpack[_Bytes](edge, _OutputBytes)?
+  fun val after(cut: _Cut): _Inbound ? =>
+    if cut.edge.kind is _Encoded then
+      _Unpack[_Bytes](cut, _OutputBytes)?
     else
-      _input.after(edge, _Write[A](_output._encode_with()))?
+      _input.after(cut, _Write[A](_output._encode_with()))?
     end
 
   fun edges(codecs: _Registrations): (Array[_Edge] | String) =>
@@ -65,20 +66,25 @@ class val _Direct[A: Any val] is _Launch
       "header size must be 1 to " + _Limits.bytes().string()
     end
 
+  fun label(name: String): String => name + " / " + _name
+
   fun apply(env: Env, name: String) =>
-    let label: String val = name + " / " + _name
+    let prefix = label(name)
     let error_message =
       match _input.issue()
       | let reason: String => reason
       else
         match \exhaustive\ endpoints()
         | let config: _Endpoints =>
-          _Run[A](env, label, _input, _output, config.framing)
+          let input = _input
+          let encoder = _output._encode_with()
+          let driver = recover iso _Driver(input.bind(_Write[A](encoder))) end
+          _Run(env, prefix, config, consume driver)
           return
         | let reason: String => reason
         end
       end
-    env.err.print(label + " / config / " + error_message)
+    env.err.print(prefix + " / config / " + error_message)
     env.exitcode(1)
 
 class val _Endpoints

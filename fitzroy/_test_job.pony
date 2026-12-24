@@ -107,7 +107,7 @@ class \nodoc\ iso _TestJob is pt.UnitTest
     let split = start.to[String](_Named("Count"), 3)
     let first = keyed.to_sink(output)._job("A", "1") as _Job
     let second = split.to_sink(output)._job("A", "1") as _Job
-    let receiver = second.routes.receiver(2)?
+    let receiver = _Driver(second.routes.receiver(2)?)
     h.assert_eq[String](
       "peer / invalid transfer / stage 1 result", receiver.start([]) as String)
     // The placement follows the policy version and precedes the stage count.
@@ -191,6 +191,18 @@ class \nodoc\ iso _TestJobCalls is pt.UnitTest
       .with_codec[U32](handler)
     let job = app._job("A", "1") as _Job
     _Signals.decode(_Join(_Signals.encode(_Hello, job)?).trim(4), job)?
+    let routes = job.routes
+    let i = routes.preferred()
+    let sender = routes.sender(i)?
+    let receiver = _Driver(routes.receiver(i)?)
+    let zero: _Bytes = [0; 0; 0; 0]
+    h.assert_eq[String](
+      "stage 1 / identity / computation failed",
+      _RunFrame(sender, zero, receiver)?)
+    let data: _Bytes = [0; 0; 0; 1]
+    h.assert_eq[String](
+      "stage 2 / keyed / computation failed",
+      _RunFrame(routes.sender(i)?, data, _Driver(routes.receiver(i)?))?)
     calls.check()
 
 class \nodoc\ val _Settings
@@ -210,9 +222,15 @@ class \nodoc\ val _Settings
     _calls.schema()
     "u32"
 
-  fun apply(input: U32): Iterator[U32] => [as U32: input].values()
+  fun apply(input: U32): Iterator[U32] ? =>
+    if input == 0 then error end
+    [as U32: input].values()
+
   fun payload_length(data: Array[U8] iso): USize => data.size()
-  fun decode(data: _Bytes): U32 => data.size().u32()
+
+  fun decode(data: _Bytes): U32 ? =>
+    let raw = data.read_u32(0)?
+    ifdef littleendian then raw.bswap() else raw end
 
   fun encode(input: U32, writer: buffered.Writer): Array[ByteSeq] val =>
     writer.u32_be(input)
@@ -228,7 +246,7 @@ class \nodoc\ val _KeySettings
     "keyed"
 
   fun initial_state(): _Counter => _Counter
-  fun apply(input: U32, state: _Counter): U32 => input
+  fun apply(input: U32, state: _Counter): U32 ? => error
 
 primitive \nodoc\ _KeyNumber
   fun apply(input: U32): String => input.string()

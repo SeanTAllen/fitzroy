@@ -13,15 +13,12 @@ endif
 
 .PHONY: typecheck test integration build lint clean
 
-DEADLINES := integration/passthrough/deadline/
-
+# A new child can inherit sockets that another test needs to close.
 test: build typecheck
-	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --exclude=$(DEADLINES)
-	$(BUILD_DIR)/tests --ponymaxthreads=2 --only=$(DEADLINES)
+	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential
 
 integration: build
-	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --only=integration/ --exclude=$(DEADLINES)
-	$(BUILD_DIR)/tests --ponymaxthreads=2 --only=$(DEADLINES)
+	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --only=integration/
 
 EXAMPLE := examples/passthrough
 SHORT := examples/short_frames

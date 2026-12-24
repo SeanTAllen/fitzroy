@@ -38,3 +38,7 @@ argument not assignable to parameter
       app.with_codec[U32](_WrongDecode)
 type argument is outside its constraint
       app.with_codec[Array[U8]](_Mutable)
+argument not assignable to parameter
+      f.Fitzroy.build_application(env, "Typed", app, port)
+argument not assignable to parameter
+      f.WorkerConfig.listen("v1", port.u32())

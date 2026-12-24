@@ -17,8 +17,42 @@ class val _Routes
     end
     1
 
-  fun val sender(index: USize): _Driver ? =>
-    _Driver(_launch.before(edges(index)?)?)
+  fun one_per_frame(index: USize): Bool =>
+    // A keyed stage yields one value. Other stages can filter or expand.
+    var selected = false
+    for (i, item) in edges.pairs() do
+      if i > index then break end
+      if item.computed() and (not selected) then return false end
+      selected = item.kind is _Selected
+    end
+    true
 
-  fun val receiver(index: USize): _Driver ? =>
-    _Driver(_launch.after(edges(index)?)?)
+  fun val sender(index: USize): _Driver ? =>
+    _Driver(_launch.before(_Cut(this, index)?)?)
+
+  fun val receiver(index: USize): _Inbound ? =>
+    _launch.after(_Cut(this, index)?)?
+
+class val _Cut
+  let edge: _Edge
+  let _labels: Array[String] val
+  let one_per_frame: Bool
+
+  new val create(routes: _Routes, index: USize) ? =>
+    edge = routes.edges(index)?
+    one_per_frame = routes.one_per_frame(index)
+    let labels = recover trn Array[String] end
+    for item in routes.edges.values() do
+      match item.kind
+      | let stage: _Computed =>
+        labels.push(_StageLabel(item.position, stage.name))
+      end
+    end
+    _labels = consume labels
+
+  fun label(position: USize): String =>
+    try _labels(position - 1)?
+    else
+      _Unreachable()
+      ""
+    end

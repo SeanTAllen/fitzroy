@@ -13,6 +13,19 @@ actor \nodoc\ Main is pt.TestList
     _short_frames(test)
     _keyed(test)
     _WordTests(test)
+    let pair = "\x00\x00\x00\x01a\x00\x00\x00\x02bc\x00\x00\x00\x01d"
+    test(
+      _TestPassthrough(
+        "pair-typed",
+        pair,
+        "\x00\x00\x00\x01!\x00\x00\x00\x02!\x00\x00\x00\x02!",
+        3 where program = "typed", paired = true))
+    test(
+      _TestPassthrough(
+        "pair-interrupt",
+        "\x00\x00\x00\x05start",
+        "\x00\x00\x00\x05!",
+        _LoseConnector where program = "typed", paired = true))
     test(_TestAlphabetOverflow)
     test(_TestWire)
     test(_TestWireFailures)
@@ -69,15 +82,40 @@ actor \nodoc\ Main is pt.TestList
         2,
         (large.size(), "\x00\x00\x00\x01b")
         where pause = 31))
+    let words = "usage: word_count SINK_PORT [listen|connect PORT]\n"
     let examples = ["passthrough"; "alphabet"; "short_frames"; "word_count"]
     for program in examples.values() do
-      let usage: String val = "usage: " + program + " SINK_PORT\n"
+      let usage: String val =
+        if program == "word_count" then words
+        else "usage: " + program + " SINK_PORT\n"
+        end
       for arg in ["0"; "65536"; "080"; "http"].values() do
         test(_TestStartup(program, arg, usage))
       end
       test(_TestStartup.with_args(program, "missing", [], usage))
       test(_TestStartup.with_args(program, "extra", ["9001"; "x"], usage))
     end
+    test(
+      _TestStartup.with_args(
+        "word_count", "role", ["9001"; "other"; "1"], words))
+    for arg in ["0"; "65536"; "http"; "080"].values() do
+      test(
+        _TestStartup.with_args(
+          "word_count", "peer-" + arg, ["9001"; "connect"; arg], words))
+    end
+    test(
+      _TestStartup.with_args(
+        "word_count", "long", ["9001"; "listen"; "0"; "x"], words))
+    let config = "Typed / Input / config / "
+    test(
+      _TestStartup(
+        "typed", "peer-zero", config + "peer port must be nonzero\n"))
+    test(
+      _TestStartup(
+        "typed", "revision", config + "empty application revision\n"))
+    test(
+      _TestStartup(
+        "typed", "missing-codec", config + "input / missing codec\n"))
     let invalid = "Typed / Input / config / sink port must be nonzero\n"
     test(_TestStartup("typed", "0", invalid))
     for endpoint in ["source"; "sink"].values() do

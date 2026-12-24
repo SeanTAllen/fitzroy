@@ -26,6 +26,53 @@ primitive \nodoc\ _WordTests
         2,
         (prefix.size(), more)
         where program = program))
+    test(
+      _TestPassthrough(
+        "deadline/pair-idle",
+        first,
+        prefix + "red, 2\nblue, 3\n",
+        2,
+        (prefix.size(), more)
+        where program = program, pause = 31, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-words",
+        first + empty + more,
+        prefix + "red, 2\nblue, 3\n",
+        4 where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-eof", "", "", 0 where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-empty", empty, "", 2 where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-occupied", "", "", _OccupiedPort where program = program))
+    test(
+      _TestPassthrough(
+        "pair-mismatch", "", "", _WrongJob
+        where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-loss", "", "", _LosePeer where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-sink", "", "", _LoseSink where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-truncated",
+        "\x00\x00\x00\x02a",
+        "",
+        _InputFailure("input / truncated frame")
+        where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pair-typed-failure",
+        "\x00\x00\x00\x04oops",
+        "",
+        "stage 1 / Sum / computation failed"
+        where program = "typed", paired = true))
     test(_TestPassthrough("no-words", empty, "", 2 where program = program))
     let binary = String.from_array([255; 0; 195; 169])
     test(
@@ -45,6 +92,13 @@ primitive \nodoc\ _WordTests
         "\x00\x00\x01\x02" + word + " a",
         word + ", 1\na, 1\n",
         1 where program = program))
+    test(
+      _TestPassthrough(
+        "pair-iterator",
+        "\x00\x00\x01\x05a " + word + "x b" + more,
+        "a, 1\n",
+        "stage 1 / Split (256 bytes per word) / iterator failed"
+        where program = program, paired = true))
     test(
       _TestPassthrough(
         "long-word",

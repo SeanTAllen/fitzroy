@@ -30,30 +30,38 @@ class _Pack[A: Any val] is _Step[A]
     | let buffers: Array[ByteSeq] val => buffers
     end
 
-class _Unpack[A: Any val] is _Head
+class _Unpack[A: Any val] is _Inbound
   let _codec: Codec[A]
   let _edge: _Edge
+  let _strict: Bool
   let _dest: (_Step[A] | _ByKey[A])
   let _keyed: Bool
   var _previous: U64 = 0
 
-  new create(edge: _Edge, dest: _Step[A]) ? =>
-    _edge = edge
-    _codec = edge.codec[A]()?
+  new create(cut: _Cut, dest: _Step[A]) ? =>
+    _edge = cut.edge
+    _strict = cut.one_per_frame
+    _codec = _edge.codec[A]()?
     _dest = dest
     _keyed = false
 
-  new selected(edge: _Edge, dest: _ByKey[A]) ? =>
-    _edge = edge
-    _codec = edge.codec[A]()?
+  new selected(cut: _Cut, dest: _ByKey[A]) ? =>
+    _edge = cut.edge
+    _strict = cut.one_per_frame
+    _codec = _edge.codec[A]()?
     _dest = dest
     _keyed = true
+
+  fun original_frame(): U64 => _previous
 
   fun ref apply(input: _Bytes, sequence: U64): _Result =>
     let record =
       try _Record(input, sequence, _previous, _keyed)?
       else return "peer / invalid transfer / " + _edge.label()
       end
+    if _strict and (record.frame != sequence) then
+      return "peer / invalid frame / " + _edge.label()
+    end
     _previous = record.frame
     let value =
       try _codec.decode(record.body)?

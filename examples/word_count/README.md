@@ -28,6 +28,26 @@ blue, 2
 red, 1
 ```
 
+## Run with two workers
+
+Start the receiver again. In a second terminal, start the worker that connects to the receiver.
+
+```sh
+build/release/word_count 9001 listen 0
+```
+
+It prints `peer 127.0.0.1 PORT`. Use that port for `PEER_PORT` in the third terminal. Keep the same receiver port in both commands.
+
+```sh
+build/release/word_count 9001 connect PEER_PORT
+```
+
+The second worker prints `listening 127.0.0.1 PORT`. In a fourth terminal, use this input port with the same `printf` command as above. Complete these steps within 30 seconds of starting the first worker.
+
+The second worker decodes the frame. The first splits the text, updates the counters and sends the results. The receiver gets the same three lines. Check that both processes exit successfully and print `records 1`.
+
+Both copies use `word-count/1` as the application revision. If you change how the program interprets input, change the revision in both copies. The worker connection uses plaintext TCP on loopback. Use a trusted host.
+
 ## What counts as a word
 
 `Split` treats ASCII punctuation and whitespace as separators. It skips empty words and converts ASCII uppercase letters to lowercase. It preserves all other bytes, including NUL and bytes outside ASCII. A passage without ASCII separators forms one word. This rule does not implement Unicode word boundaries.
@@ -46,4 +66,4 @@ A word over the length limit, a new word beyond capacity or a count over the U64
 
 The application registers `WordTotalWire` for `WordTotal`. Fitzroy supplies a codec for the strings that enter and leave `Split`.
 
-`WordTotalWire` returns two buffers. The first contains the count as an eight-byte big-endian integer. The second holds the original word bytes. Fitzroy currently runs one worker and ignores the registration. The TCP receiver still gets the text format shown above.
+`WordTotalWire` returns two buffers. The first contains the count as an eight-byte big-endian integer. The second holds the original word bytes. A local run ignores the registration. A two-worker run checks it even when the `WordTotal` values stay on one worker. The TCP receiver still gets the text format shown above.

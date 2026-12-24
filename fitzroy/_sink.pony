@@ -1,24 +1,20 @@
 use net = "net"
 
-actor _Sink[A: Any val] is
+actor _Sink is
   (net.TCPConnectionActor & net.ClientLifecycleEventReceiver)
-  let _run: _Run[A]
+  let _run: _SinkOwner
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _deadline: _Deadline = _Deadline
   embed _send: _Send = _Send
-  var _source: (_Source[A] | None) = None
+  var _source: (_Written | None) = None
   var _draining: Bool = false
   var _failure: (String | None) = None
 
-  new create(
-    run: _Run[A],
-    auth: net.TCPConnectAuth,
-    config: TCPSinkConfig[A])
-  =>
+  new create(run: _SinkOwner, auth: net.TCPConnectAuth, config: _Endpoints) =>
     _run = run
     _socket =
       net.TCPConnection.client(
-        auth, config._address(), config._service().string(), "", this, this)
+        auth, config.destination, config.service.string(), "", this, this)
 
   fun ref _connection(): net.TCPConnection => _socket
 
@@ -27,7 +23,7 @@ actor _Sink[A: Any val] is
   fun ref _on_connection_failure(reason: net.ConnectionFailureReason) =>
     _run.failed("setup / sink connection failed")
 
-  be write(output: Array[ByteSeq] val, source: _Source[A]) =>
+  be write(output: Array[ByteSeq] val, source: _Written) =>
     if _socket.is_closed() then return end
     if _draining or (not _send.idle()) then _Unreachable() end
     _source = source
@@ -49,7 +45,7 @@ actor _Sink[A: Any val] is
     // The callback can run inside send().
     if _send.sent(token.id, this) then
       match _source = None
-      | let source: _Source[A] => source.written()
+      | let source: _Written => source.written()
       else _Unreachable()
       end
     end
@@ -57,7 +53,7 @@ actor _Sink[A: Any val] is
   fun ref _on_unthrottled() =>
     if not _send.flush(this) then _fail("output / write failed") end
 
-  be drain() =>
+  be drain(count: U64) =>
     if _socket.is_closed() or _draining then return end
     if not _send.idle() then _Unreachable() end
     _draining = true
