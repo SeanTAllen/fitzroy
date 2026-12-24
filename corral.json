@@ -1,6 +1,11 @@
 {
   "packages": ["fitzroy"],
-  "deps": [],
+  "deps": [
+    {
+      "locator": "github.com/ponylang/msgpack.git",
+      "version": "0.8.0"
+    }
+  ],
   "info": {
     "name": "fitzroy",
     "version": "0.0.0",

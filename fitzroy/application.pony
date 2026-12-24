@@ -24,3 +24,9 @@ class val Application
     let launch = _start
     let codecs = _codecs
     recover val launch.edges(codecs) end
+
+  fun _prepare(): (_Routes | String) =>
+    match \exhaustive\ _edges()
+    | let entries: Array[_Edge] val => _Routes(_start, entries)
+    | let reason: String => reason
+    end

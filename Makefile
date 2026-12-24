@@ -68,8 +68,8 @@ typecheck: $(BUILD_DIR)/typed
 	  | diff -u tests/negative/expected.txt - || { cat $(TYPE_ERRORS); exit 1; }
 
 lint:
-	PONYPATH="$(CURDIR)$${PONYPATH:+:$$PONYPATH}" \
-	  corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLES)
+	corral run -- sh -c 'PONYPATH="$$PWD$${PONYPATH:+:$$PONYPATH}" exec pony-lint "$$@"' \
+	  sh fitzroy tests tests/typed tests/fixture $(EXAMPLES)
 
 clean:
 	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests \
