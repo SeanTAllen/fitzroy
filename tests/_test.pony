@@ -14,6 +14,8 @@ actor \nodoc\ Main is pt.TestList
     _keyed(test)
     _WordTests(test)
     test(_TestAlphabetOverflow)
+    test(_TestWire)
+    test(_TestWireFailures)
     let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
     test(_TestPassthrough("deadline/listening", "", "", _AwaitClient))
     // Completing the header must not restart the partial-frame timer.

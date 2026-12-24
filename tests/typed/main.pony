@@ -31,7 +31,8 @@ actor Main
       let sums = pipeline.key_by(_BySize).to[U32, _Sum](_Add, max)
       let limit: USize = if arg == "zero-outputs" then 0 else 1 end
       let app = sums.to[U32](_Once, limit).to_sink(output)
-      f.Fitzroy.build_application(env, "Typed", app)
+      let local_app = app.with_codec[U32](_Unexpected(env.err))
+      f.Fitzroy.build_application(env, "Typed", local_app)
     else
       env.exitcode(1)
     end
@@ -78,3 +79,20 @@ primitive _Once
   fun apply(input: U32): Iterator[U32] =>
     let items: Array[U32] val = [input]
     items.values()
+
+class val _Unexpected
+  let _err: OutStream
+
+  new val create(err: OutStream) => _err = err
+
+  fun schema(): String =>
+    _err.print("local schema lookup")
+    "unused"
+
+  fun encode(input: U32, writer: buffered.Writer): Array[ByteSeq] val =>
+    _err.print("local encoding")
+    []
+
+  fun decode(data: Array[U8] val): U32 =>
+    _err.print("local decoding")
+    0

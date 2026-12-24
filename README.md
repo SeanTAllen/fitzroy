@@ -87,6 +87,22 @@ Set a positive `max_keys` for each stage. At capacity, the stage can still updat
 
 A computation error also stops the run. Fitzroy reports the stage number and name. Stage numbers start at 1 after the source. Fitzroy does not roll back earlier updates.
 
+### Worker codecs
+
+Worker transport is in development. You can register a [Codec](fitzroy/codec.pony) for each custom stream type. Local runs ignore these registrations. Fitzroy currently runs one worker.
+
+```pony
+let app = totals.to_sink(output)
+  .with_codec[Votes](VotesWire)
+  .with_codec[LetterTotal](LetterTotalWire)
+```
+
+Each call to `Application.with_codec` returns a new application. Register each type once, even when several stages use it. Fitzroy supplies codecs for `String` and `Array[U8] val`. The codecs preserve the original bytes, including NUL and invalid UTF-8.
+
+Give each combination of type and format revision a unique, nonempty schema name such as `votes/1`. The built-in codecs reserve `fitzroy/string/1` and `fitzroy/bytes/1`.
+
+Change the schema name when the format changes. A codec converts one value to a sequence of buffers and back. The decoded value must give downstream stages the same data and key bytes. An empty encoding still represents one value. Raise an error if the codec cannot encode or decode the value.
+
 ### TCP connections
 
 Both endpoints require numeric IP addresses. Port zero lets the OS choose a listening port. The sink requires a nonzero port. The addresses `0.0.0.0` and `::` select all interfaces on the source. Pony connects to loopback for these addresses on the sink.
@@ -114,4 +130,4 @@ make test config=debug
 
 `make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
 
-`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [seventeen invalid calls](tests/negative/main.pony).
+`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [twenty invalid calls](tests/negative/main.pony).

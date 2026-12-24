@@ -2,6 +2,7 @@ use net = "net"
 
 interface val _Launch
   fun apply(env: Env, name: String)
+  fun edges(codecs: _Registrations): (Array[_Edge] | String)
 
 class val _Direct[A: Any val] is _Launch
   let _name: String
@@ -12,6 +13,20 @@ class val _Direct[A: Any val] is _Launch
     _name = name
     _input = input
     _output = output
+
+  fun edges(codecs: _Registrations): (Array[_Edge] | String) =>
+    let coverage: _Coverage = _Coverage
+    match _input.issue()
+    | let reason: String => return reason
+    end
+    match coverage.check(codecs)
+    | let reason: String => return reason
+    end
+    match _input.describe(coverage)
+    | let reason: String => return reason
+    end
+    coverage.raw(_Encoded)
+    coverage.edges
 
   fun apply(env: Env, name: String) =>
     let label: String val = name + " / " + _name

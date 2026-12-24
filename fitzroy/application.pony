@@ -4,7 +4,23 @@ class val Application
   Each run uses independent connections.
   """
   let _start: _Launch
+  let _codecs: _Registrations
 
-  new val _create(start: _Launch) => _start = start
+  new val _create(start: _Launch, codecs: _Registrations = _Registrations) =>
+    _start = start
+    _codecs = codecs
+
+  fun with_codec[A: Any val](codec: Codec[A]): Application =>
+    """
+    Return a new application with a codec for A. Register each custom
+    stream type once. String and Array[U8] val have built-in codecs.
+    Local runs ignore registrations.
+    """
+    Application._create(_start, _codecs.push(_Registered[A](codec)))
 
   fun _launch(env: Env, name: String) => _start(env, name)
+
+  fun _edges(): (Array[_Edge] val | String) =>
+    let launch = _start
+    let codecs = _codecs
+    recover val launch.edges(codecs) end

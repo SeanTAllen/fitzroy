@@ -41,3 +41,9 @@ The worker accepts up to 1 MiB of text per frame, excluding the four-byte header
 This example accepts up to 256 bytes per word and 1,000,000 distinct words per run. It copies each word into a compact string so one key cannot keep a whole frame in memory. The stage stores up to 256 MB of key bytes, plus the table, counters and allocation overhead.
 
 A word over the length limit, a new word beyond capacity or a count over the U64 maximum stops the run. The receiver can already have earlier results from the same frame.
+
+## Worker codec
+
+The application registers `WordTotalWire` for `WordTotal`. Fitzroy supplies a codec for the strings that enter and leave `Split`.
+
+`WordTotalWire` returns two buffers. The first contains the count as an eight-byte big-endian integer. The second holds the original word bytes. Fitzroy currently runs one worker and ignores the registration. The TCP receiver still gets the text format shown above.
