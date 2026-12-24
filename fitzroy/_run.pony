@@ -12,7 +12,7 @@ primitive _Finished
 actor _Run[A: Any val] is net.TCPListenerActor
   let _env: Env
   let _label: String
-  let _input: TCPSourceConfig[A]
+  let _input: _Path[A]
   let _output: TCPSinkConfig[A]
   let _framing: _Framing
   let _timers: time.Timers = time.Timers
@@ -27,7 +27,7 @@ actor _Run[A: Any val] is net.TCPListenerActor
   new create(
     env: Env,
     label: String,
-    input: TCPSourceConfig[A],
+    input: _Path[A],
     output: TCPSinkConfig[A],
     framing: _Framing)
   =>
@@ -47,8 +47,8 @@ actor _Run[A: Any val] is net.TCPListenerActor
       _socket =
         net.TCPListener(
           net.TCPListenAuth(_env.root),
-          _input._address(),
-          _input._service().string(),
+          _input.address(),
+          _input.service().string(),
           this where limit = limit)
     else
       _Unreachable()
@@ -66,7 +66,7 @@ actor _Run[A: Any val] is net.TCPListenerActor
     try
       // Pony maps wildcard addresses to loopback in local_address().
       (_, let port) = _socket.local_address().name()?
-      _env.out.print("listening " + _input._address() + " " + port)
+      _env.out.print("listening " + _input.address() + " " + port)
       _env.out.flush()
     else
       _fail("setup / cannot read listener address")
@@ -86,7 +86,7 @@ actor _Run[A: Any val] is net.TCPListenerActor
         this,
         auth,
         fd,
-        _input._decode_with(),
+        _input,
         _output._encode_with(),
         _sink,
         _framing)

@@ -5,15 +5,28 @@ use time = "time"
 
 class \nodoc\ iso _TestStartup is pt.UnitTest
   let _program: String
-  let _arg: String
+  let _case: String
+  let _args: Array[String] val
   let _message: String
 
   new iso create(program: String, arg: String, message: String) =>
     _program = program
-    _arg = arg
+    _case = arg
+    _args = [arg]
     _message = message
 
-  fun name(): String => "integration/startup/" + _program + "/" + _arg
+  new iso with_args(
+    program: String,
+    case_name: String,
+    args: Array[String] val,
+    message: String)
+  =>
+    _program = program
+    _case = case_name
+    _args = args
+    _message = message
+
+  fun name(): String => "integration/startup/" + _program + "/" + _case
 
   fun apply(h: pt.TestHelper) ? =>
     let bin = files.Path.dir(h.env.args(0)?)
@@ -33,4 +46,4 @@ class \nodoc\ iso _TestStartup is pt.UnitTest
         _CheckStream(h, "stderr", expected, err)
         h.complete(true)
       }
-    h.dispose_when_done(_Worker(h.env, path, _arg, delay, delay, report))
+    h.dispose_when_done(_Worker(h.env, path, _args, delay, delay, report))

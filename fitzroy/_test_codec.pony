@@ -5,7 +5,8 @@ class \nodoc\ iso _TestCodec is pt.UnitTest
   fun name(): String => "tcp/codec-limits"
 
   fun apply(h: pt.TestHelper) =>
-    let codec = _Codec[USize](_Size, _Buffers)
+    let input = TCPSourceConfig[USize].u32_be(_Size, "127.0.0.1", 0)
+    let codec = _Start[USize](input).bind(_Write[USize](_Buffers))
     _check(h, codec([]), ["a"; "b"])
     _check(h, codec([0]), ["clean"])
     _check(h, codec([0; 0]), [])

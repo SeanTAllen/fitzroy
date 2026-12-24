@@ -10,3 +10,15 @@ argument not assignable to parameter
       f.TCPSourceConfig[U32].framed(_Size, "127.0.0.1", 0)
 argument not assignable to parameter
       f.TCPSourceConfig[U32].framed(handler, "127.0.0.1", 0)
+argument not assignable to parameter
+      pipeline.key_by(_BadKey)
+couldn't find 'to_sink' in 'KeyedPipeline'
+      keyed.to_sink(output)
+argument not assignable to parameter
+      keyed.to[String, _State](_WrongInput, 1)
+argument not assignable to parameter
+      keyed.to[U32, _State](_Convert, 1)
+argument not assignable to parameter
+      keyed.to[String, Array[U32]](_Convert, 1)
+argument not assignable to parameter
+      text.to_sink(output)

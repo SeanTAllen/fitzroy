@@ -14,7 +14,7 @@ actor Main
       let port: U16 =
         match arg
         | "source" | "sink" => 0
-        | "zero-header" | "large-header" => 1
+        | "zero-header" | "large-header" | "zero-keys" => 1
         else arg.u16()?
         end
       let input =
@@ -27,7 +27,9 @@ actor Main
         end
       let output = f.TCPSinkConfig[U32](_Length, sink, port)
       let pipeline = f.Fitzroy.source[U32]("Input", input)
-      let app = pipeline.to_sink(output)
+      let max: USize = if arg == "zero-keys" then 0 else 3 end
+      let sums = pipeline.key_by(_BySize).to[U32, _Sum](_Add, max)
+      let app = sums.to_sink(output)
       f.Fitzroy.build_application(env, "Typed", app)
     else
       env.exitcode(1)
@@ -53,3 +55,18 @@ primitive _Length
     let chunks = writer.done()
     chunks.push("!")
     consume chunks
+
+primitive _BySize
+  fun apply(size: U32): String => size.string()
+
+class _Sum
+  var total: U32 = 0
+
+primitive _Add
+  fun name(): String => "Sum"
+  fun initial_state(): _Sum => _Sum
+
+  fun apply(size: U32, state: _Sum): U32 ? =>
+    if size == 4 then error end
+    state.total = state.total +? size
+    state.total

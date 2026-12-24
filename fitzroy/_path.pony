@@ -1,0 +1,63 @@
+// Bind from the sink back to preserve the input type of each step.
+interface val _Path[A: Any val]
+  fun address(): String
+  fun service(): U16
+  fun framing(): _Framing ?
+  fun issue(): (String | None)
+  fun position(): USize
+  fun val bind(dest: _Step[A]): _Step[Array[U8] val]
+
+class val _Start[A: Any val] is _Path[A]
+  let _input: TCPSourceConfig[A]
+
+  new val create(input: TCPSourceConfig[A]) => _input = input
+
+  fun address(): String => _input._address()
+  fun service(): U16 => _input._service()
+  fun framing(): _Framing ? => _input._framing()?
+  fun issue(): (String | None) => None
+  fun position(): USize => 0
+
+  fun val bind(dest: _Step[A]): _Step[Array[U8] val] =>
+    _Read[A](_input._decode_with(), dest)
+
+class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
+  let _path: _Path[A]
+  let _key: KeyExtractor[A]
+  let _computation: StateComputation[A, B, S]
+  let _max: USize
+  let _position: USize
+
+  new val create(
+    path: _Path[A],
+    key': KeyExtractor[A],
+    computation': StateComputation[A, B, S],
+    max_keys: USize)
+  =>
+    _path = path
+    _key = key'
+    _computation = computation'
+    _max = max_keys
+    _position = path.position() + 1
+
+  fun address(): String => _path.address()
+  fun service(): U16 => _path.service()
+  fun framing(): _Framing ? => _path.framing()?
+  fun position(): USize => _position
+
+  fun issue(): (String | None) =>
+    match _path.issue()
+    | let reason: String => reason
+    else
+      if _max == 0 then label() + "max_keys must be positive" end
+    end
+
+  fun label(): String =>
+    "stage " + _position.string() + " / " + _computation.name() + " / "
+
+  fun val bind(dest: _Step[B]): _Step[Array[U8] val] =>
+    _path.bind(_Keyed[A, B, S](this, dest))
+
+  fun key(input: A): String => _key(input)
+  fun limit(): USize => _max
+  fun computation(): StateComputation[A, B, S] => _computation

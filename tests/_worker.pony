@@ -31,19 +31,26 @@ actor \nodoc\ _Worker
   new create(
     env: Env,
     path: files.FilePath,
-    mode: String,
+    arguments: Array[String] val,
     startup_timeout: U64,
     run_timeout: U64,
-    report: _Report)
+    report: _Report,
+    stop_after_output: Bool = false)
   =>
     _report = report
     _run_timeout = run_timeout
-    let args: Array[String] val = [path.path; mode; "--ponymaxthreads=1"]
+    let args: Array[String] val =
+      recover val
+        Array[String](arguments.size() + 2)
+          .> push(path.path)
+          .> append(arguments)
+          .> push("--ponymaxthreads=1")
+      end
     let started =
       proc.StartProcess(
         proc.StartProcessAuth(env.root),
         bp.ApplyReleaseBackpressureAuth(env.root),
-        _Capture(this, mode == "signal"),
+        _Capture(this, stop_after_output),
         path,
         args,
         [])
