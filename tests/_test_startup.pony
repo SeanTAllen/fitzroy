@@ -1,0 +1,36 @@
+use files = "files"
+use pt = "pony_test"
+use proc = "process"
+use time = "time"
+
+class \nodoc\ iso _TestStartup is pt.UnitTest
+  let _program: String
+  let _arg: String
+  let _message: String
+
+  new iso create(program: String, arg: String, message: String) =>
+    _program = program
+    _arg = arg
+    _message = message
+
+  fun name(): String => "integration/startup/" + _program + "/" + _arg
+
+  fun apply(h: pt.TestHelper) ? =>
+    let bin = files.Path.dir(h.env.args(0)?)
+    let path =
+      files.FilePath(files.FileAuth(h.env.root), files.Path.join(bin, _program))
+    let expected = _message
+    let delay = time.Nanos.from_seconds(5)
+    h.long_test(time.Nanos.from_seconds(15))
+    let report: _Report =
+      {(result, out, err, status) =>
+        h.assert_true(result is _EarlyExit)
+        match status
+        | let exit: proc.Exited => h.assert_eq[I32](1, exit.exit_code())
+        else h.fail(status.string())
+        end
+        _CheckStream(h, "stdout", "", out)
+        _CheckStream(h, "stderr", expected, err)
+        h.complete(true)
+      }
+    h.dispose_when_done(_Worker(h.env, path, _arg, delay, delay, report))

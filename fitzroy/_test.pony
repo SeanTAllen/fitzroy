@@ -1,8 +1,18 @@
 use net = "net"
 use pt = "pony_test"
 
+actor \nodoc\ Main is pt.TestList
+  new create(env: Env) => pt.PonyTest(env, this)
+  new make() => None
+
+  fun tag tests(test: pt.PonyTest) =>
+    test(_TestFrames)
+    test(_TestSend)
+    test(_TestOutputDeadline)
+    test(_TestCodec)
+
 class \nodoc\ iso _TestFrames is pt.UnitTest
-  fun name(): String => "passthrough/frame-boundaries"
+  fun name(): String => "tcp/frame-boundaries"
 
   fun apply(h: pt.TestHelper) ? =>
     let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
@@ -84,11 +94,11 @@ primitive \nodoc\ _CheckChunks
     h.assert_true(decoder.empty())
 
 class \nodoc\ iso _TestSend is pt.UnitTest
-  fun name(): String => "passthrough/send-lifecycle"
+  fun name(): String => "tcp/send-lifecycle"
 
   fun apply(h: pt.TestHelper) =>
     let send: _Send = _Send
-    let payload: Array[U8] val = [7]
+    let payload: Array[ByteSeq] val = ["a"; "b"]
     let socket = _ScriptedSender(send, payload)
     h.assert_true(send.offer(payload, socket))
     h.assert_false(send.idle())
@@ -97,9 +107,9 @@ class \nodoc\ iso _TestSend is pt.UnitTest
     h.assert_false(send.idle())
     h.assert_true(send.flush(socket))
     h.assert_eq[USize](2, socket.attempts)
-    h.assert_false(send.sent(2))
+    h.assert_false(send.sent(2, socket))
     h.assert_false(send.idle())
-    h.assert_true(send.sent(1))
+    h.assert_true(send.sent(1, socket))
     h.assert_true(send.idle())
 
     socket.inline = true
@@ -107,7 +117,13 @@ class \nodoc\ iso _TestSend is pt.UnitTest
     h.assert_true(send.idle())
     h.assert_true(send.flush(socket))
     h.assert_eq[USize](3, socket.attempts)
+    h.assert_eq[USize](1, socket.arms)
+    h.assert_eq[USize](1, socket.cancels)
+    h.assert_true(send.expired(false) is None)
     h.assert_true(send.close())
+
+    h.assert_true(_CloseReason(_Send, true, None) is None)
+    h.assert_true(_CloseReason(_Send, false, None) isnt None)
 
     let refused: _Send = _Send
     let blocked = _ScriptedSender(refused, payload)
@@ -128,32 +144,96 @@ class \nodoc\ iso _TestSend is pt.UnitTest
     let stalled = _ScriptedSender(interrupted, payload)
     h.assert_true(interrupted.offer(payload, stalled))
     h.assert_true(interrupted.flush(stalled))
-    match _CloseReason(interrupted, _Frames(2), None)
-    | let reason: String => h.assert_eq[String]("output incomplete", reason)
+    match _CloseReason(interrupted, false, None)
+    | let reason: String =>
+      h.assert_eq[String]("output / incomplete write", reason)
     else h.fail("closed with unfinished output")
     end
-    h.assert_false(interrupted.sent(1))
+    h.assert_false(interrupted.sent(1, stalled))
     h.assert_false(interrupted.idle())
     h.assert_true(interrupted.flush(stalled))
     h.assert_eq[USize](2, stalled.attempts)
 
+class \nodoc\ iso _TestOutputDeadline is pt.UnitTest
+  fun name(): String => "tcp/output-deadline"
+
+  fun apply(h: pt.TestHelper) =>
+    let payload: Array[ByteSeq] val = ["a"]
+    _expires(h, payload, false, false)
+    _expires(h, payload, true, false)
+    _expires(h, payload, true, true)
+
+    let retried: _Send = _Send
+    let quick = _ScriptedSender(retried, payload)
+    quick.inline = true
+    h.assert_true(retried.offer(payload, quick))
+    h.assert_true(retried.flush(quick))
+    h.assert_true(retried.idle())
+    h.assert_eq[USize](1, quick.arms)
+    h.assert_eq[USize](1, quick.cancels)
+    h.assert_true(retried.expired(false) is None)
+    match retried.expired(true)
+    | let reason: String =>
+      h.assert_eq[String]("drain / deadline exceeded", reason)
+    else h.fail("missed drain deadline")
+    end
+    h.assert_true(retried.expired(true) is None)
+
+    let broken: _Send = _Send
+    let no_timer = _ScriptedSender(broken, payload)
+    no_timer.can_arm = false
+    h.assert_false(broken.offer(payload, no_timer))
+    h.assert_false(broken.close())
+
+  fun _expires(
+    h: pt.TestHelper,
+    payload: Array[ByteSeq] val,
+    refuse: Bool,
+    retry: Bool)
+  =>
+    let send: _Send = _Send
+    let slow = _ScriptedSender(send, payload)
+    slow.refuse = refuse
+    h.assert_true(send.offer(payload, slow))
+    h.assert_eq[USize](1, slow.arms)
+    if retry then h.assert_true(send.flush(slow)) end
+    h.assert_eq[USize](1, slow.arms)
+    match send.expired(false)
+    | let reason: String =>
+      h.assert_eq[String]("output / deadline exceeded", reason)
+    else h.fail("missed output deadline")
+    end
+    h.assert_true(send.expired(false) is None)
+    h.assert_false(send.sent(1, slow))
+    h.assert_false(send.idle())
+
 class \nodoc\ _ScriptedSender is _Sender
   let _send: _Send
-  let _expected: Array[U8] val
+  let _expected: Array[ByteSeq] val
   var connected: Bool = true
+  var refuse: Bool = true
+  var can_arm: Bool = true
   var inline: Bool = false
+  var arms: USize = 0
+  var cancels: USize = 0
   var attempts: USize = 0
 
-  new create(send': _Send, expected: Array[U8] val) =>
+  new create(send': _Send, expected: Array[ByteSeq] val) =>
     _send = send'
     _expected = expected
 
-  fun ref send(data: (ByteSeq | ByteSeqIter)): net.SendResult =>
+  fun ref send(data: Array[ByteSeq] val): net.SendResult =>
     attempts = attempts + 1
     if (not connected) or (data isnt _expected) then
       return net.SendErrorNotConnected
     end
-    if attempts == 1 then return net.SendErrorNotWriteable end
+    if refuse and (attempts == 1) then return net.SendErrorNotWriteable end
     _send.accepted(1)
-    if inline then _send.sent(1) end
+    if inline then _send.sent(1, this) end
     net.SendAccepted
+
+  fun ref arm(): Bool =>
+    arms = arms + 1
+    can_arm
+
+  fun ref cancel() => cancels = cancels + 1

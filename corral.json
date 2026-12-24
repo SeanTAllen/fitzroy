@@ -1,5 +1,5 @@
 {
-  "packages": [],
+  "packages": ["fitzroy"],
   "deps": [],
   "info": {
     "name": "fitzroy",

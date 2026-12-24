@@ -1,4 +1,4 @@
-use passthrough = "../examples/passthrough"
+use f = "../fitzroy"
 use files = "files"
 use pt = "pony_test"
 use proc = "process"
@@ -9,19 +9,40 @@ actor \nodoc\ Main is pt.TestList
   new make() => None
 
   fun tag tests(test: pt.PonyTest) =>
-    passthrough.Main.make().tests(test)
+    f.Main.make().tests(test)
     let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
     test(_TestPassthrough("deadline/listening", "", "", _AwaitClient))
-    test(_TestPassthrough("deadline/connected", "", "", _AwaitInput))
+    // The second fragment must not restart the 30-second timer.
+    test(
+      _TestPassthrough(
+        "deadline/partial", "\x00", "", _AwaitInput, (0, "\x00")
+        where pause = 12))
+    test(_TestPassthrough("deadline/drain", "", "", _AwaitDrain))
+    test(_TestPassthrough("sink-loss", "", "", _LoseSink))
+    let lengths = "\x00\x00\x00\x02!\x00\x00\x00\x00!\x00\x00\x00\x01!"
+    test(_TestPassthrough("typed", stream, lengths, 3 where program = "typed"))
+    test(
+      _TestPassthrough(
+        "rejected",
+        String.from_array([0; 0; 0; 1; 255]),
+        "",
+        "input / decode failed"
+        where program = "typed"))
     test(_TestPassthrough("eof", "", "", 0))
     test(_TestPassthrough("records", stream, "abc", 3))
     test(
       _TestPassthrough(
         "resume", "\x00\x00\x00\x02ab", "abc", 2, (2, "\x00\x00\x00\x01c")))
     test(_TestPassthrough("empty", "\x00\x00\x00\x00", "", 1))
-    test(_TestPassthrough("header", stream + "\x00", "abc", "truncated frame"))
-    test(_TestPassthrough("body", "\x00\x00\x00\x02a", "", "truncated frame"))
-    test(_TestPassthrough("max", "\x00\x10\x00\x01", "", "frame exceeds limit"))
+    test(
+      _TestPassthrough(
+        "header", stream + "\x00", "abc", "input / truncated frame"))
+    test(
+      _TestPassthrough(
+        "body", "\x00\x00\x00\x02a", "", "input / truncated frame"))
+    test(
+      _TestPassthrough(
+        "max", "\x00\x10\x00\x01", "", "input / frame exceeds limit"))
     let large: String val =
       recover val
         let bytes = String(1_048_576)
@@ -33,6 +54,26 @@ actor \nodoc\ Main is pt.TestList
         bytes
       end
     test(_TestPassthrough("maximum", "\x00\x10\x00\x00" + large, large, 1))
+    // A frame larger than the read buffer starts the partial-frame timer.
+    test(
+      _TestPassthrough(
+        "deadline/idle",
+        "\x00\x10\x00\x00" + large,
+        large + "b",
+        2,
+        (large.size(), "\x00\x00\x00\x01b")
+        where pause = 31))
+    let usage = "usage: passthrough SINK_PORT\n"
+    test(_TestStartup("passthrough", "0", usage))
+    test(_TestStartup("passthrough", "65536", usage))
+    test(_TestStartup("passthrough", "080", usage))
+    test(_TestStartup("passthrough", "http", usage))
+    let invalid = "Typed / Input / config / sink port must be nonzero\n"
+    test(_TestStartup("typed", "0", invalid))
+    for endpoint in ["source"; "sink"].values() do
+      let reason = "Typed / Input / config / expected numeric " + endpoint
+      test(_TestStartup("typed", endpoint, reason + " IP address\n"))
+    end
     test(_TestTranscript)
     test(_TestCompletion)
     test(_TestExecFailure)

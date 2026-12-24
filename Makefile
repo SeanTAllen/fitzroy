@@ -6,40 +6,52 @@ endif
 endif
 
 BUILD_DIR := build/$(config)
-PONYC := corral run -- ponyc -Dopenssl_3.0.x -o $(BUILD_DIR)
+PONYC := corral run -- ponyc -p . -Dopenssl_3.0.x -o $(BUILD_DIR)
 ifeq ($(config),debug)
 PONYC += --debug
 endif
 
-.PHONY: test integration build lint clean
+.PHONY: typecheck test integration build lint clean
 
 DEADLINES := integration/passthrough/deadline/
 
-test: build
+test: build typecheck
 	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --exclude=$(DEADLINES)
-	$(BUILD_DIR)/tests --ponymaxthreads=2 --only=$(DEADLINES)
+	$(BUILD_DIR)/tests --ponymaxthreads=4 --only=$(DEADLINES)
 
 integration: build
 	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --only=integration/ --exclude=$(DEADLINES)
-	$(BUILD_DIR)/tests --ponymaxthreads=2 --only=$(DEADLINES)
+	$(BUILD_DIR)/tests --ponymaxthreads=4 --only=$(DEADLINES)
 
 EXAMPLE := examples/passthrough
 EXAMPLE_SOURCES := $(EXAMPLE) $(wildcard $(EXAMPLE)/*.pony)
 COMMON := Makefile lock.json corral.json
+LIB := fitzroy $(wildcard fitzroy/*.pony) $(COMMON)
 
-build: $(BUILD_DIR)/tests $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough
+build: $(BUILD_DIR)/typed $(BUILD_DIR)/tests $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough
 
-$(BUILD_DIR)/passthrough: $(EXAMPLE_SOURCES) $(COMMON)
+$(BUILD_DIR)/typed: tests/typed $(wildcard tests/typed/*.pony) $(LIB)
+	$(PONYC) tests/typed
+
+$(BUILD_DIR)/passthrough: $(EXAMPLE_SOURCES) $(LIB)
 	$(PONYC) $(EXAMPLE)
 
-$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(EXAMPLE_SOURCES) $(COMMON)
+$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(LIB)
 	$(PONYC) tests
 
 $(BUILD_DIR)/fixture: tests/fixture $(wildcard tests/fixture/*.pony) $(COMMON)
 	$(PONYC) tests/fixture
 
+TYPE_ERRORS := $(BUILD_DIR)/type-errors.log
+
+typecheck: $(BUILD_DIR)/typed
+	@status=0; $(PONYC) --pass=expr tests/negative > $(TYPE_ERRORS) 2>&1 || status=$$?; \
+	if [ "$$status" != 255 ]; then cat $(TYPE_ERRORS); exit 1; fi
+	@sed -n '/^Error:$$/{n;s/^.*main\.pony:[0-9]*:[0-9]*: //p;n;p;}' $(TYPE_ERRORS) \
+	  | diff -u tests/negative/expected.txt - || { cat $(TYPE_ERRORS); exit 1; }
+
 lint:
-	corral run -- pony-lint tests tests/fixture $(EXAMPLE)
+	corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLE)
 
 clean:
-	rm -f $(BUILD_DIR)/tests $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough
+	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough

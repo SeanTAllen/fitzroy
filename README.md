@@ -1,14 +1,70 @@
 # Fitzroy
 
-Fitzroy is a stream processing project in Pony.
+Fitzroy is a stream processing library in Pony. It reads framed TCP records, decodes each record to an application value and sends the encoded result to a separate TCP receiver.
 
 ## Status
 
-The [passthrough example](examples/README.md) runs as a single worker. The stream processing API is still in development.
+Fitzroy is in development. Each run handles one input connection and one output connection. It has no replay or recovery yet.
+
+## Installation
+
+Fitzroy has no release yet. To use the development branch in a Corral project, follow these steps.
+
+* Install [Corral](https://github.com/ponylang/corral).
+* Run `corral add github.com/SeanTAllen/fitzroy.git --version main`.
+* Run `corral fetch` to fetch the dependency.
+* Add `use f = "fitzroy"` to your program.
+* Run `corral run -- ponyc -Dopenssl_3.0.x` to compile your application.
+
+## Dependencies
+
+Use [ponyc 0.78.2](https://github.com/ponylang/ponyc/releases/tag/0.78.2), [Corral 0.9.2](https://github.com/ponylang/corral/releases/tag/0.9.2) and the OpenSSL 3 development libraries. Pony's `net` package requires an SSL backend even for these plaintext connections.
+
+## Usage
+
+Start the TCP receiver first. This program connects to port 9001 and listens on an available loopback port. Each input record starts with an unsigned four-byte big-endian body length. The receiver gets just the body.
+
+```pony
+use buffered = "buffered"
+use f = "fitzroy"
+
+type Blob is Array[U8] val
+
+actor Main
+  new create(env: Env) =>
+    let input = f.TCPSourceConfig[Blob].u32_be(_Decode, "127.0.0.1", 0)
+    let output = f.TCPSinkConfig[Blob](_Encode, "127.0.0.1", 9001)
+    let app = f.Fitzroy.source[Blob]("Input", input).to_sink(output)
+    f.Fitzroy.build_application(env, "Passthrough", app)
+
+primitive _Decode
+  fun decode(data: Blob): Blob => data
+
+primitive _Encode
+  fun apply(data: Blob, writer: buffered.Writer): Array[ByteSeq] val =>
+    writer.write(data)
+    writer.done()
+```
+
+The [passthrough example](examples/README.md) takes the receiver port on the command line. See its [run instructions](examples/passthrough/README.md) to send records with OpenBSD netcat.
+
+## API Documentation
+
+Start with [Fitzroy](fitzroy/fitzroy.pony). A [Pipeline](fitzroy/pipeline.pony) is immutable. Its `to_sink` method requires a sink for the pipeline's output type and returns a complete [Application](fitzroy/application.pony). Only a complete application can run. Each launch creates fresh connections.
+
+Both endpoints require numeric IP addresses. Port zero lets the OS choose a listening port. The sink requires a nonzero port. The addresses `0.0.0.0` and `::` select all interfaces on the source. Pony connects to loopback for these addresses on the sink.
+
+The [decoder](fitzroy/source_handler.pony) receives one complete body, including an empty body for a zero length. A body can contain up to 1 MiB. The [encoder](fitzroy/tcp_sink_encoder.pony) receives a fresh writer and can return up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. A zero-byte result sends no bytes.
+
+The worker allows 30 seconds for startup, 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. It pauses input while a write is pending. It can wait indefinitely between frames.
+
+Close the sender's write side to end input. The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
+
+A truncated or oversized frame, a decode error, an output limit violation or a timeout stops the run. The run also fails if the worker detects a receiver close before it starts closing the output connection. On failure, the worker prints a diagnostic on stderr and sets a nonzero process exit code.
 
 ## Build and test
 
-Use Linux with kernel 5.3 or later, GNU Make, the OpenSSL 3 development libraries, [ponyc 0.78.2](https://github.com/ponylang/ponyc/releases/tag/0.78.2) and [Corral 0.9.2](https://github.com/ponylang/corral/releases/tag/0.9.2). Run these commands from the project root.
+The test harness needs Linux with kernel 5.3 or later and GNU Make. Run these commands from the project root.
 
 ```sh
 corral fetch
@@ -17,20 +73,6 @@ make test
 make test config=debug
 ```
 
-`make build` compiles the examples, test runner and test fixture into `build/release/`. Set `config=debug` to use `build/debug/` instead. `make integration` runs only the process tests. `make test` and `make integration` run the two 30-second deadline tests together.
+`make build` compiles the example, test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests together.
 
-## Run the passthrough example
-
-Start `build/release/passthrough`. It prints `listening 127.0.0.1 PORT` with the port that the OS assigned. From another terminal, replace `PORT` with that number and send two records with OpenBSD netcat.
-
-```sh
-printf '\000\000\000\002hi\000\000\000\001\n' | nc -N 127.0.0.1 PORT
-```
-
-The client receives `hi` and a newline. The worker prints `ready` when the connection starts and `records 2` when it closes. The worker accepts one client and has a 30-second deadline from startup.
-
-Read responses while you send records. Otherwise, both socket buffers can fill and block progress. After the last record, close the write side of the connection and keep reading until the worker closes its end.
-
-Each frame starts with a four-byte unsigned big-endian payload length. The maximum payload is 1 MiB. A length of zero counts as one empty record. A partial frame at close or an oversized length causes a nonzero exit.
-
-The count describes complete frames that the worker decoded. A TCP close does not tell the worker whether the client received every byte. The integration tests check the bytes at the client and the count at the worker.
+`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [four invalid calls](tests/negative/main.pony).
