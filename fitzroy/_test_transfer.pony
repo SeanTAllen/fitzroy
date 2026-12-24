@@ -58,6 +58,8 @@ class \nodoc\ iso _TestTransfer is pt.UnitTest
     let widest =
       _Join([array; one; one; one; one; binary; exact; binary; exact])
     h.assert_eq[USize](_Wire.limit(), widest.size())
+    let job = _CodecApp[String]("a")._job("A", "1") as _Job
+    h.assert_true(_Signals.decode(widest, job)? is _Data)
     let full = _Frames(_Wire.limit())
     full.append([0; 32; 0; 51])
     full.append(widest)

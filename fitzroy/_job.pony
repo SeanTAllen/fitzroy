@@ -1,0 +1,81 @@
+use buffered = "buffered"
+use m = "msgpack"
+
+class val _Job
+  let endpoints: _Endpoints
+  let routes: _Routes
+  let description: String
+
+  new val create(
+    name: String,
+    revision: String,
+    endpoints': _Endpoints,
+    routes': _Routes)
+    ?
+  =>
+    endpoints = endpoints'
+    routes = routes'
+    description = _Describe(name, revision, endpoints, routes)?
+
+// Only the description crosses the wire. The revision identifies behavior
+// that stage names and codec schemas cannot describe.
+primitive _Describe
+  fun apply(name: String, revision: String, config: _Endpoints, routes: _Routes)
+    : String ?
+  =>
+    let out: buffered.Writer = buffered.Writer
+    m.MessagePackEncoder.array(out, 14)
+    m.MessagePackEncoder.uint(out, _Wire.version())
+    _bin(out, name)?
+    _bin(out, revision)?
+    _bin(out, config.source)?
+    _bin(out, config.host)?
+    m.MessagePackEncoder.uint(out, config.port.u64())
+    _bin(out, config.destination)?
+    m.MessagePackEncoder.uint(out, config.service.u64())
+    match \exhaustive\ config.framing
+    | None =>
+      m.MessagePackEncoder.uint(out, 0)
+      m.MessagePackEncoder.uint(out, 4)
+    | (let size: USize, _) =>
+      m.MessagePackEncoder.uint(out, 1)
+      m.MessagePackEncoder.uint(out, size.u64())
+    end
+    m.MessagePackEncoder.uint(out, 1) // Placement policy version.
+    m.MessagePackEncoder.uint(out, routes.preferred().u64())
+    if routes.edges.size() > _Limits.description() then error end
+    var stages: U64 = 0
+    for edge in routes.edges.values() do
+      if edge.computed() then stages = stages + 1 end
+    end
+    m.MessagePackEncoder.uint(out, stages)
+    m.MessagePackEncoder.array(out, routes.edges.size().u32())
+    for edge in routes.edges.values() do _edge(out, edge)? end
+    if out.size() > _Limits.description() then error end
+    let bytes = recover trn String(out.size()) end
+    for chunk in out.done().values() do bytes.append(chunk) end
+    consume bytes
+
+  fun _edge(out: buffered.Writer, edge: _Edge) ? =>
+    let kind: U64 =
+      match \exhaustive\ edge.kind
+      | _Body => 1
+      | _Decoded => 2
+      | _Selected => 3
+      | let stage: _Computed => 4
+      | _Encoded => 5
+      end
+    m.MessagePackEncoder.array(out, if edge.computed() then 5 else 3 end)
+    m.MessagePackEncoder.uint(out, kind)
+    m.MessagePackEncoder.uint(out, edge.position.u64())
+    _bin(out, edge.schema)?
+    match edge.kind
+    | let stage: _Computed =>
+      _bin(out, stage.name)?
+      m.MessagePackEncoder.uint(out, stage.limit.u64())
+    end
+
+  fun _bin(out: buffered.Writer, bytes: String) ? =>
+    if out.size() > _Limits.description() then error end
+    if bytes.size() > (_Limits.description() - out.size()) then error end
+    m.MessagePackEncoder.bin(out, bytes)?

@@ -1,0 +1,100 @@
+use buffered = "buffered"
+use m = "msgpack"
+
+primitive _Hello
+primitive _Ready
+primitive _Started
+primitive _Busy
+primitive _Credit
+primitive _End
+primitive _Drained
+primitive _Confirm
+primitive _Mismatch
+primitive _Data
+
+type _Progress is ((_Busy | _Credit), U64)
+type _Totals is ((_End | _Drained | _Confirm), U64, U64)
+type _Control is (_Hello | _Ready | _Started | _Progress | _Totals)
+type _Message is (_Control | _Mismatch | _Data)
+
+primitive _Signals
+  fun encode(signal: _Control, job: _Job): Array[ByteSeq] val ? =>
+    let body: buffered.Writer = buffered.Writer
+    match \exhaustive\ signal
+    | _Hello =>
+      _start(body, 3, 2)
+      m.MessagePackEncoder.bin(body, job.description)?
+    | _Ready => _start(body, 2, 3)
+    | _Started => _start(body, 2, 4)
+    | (let pulse: (_Busy | _Credit), let sequence: U64) =>
+      if sequence == 0 then error end
+      _start(body, 3, if pulse is _Busy then 5 else 6 end)
+      m.MessagePackEncoder.uint(body, sequence)
+    | (let ending: (_End | _Drained | _Confirm), let last: U64, let count: U64)
+      =>
+      let kind: U64 =
+        match \exhaustive\ ending
+        | _End => 7
+        | _Drained => 8
+        | _Confirm => 9
+        end
+      _start(body, 4, kind)
+      m.MessagePackEncoder.uint(body, last)
+      m.MessagePackEncoder.uint(body, count)
+    end
+    let prefix: buffered.Writer = buffered.Writer
+    prefix.u32_be(body.size().u32())
+    let output = prefix.done()
+    output.append(body.done())
+    consume output
+
+  fun _start(out: buffered.Writer, size: U32, kind: U64) =>
+    m.MessagePackEncoder.array(out, size)
+    m.MessagePackEncoder.uint(out, _Wire.version())
+    m.MessagePackEncoder.uint(out, kind)
+
+  fun decode(data: _Bytes, job: _Job): _Message ? =>
+    if data.size() > _Wire.limit() then error end
+    let input = m.ZeroCopyReader
+    input.append(data)
+    let size = m.MessagePackZeroCopyDecoder.array(input)?
+    if m.MessagePackZeroCopyDecoder.uint(input)? != _Wire.version() then
+      error
+    end
+    let kind = m.MessagePackZeroCopyDecoder.uint(input)?
+    // The receiving driver checks the rest of a data record against
+    // its own transfer count, frame number and selected edge.
+    if (kind == _Wire.data()) and (size == 6) then return _Data end
+    let signal: (_Control | _Mismatch) =
+      match (kind, size)
+      | (2, 3) =>
+        let bytes = m.MessagePackZeroCopyDecoder.byte_array(input)?
+        if (bytes.size() == 0) or (bytes.size() > _Limits.description()) then
+          error
+        end
+        if String.from_array(bytes) == job.description then _Hello
+        else _Mismatch
+        end
+      | (3, 2) => _Ready
+      | (4, 2) => _Started
+      | (5, 3) => (_Busy, _sequence(input)?)
+      | (6, 3) => (_Credit, _sequence(input)?)
+      | (7, 4) => _totals(input, _End)?
+      | (8, 4) => _totals(input, _Drained)?
+      | (9, 4) => _totals(input, _Confirm)?
+      else error
+      end
+    if input.size() != 0 then error end
+    signal
+
+  fun _sequence(input: m.ZeroCopyReader): U64 ? =>
+    let sequence = m.MessagePackZeroCopyDecoder.uint(input)?
+    if sequence == 0 then error end
+    sequence
+
+  fun _totals(input: m.ZeroCopyReader, kind: (_End | _Drained | _Confirm))
+    : _Totals ?
+  =>
+    let last = m.MessagePackZeroCopyDecoder.uint(input)?
+    let count = m.MessagePackZeroCopyDecoder.uint(input)?
+    (kind, last, count)

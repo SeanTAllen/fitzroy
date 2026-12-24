@@ -126,14 +126,21 @@ class \nodoc\ iso _TestEdgeOrder is pt.UnitTest
       split._edges() as String)
     let full = app.with_codec(_Sample[None]("nothing", None))
     let edges = full._edges() as Array[_Edge] val
-    let kinds: Array[_Kind] val =
-      [_Body; _Decoded; _Computed; _Selected; _Computed; _Encoded]
+    h.assert_is[_Kind](_Body, edges(0)?.kind)
+    h.assert_is[_Kind](_Decoded, edges(1)?.kind)
+    let split_stage = edges(2)?.kind as _Computed
+    h.assert_eq[String](_Nulls.name(), split_stage.name)
+    h.assert_eq[USize](2, split_stage.limit)
+    h.assert_is[_Kind](_Selected, edges(3)?.kind)
+    let keyed = edges(4)?.kind as _Computed
+    h.assert_eq[String](_Collect.name(), keyed.name)
+    h.assert_eq[USize](1, keyed.limit)
+    h.assert_is[_Kind](_Encoded, edges(5)?.kind)
     let bytes = "fitzroy/bytes/1"
     let ids: Array[String] val =
       [bytes; "fitzroy/string/1"; "nothing"; "nothing"; bytes; bytes]
     h.assert_eq[USize](6, edges.size())
     for (i, edge) in edges.pairs() do
-      h.assert_is[_Kind](kinds(i)?, edge.kind)
       h.assert_eq[String](ids(i)?, edge.schema)
     end
 
