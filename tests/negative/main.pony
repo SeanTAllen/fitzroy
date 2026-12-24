@@ -28,6 +28,12 @@ actor Main
       keyed.to[String, Array[U32]](_Convert, 1)
       let text = keyed.to[String, _State](_Convert, 1)
       text.to_sink(output)
+      pipeline.to[String](_InputMismatch, 1)
+      pipeline.to[U32](_Words, 1)
+      pipeline.to[Array[U32]](_MutableResult, 1)
+      let words = pipeline.to[String](_Words, 1)
+      words.key_by(_Key)
+      words.to_sink(output)
     else
       env.exitcode(1)
     end
@@ -73,3 +79,17 @@ primitive _Convert
   fun name(): String => "Convert"
   fun initial_state(): _State => _State
   fun apply(input: U32, state: _State): String => input.string()
+
+primitive _Words
+  fun name(): String => "Words"
+  fun apply(input: U32): Iterator[String] => Array[String].values()
+
+primitive _InputMismatch
+  fun name(): String => "Input"
+  fun apply(input: String): Iterator[String] => Array[String].values()
+
+primitive _MutableResult
+  fun name(): String => "Mutable"
+
+  fun apply(input: U32): Iterator[Array[U32]] =>
+    Array[Array[U32]].values()

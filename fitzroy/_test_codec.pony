@@ -7,11 +7,11 @@ class \nodoc\ iso _TestCodec is pt.UnitTest
   fun apply(h: pt.TestHelper) =>
     let input = TCPSourceConfig[USize].u32_be(_Size, "127.0.0.1", 0)
     let codec = _Start[USize](input).bind(_Write[USize](_Buffers))
-    _check(h, codec([]), ["a"; "b"])
-    _check(h, codec([0]), ["clean"])
-    _check(h, codec([0; 0]), [])
-    _error(h, codec([0; 0; 0]), "output / too many buffers")
-    _error(h, codec([0; 0; 0; 0]), "output / record too large")
+    _check(h, codec([], 1), ["a"; "b"])
+    _check(h, codec([0], 1), ["clean"])
+    _check(h, codec([0; 0], 1), [])
+    _error(h, codec([0; 0; 0], 1), "output / too many buffers")
+    _error(h, codec([0; 0; 0; 0], 1), "output / record too large")
     h.assert_true(_Address("127.0.0.1"))
     h.assert_true(_Address("::1"))
     h.assert_false(_Address("127.0.0.1\x00suffix"))
@@ -20,7 +20,7 @@ class \nodoc\ iso _TestCodec is pt.UnitTest
 
   fun _check(
     h: pt.TestHelper,
-    result: (Array[ByteSeq] val | String),
+    result: _Result,
     expected: Array[String] val)
   =>
     match \exhaustive\ result
@@ -34,15 +34,17 @@ class \nodoc\ iso _TestCodec is pt.UnitTest
       end
       h.assert_array_eq[String](expected, actual)
     | let reason: String => h.fail(reason)
+    | let pending: _Pending => h.fail("unexpected pending work")
     end
 
   fun _error(
     h: pt.TestHelper,
-    result: (Array[ByteSeq] val | String),
+    result: _Result,
     expected: String)
   =>
     match result
     | let reason: String => h.assert_eq[String](expected, reason)
+    | let pending: _Pending => h.fail("unexpected pending work")
     else h.fail("accepted excessive output")
     end
 

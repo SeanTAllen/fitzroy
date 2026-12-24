@@ -12,6 +12,7 @@ actor \nodoc\ Main is pt.TestList
     f.Main.make().tests(test)
     _short_frames(test)
     _keyed(test)
+    _WordTests(test)
     test(_TestAlphabetOverflow)
     let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
     test(_TestPassthrough("deadline/listening", "", "", _AwaitClient))
@@ -66,7 +67,8 @@ actor \nodoc\ Main is pt.TestList
         2,
         (large.size(), "\x00\x00\x00\x01b")
         where pause = 31))
-    for program in ["passthrough"; "alphabet"; "short_frames"].values() do
+    let examples = ["passthrough"; "alphabet"; "short_frames"; "word_count"]
+    for program in examples.values() do
       let usage: String val = "usage: " + program + " SINK_PORT\n"
       for arg in ["0"; "65536"; "080"; "http"].values() do
         test(_TestStartup(program, arg, usage))

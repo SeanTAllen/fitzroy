@@ -1,6 +1,6 @@
 # Fitzroy
 
-Fitzroy is a stream processing library in Pony. It reads framed TCP records, decodes each record to an application value and sends the encoded result to a separate TCP receiver.
+Fitzroy is a stream processing library in Pony. It reads framed TCP records and sends zero or more results per record to a separate TCP receiver.
 
 ## Status
 
@@ -45,11 +45,28 @@ primitive _Encode
     [data]
 ```
 
-The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. All three examples use OpenBSD netcat to send records.
+The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. The [Word Count example](examples/word_count/README.md) updates each total as it extracts a word. All four examples use OpenBSD netcat to send records.
 
 ## API Documentation
 
 Start with [Fitzroy](fitzroy/fitzroy.pony). A [Pipeline](fitzroy/pipeline.pony) is immutable. Its `to_sink` method requires a sink for the pipeline's output type and returns a complete [Application](fitzroy/application.pony). Only a complete application can run. Each launch creates fresh connections.
+
+### Stateless computations
+
+Use `Pipeline.to` to produce zero or more values for one input. In [Word Count](examples/word_count/word_count.pony), `Split` returns a fresh iterator for each frame.
+
+```pony
+let words = lines.to(Split where max_outputs = 524_288)
+let totals = words.key_by(_ByWord).to(AddCount where max_keys = 1_000_000)
+```
+
+`Split` declares `is f.StatelessComputation[String, String]`. With a [StatelessComputation](fitzroy/stateless_computation.pony) that implements the same methods without that declaration, specify the output type with `.to[String](...)`.
+
+An empty iterator skips the input. Each successful call to `next()` produces one value, even for `None` or an array. Fitzroy finishes all downstream work for that value before requesting another. An error from the computation or iterator stops the run. The receiver can already have earlier results from that frame.
+
+Set a positive `max_outputs` for each stateless stage. This limit counts all values that the stage emits for one source frame. For example, if one frame splits into two lines, the word stage shares one allowance across both lines. A word counts even if a later stage skips it. If `has_next()` reports another value at the limit, the run stops before Fitzroy calls `next()`.
+
+The worker holds one active iterator per stateless stage at most. An iterator that builds a full array still uses memory for all of its elements. Keep each callback short. The worker cannot interrupt a callback or enforce an overall processing deadline for a frame.
 
 ### Keyed state
 
@@ -78,7 +95,7 @@ Use `TCPSourceConfig[A].u32_be` for a four-byte big-endian length. For another f
 
 The [decoder](fitzroy/source_handler.pony) receives one complete body, including an empty body for a zero length. A body can contain up to 1 MiB. The [encoder](fitzroy/tcp_sink_encoder.pony) receives a fresh writer and can return up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. A zero-byte result sends no bytes.
 
-The worker allows 30 seconds for startup, 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. It pauses input while a write is pending. It can wait indefinitely between frames.
+The worker allows 30 seconds for startup, 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. It pauses input until it finishes processing the current frame and completes all writes for that frame. It can wait indefinitely between frames.
 
 Close the sender's write side to end input. The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
 
@@ -97,4 +114,4 @@ make test config=debug
 
 `make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
 
-`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [twelve invalid calls](tests/negative/main.pony).
+`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [seventeen invalid calls](tests/negative/main.pony).

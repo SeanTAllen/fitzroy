@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a standalone Pony program. Start with passthrough, then try a custom header and finally a keyed computation.
+Each directory contains a standalone Pony program. Start with passthrough, then try a custom header, keyed state and finally a computation with multiple outputs.
 
 ## [passthrough](passthrough/)
 
@@ -13,3 +13,7 @@ Uses `TCPSourceConfig.framed` with a `FramedSourceHandler` to read a marker and 
 ## [alphabet](alphabet/)
 
 Keeps a running total for each lowercase ASCII letter. Use this example to see how `key_by` selects state and how `to` changes the pipeline's output type from `Votes` to `LetterTotal`.
+
+## [word_count](word_count/)
+
+Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage.

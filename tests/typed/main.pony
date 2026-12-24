@@ -14,7 +14,7 @@ actor Main
       let port: U16 =
         match arg
         | "source" | "sink" => 0
-        | "zero-header" | "large-header" | "zero-keys" => 1
+        | "zero-header" | "large-header" | "zero-keys" | "zero-outputs" => 1
         else arg.u16()?
         end
       let input =
@@ -29,7 +29,8 @@ actor Main
       let pipeline = f.Fitzroy.source[U32]("Input", input)
       let max: USize = if arg == "zero-keys" then 0 else 3 end
       let sums = pipeline.key_by(_BySize).to[U32, _Sum](_Add, max)
-      let app = sums.to_sink(output)
+      let limit: USize = if arg == "zero-outputs" then 0 else 1 end
+      let app = sums.to[U32](_Once, limit).to_sink(output)
       f.Fitzroy.build_application(env, "Typed", app)
     else
       env.exitcode(1)
@@ -70,3 +71,10 @@ primitive _Add
     if size == 4 then error end
     state.total = state.total +? size
     state.total
+
+primitive _Once
+  fun name(): String => "Once"
+
+  fun apply(input: U32): Iterator[U32] =>
+    let items: Array[U32] val = [input]
+    items.values()

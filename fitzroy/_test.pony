@@ -15,6 +15,9 @@ actor \nodoc\ Main is pt.TestList
     test(_TestState)
     test(_TestStateCalls)
     test(_TestSingleResult)
+    test(_TestExpansion)
+    test(_TestCredit)
+    test(_TestExpansionFailure)
 
 class \nodoc\ iso _TestFrames is pt.UnitTest
   fun name(): String => "tcp/frame-boundaries"
