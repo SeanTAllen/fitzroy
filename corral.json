@@ -1,0 +1,10 @@
+{
+  "packages": [],
+  "deps": [],
+  "info": {
+    "name": "fitzroy",
+    "version": "0.0.0",
+    "description": "Stream processing in Pony",
+    "homepage": "https://github.com/SeanTAllen/fitzroy"
+  }
+}
