@@ -14,6 +14,7 @@ actor _Run[A: Any val] is net.TCPListenerActor
   let _label: String
   let _input: TCPSourceConfig[A]
   let _output: TCPSinkConfig[A]
+  let _framing: _Framing
   let _timers: time.Timers = time.Timers
   let _sink: _Sink[A]
   var _socket: net.TCPListener = net.TCPListener.none()
@@ -27,12 +28,14 @@ actor _Run[A: Any val] is net.TCPListenerActor
     env: Env,
     label: String,
     input: TCPSourceConfig[A],
-    output: TCPSinkConfig[A])
+    output: TCPSinkConfig[A],
+    framing: _Framing)
   =>
     _env = env
     _label = label
     _input = input
     _output = output
+    _framing = framing
     _sink = _Sink[A](this, net.TCPConnectAuth(env.root), output)
     _timers(time.Timer(_Startup[A](this), time.Nanos.from_seconds(30)))
 
@@ -80,7 +83,13 @@ actor _Run[A: Any val] is net.TCPListenerActor
     let auth = net.TCPServerAuth(net.TCPListenAuth(_env.root))
     let source =
       _Source[A](
-        this, auth, fd, _input._decode_with(), _output._encode_with(), _sink)
+        this,
+        auth,
+        fd,
+        _input._decode_with(),
+        _output._encode_with(),
+        _sink,
+        _framing)
     _source = source
     dispose()
     source

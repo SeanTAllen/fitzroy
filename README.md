@@ -42,17 +42,18 @@ primitive _Decode
 
 primitive _Encode
   fun apply(data: Blob, writer: buffered.Writer): Array[ByteSeq] val =>
-    writer.write(data)
-    writer.done()
+    [data]
 ```
 
-The [passthrough example](examples/README.md) takes the receiver port on the command line. See its [run instructions](examples/passthrough/README.md) to send records with OpenBSD netcat.
+The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. Both examples use OpenBSD netcat to send records.
 
 ## API Documentation
 
 Start with [Fitzroy](fitzroy/fitzroy.pony). A [Pipeline](fitzroy/pipeline.pony) is immutable. Its `to_sink` method requires a sink for the pipeline's output type and returns a complete [Application](fitzroy/application.pony). Only a complete application can run. Each launch creates fresh connections.
 
 Both endpoints require numeric IP addresses. Port zero lets the OS choose a listening port. The sink requires a nonzero port. The addresses `0.0.0.0` and `::` select all interfaces on the source. Pony connects to loopback for these addresses on the sink.
+
+Use `TCPSourceConfig[A].u32_be` for a four-byte big-endian length. For another format, pass a [FramedSourceHandler](fitzroy/framed_source_handler.pony) to `TCPSourceConfig[A].framed`. At launch, Fitzroy calls `header_length()` to get the fixed header size. It must be between 1 byte and 1 MiB inclusive. For each record, `payload_length` receives the complete header and returns the body size. A header error stops the run.
 
 The [decoder](fitzroy/source_handler.pony) receives one complete body, including an empty body for a zero length. A body can contain up to 1 MiB. The [encoder](fitzroy/tcp_sink_encoder.pony) receives a fresh writer and can return up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. A zero-byte result sends no bytes.
 
@@ -73,6 +74,6 @@ make test
 make test config=debug
 ```
 
-`make build` compiles the example, test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
+`make build` compiles both examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
 
-`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [four invalid calls](tests/negative/main.pony).
+`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [six invalid calls](tests/negative/main.pony).

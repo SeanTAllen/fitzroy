@@ -29,7 +29,13 @@ class val _Direct[A: Any val] is _Launch
       env.err.print(label + " / config / sink port must be nonzero")
       env.exitcode(1)
     else
-      _Run[A](env, label, _input, _output)
+      try
+        _Run[A](env, label, _input, _output, _input._framing()?)
+      else
+        let limit = _Limits.bytes().string()
+        env.err.print(label + " / config / header size must be 1 to " + limit)
+        env.exitcode(1)
+      end
     end
 
 primitive _Address

@@ -1,5 +1,5 @@
 """
-The compiler must reject the four invalid calls in this client.
+The compiler must reject the invalid calls in this client.
 """
 use buffered = "buffered"
 use f = "fitzroy"
@@ -17,11 +17,15 @@ actor Main
       let sink = f.TCPSinkConfig[String](_Text, "127.0.0.1", port)
       pipeline.to_sink(sink)
       f.TCPSourceConfig[Array[U8]].u32_be(_Mutable, "127.0.0.1", 0)
+      f.TCPSourceConfig[U32].framed(_Size, "127.0.0.1", 0)
+      let handler: _MutableHandler ref = _MutableHandler
+      f.TCPSourceConfig[U32].framed(handler, "127.0.0.1", 0)
     else
       env.exitcode(1)
     end
 
 primitive _Size
+  fun header_length(): USize => 1
   fun decode(data: Array[U8] val): U32 ? =>
     if (data.size() > 0) and (data(0)? == 255) then error end
     data.size().u32()
@@ -37,3 +41,8 @@ primitive _Text
 
 primitive _Mutable
   fun decode(data: Array[U8] val): Array[U8] => data.clone()
+
+class ref _MutableHandler
+  fun header_length(): USize => 1
+  fun payload_length(header: Array[U8] iso): USize ? => header(0)?.usize()
+  fun decode(data: Array[U8] val): U32 => data.size().u32()

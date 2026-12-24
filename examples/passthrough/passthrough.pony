@@ -27,5 +27,4 @@ primitive _Decode
 
 primitive _Encode
   fun apply(data: Blob, writer: buffered.Writer): Array[ByteSeq] val =>
-    writer.write(data)
-    writer.done()
+    [data]

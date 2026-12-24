@@ -10,12 +10,13 @@ actor \nodoc\ Main is pt.TestList
 
   fun tag tests(test: pt.PonyTest) =>
     f.Main.make().tests(test)
+    _short_frames(test)
     let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
     test(_TestPassthrough("deadline/listening", "", "", _AwaitClient))
-    // The second fragment must not restart the 30-second timer.
+    // Completing the header must not restart the partial-frame timer.
     test(
       _TestPassthrough(
-        "deadline/partial", "\x00", "", _AwaitInput, (0, "\x00")
+        "deadline/partial", "\x00", "", _AwaitInput, (0, "\x00\x00\x01")
         where pause = 12))
     test(_TestPassthrough("deadline/drain", "", "", _AwaitDrain))
     test(_TestPassthrough("sink-loss", "", "", _LoseSink))
@@ -63,11 +64,10 @@ actor \nodoc\ Main is pt.TestList
         2,
         (large.size(), "\x00\x00\x00\x01b")
         where pause = 31))
-    let usage = "usage: passthrough SINK_PORT\n"
-    test(_TestStartup("passthrough", "0", usage))
-    test(_TestStartup("passthrough", "65536", usage))
-    test(_TestStartup("passthrough", "080", usage))
-    test(_TestStartup("passthrough", "http", usage))
+    for arg in ["0"; "65536"; "080"; "http"].values() do
+      test(_TestStartup("passthrough", arg, "usage: passthrough SINK_PORT\n"))
+      test(_TestStartup("short_frames", arg, "usage: short_frames SINK_PORT\n"))
+    end
     let invalid = "Typed / Input / config / sink port must be nonzero\n"
     test(_TestStartup("typed", "0", invalid))
     for endpoint in ["source"; "sink"].values() do
@@ -92,6 +92,26 @@ actor \nodoc\ Main is pt.TestList
     test(_TestWorker("stderr-overflow", _Overflow))
     test(_TestWorker("hang", _RunTimeout))
     test(_TestWorker("silent", _StartupTimeout))
+
+  fun tag _short_frames(test: pt.PonyTest) =>
+    let program = "short_frames"
+    let truncated = "input / truncated frame"
+    test(
+      _TestPassthrough(
+        "custom", "F\x02abF\x00F\x01c", "ab\n\nc\n", 3 where program = program))
+    test(
+      _TestPassthrough(
+        "bad-marker", "F\x01aX\x00", "a\n", "input / invalid header"
+        where program = program))
+    test(
+      _TestPassthrough(
+        "short-header", "F", "", truncated where program = program))
+    test(
+      _TestPassthrough(
+        "absent-body", "F\x01", "", truncated where program = program))
+    let size = "Typed / Input / config / header size must be 1 to 1048576\n"
+    test(_TestStartup("typed", "zero-header", size))
+    test(_TestStartup("typed", "large-header", size))
 
 class \nodoc\ iso _TestTranscript is pt.UnitTest
   fun name(): String => "transcript/fragmented-ready-and-limit"
