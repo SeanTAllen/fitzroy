@@ -1,3 +1,4 @@
+use passthrough = "../examples/passthrough"
 use files = "files"
 use pt = "pony_test"
 use proc = "process"
@@ -8,6 +9,30 @@ actor \nodoc\ Main is pt.TestList
   new make() => None
 
   fun tag tests(test: pt.PonyTest) =>
+    passthrough.Main.make().tests(test)
+    let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
+    test(_TestPassthrough("deadline/listening", "", "", _AwaitClient))
+    test(_TestPassthrough("deadline/connected", "", "", _AwaitInput))
+    test(_TestPassthrough("eof", "", "", 0))
+    test(_TestPassthrough("records", stream, "abc", 3))
+    test(
+      _TestPassthrough(
+        "resume", "\x00\x00\x00\x02ab", "abc", 2, (2, "\x00\x00\x00\x01c")))
+    test(_TestPassthrough("empty", "\x00\x00\x00\x00", "", 1))
+    test(_TestPassthrough("header", stream + "\x00", "abc", "truncated frame"))
+    test(_TestPassthrough("body", "\x00\x00\x00\x02a", "", "truncated frame"))
+    test(_TestPassthrough("max", "\x00\x10\x00\x01", "", "frame exceeds limit"))
+    let large: String val =
+      recover val
+        let bytes = String(1_048_576)
+        var block: USize = 0
+        while block < 256 do
+          bytes.append(Array[U8].init(block.u8(), 4096))
+          block = block + 1
+        end
+        bytes
+      end
+    test(_TestPassthrough("maximum", "\x00\x10\x00\x00" + large, large, 1))
     test(_TestTranscript)
     test(_TestCompletion)
     test(_TestExecFailure)
@@ -31,6 +56,20 @@ class \nodoc\ iso _TestTranscript is pt.UnitTest
   fun name(): String => "transcript/fragmented-ready-and-limit"
 
   fun apply(h: pt.TestHelper) =>
+    let split = _Transcript(6)
+    h.assert_true(split.startup("rea") is None)
+    match split.startup("dy\nextra")
+    | let prefix: String => h.assert_eq[String]("ready\n", prefix)
+    else h.fail("lost readiness at the limit")
+    end
+    h.assert_true(split.overflow())
+    h.assert_true(split.startup("\n") is None)
+
+    let lines = _Transcript
+    h.assert_true(lines.startup("address\nready\n") isnt None)
+    h.assert_true(lines.startup("third\n") is None)
+    h.assert_eq[String]("address\nready\nthird\n", lines.string())
+
     let out = _Transcript(6)
     out.append("rea")
     h.assert_false(out.starts_with("ready\n"))
@@ -151,10 +190,11 @@ primitive \nodoc\ _CheckFixture
         (echo, drained + "A".repeat_str(4096 - drained.size()))
       else (echo, drained)
       end
-    _stream(h, "stdout", stdout, out)
-    _stream(h, "stderr", stderr, err)
+    _CheckStream(h, "stdout", stdout, out)
+    _CheckStream(h, "stderr", stderr, err)
 
-  fun _stream(
+primitive \nodoc\ _CheckStream
+  fun apply(
     h: pt.TestHelper,
     name: String,
     expected: String,
