@@ -5,21 +5,23 @@ interface val _Launch
 
 class val _Direct[A: Any val] is _Launch
   let _name: String
-  let _input: TCPSourceConfig[A]
+  let _input: _Path[A]
   let _output: TCPSinkConfig[A]
 
-  new val create(
-    name: String,
-    input: TCPSourceConfig[A],
-    output: TCPSinkConfig[A])
-  =>
+  new val create(name: String, input: _Path[A], output: TCPSinkConfig[A]) =>
     _name = name
     _input = input
     _output = output
 
   fun apply(env: Env, name: String) =>
     let label: String val = name + " / " + _name
-    if not _Address(_input._address()) then
+    match _input.issue()
+    | let reason: String =>
+      env.err.print(label + " / config / " + reason)
+      env.exitcode(1)
+      return
+    end
+    if not _Address(_input.address()) then
       env.err.print(label + " / config / expected numeric source IP address")
       env.exitcode(1)
     elseif not _Address(_output._address()) then
@@ -30,7 +32,7 @@ class val _Direct[A: Any val] is _Launch
       env.exitcode(1)
     else
       try
-        _Run[A](env, label, _input, _output, _input._framing()?)
+        _Run[A](env, label, _input, _output, _input.framing()?)
       else
         let limit = _Limits.bytes().string()
         env.err.print(label + " / config / header size must be 1 to " + limit)

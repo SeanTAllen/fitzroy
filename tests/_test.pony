@@ -11,6 +11,8 @@ actor \nodoc\ Main is pt.TestList
   fun tag tests(test: pt.PonyTest) =>
     f.Main.make().tests(test)
     _short_frames(test)
+    _keyed(test)
+    test(_TestAlphabetOverflow)
     let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
     test(_TestPassthrough("deadline/listening", "", "", _AwaitClient))
     // Completing the header must not restart the partial-frame timer.
@@ -64,9 +66,13 @@ actor \nodoc\ Main is pt.TestList
         2,
         (large.size(), "\x00\x00\x00\x01b")
         where pause = 31))
-    for arg in ["0"; "65536"; "080"; "http"].values() do
-      test(_TestStartup("passthrough", arg, "usage: passthrough SINK_PORT\n"))
-      test(_TestStartup("short_frames", arg, "usage: short_frames SINK_PORT\n"))
+    for program in ["passthrough"; "alphabet"; "short_frames"].values() do
+      let usage: String val = "usage: " + program + " SINK_PORT\n"
+      for arg in ["0"; "65536"; "080"; "http"].values() do
+        test(_TestStartup(program, arg, usage))
+      end
+      test(_TestStartup.with_args(program, "missing", [], usage))
+      test(_TestStartup.with_args(program, "extra", ["9001"; "x"], usage))
     end
     let invalid = "Typed / Input / config / sink port must be nonzero\n"
     test(_TestStartup("typed", "0", invalid))
@@ -92,6 +98,91 @@ actor \nodoc\ Main is pt.TestList
     test(_TestWorker("stderr-overflow", _Overflow))
     test(_TestWorker("hang", _RunTimeout))
     test(_TestWorker("silent", _StartupTimeout))
+
+  fun tag _keyed(test: pt.PonyTest) =>
+    let invalid = "Typed / Input / config / stage 1 / Sum / max_keys"
+    test(_TestStartup("typed", "zero-keys", invalid + " must be positive\n"))
+    let one = "\x00\x00\x00\x01x"
+    let first = "\x00\x00\x00\x01!"
+    let more = "\x00\x00\x00\x00\x00\x00\x00\x02ab"
+    let output: String val = first + "\x00\x00\x00\x00!\x00\x00\x00\x02!"
+    let extra = "\x00\x00\x00\x03abc"
+    test(
+      _TestPassthrough(
+        "key-limit",
+        one + more + one + extra + one,
+        output + "\x00\x00\x00\x02!",
+        "stage 1 / Sum / key limit 3"
+        where program = "typed"))
+    test(
+      _TestPassthrough(
+        "stage-failure",
+        one + "\x00\x00\x00\x04abcd" + one,
+        first,
+        "stage 1 / Sum / computation failed" where program = "typed"))
+
+    let header = "\x00\x00\x00\x05"
+    let a: String val = header + "a\x00\x00\x00\x02"
+    let b: String val = header + "b\x00\x00\x00\x03"
+    let again: String val = header + "a\x00\x00\x00\x05"
+    let total = "\x00\x00\x00\x09"
+    let high = "\x00\x00\x00\x00"
+    let prefix: String val = total + "a" + high
+    let two: String val = prefix + "\x00\x00\x00\x02"
+    let three: String val = total + "b" + high + "\x00\x00\x00\x03"
+    let seven: String val = prefix + "\x00\x00\x00\x07"
+    test(
+      _TestPassthrough(
+        "alphabet", a + b + again, two + three + seven, 3
+        where program = "alphabet"))
+    let z: String val = header + "z"
+    let last: String val = total + "z"
+    let max = String.from_array([255; 255; 255; 255])
+    test(
+      _TestPassthrough(
+        "wide",
+        z + high + z + max + z + "\x00\x00\x00\x01",
+        (last + high + high) + (last + high + max) +
+          (last + "\x00\x00\x00\x01" + high),
+        3 where program = "alphabet"))
+    test(_TestPassthrough("no-votes", "", "", 0 where program = "alphabet"))
+    let letters = "abcdefghijklmnopqrstuvwxyza"
+    let votes = recover trn String end
+    let results = recover trn String end
+    var i: USize = 0
+    for letter in letters.values() do
+      votes.append(header)
+      votes.push(letter)
+      votes.append("\x00\x00\x00\x01")
+      results.append(total)
+      results.push(letter)
+      results.append("\x00\x00\x00\x00\x00\x00\x00")
+      results.push(if i == 26 then 2 else 1 end)
+      i = i + 1
+    end
+    test(
+      _TestPassthrough(
+        "all-letters", consume votes, consume results, 27
+        where program = "alphabet"))
+    let bad = "input / decode failed"
+    test(
+      _TestPassthrough(
+        "below-a", header + "\x60" + high, "", bad where program = "alphabet"))
+    test(
+      _TestPassthrough(
+        "uppercase", a + header + "A" + high + b, two, bad
+        where program = "alphabet"))
+    test(
+      _TestPassthrough(
+        "above-z", header + "{" + high, "", bad where program = "alphabet"))
+    test(
+      _TestPassthrough(
+        "short-vote", "\x00\x00\x00\x04a123", "", bad
+        where program = "alphabet"))
+    test(
+      _TestPassthrough(
+        "long-vote", "\x00\x00\x00\x06a12345", "", bad
+        where program = "alphabet"))
 
   fun tag _short_frames(test: pt.PonyTest) =>
     let program = "short_frames"
@@ -180,7 +271,8 @@ class \nodoc\ iso _TestWorker is pt.UnitTest
         _CheckFixture(h, mode, status, out, err)
         h.complete(true)
       }
-    let worker = _Worker(h.env, path, mode, startup, timeout, report)
+    let worker =
+      _Worker(h.env, path, [mode], startup, timeout, report, mode == "signal")
     h.dispose_when_done(worker)
 
 primitive \nodoc\ _Label

@@ -25,12 +25,14 @@ integration: build
 
 EXAMPLE := examples/passthrough
 SHORT := examples/short_frames
+ALPHABET := examples/alphabet
+ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
 EXAMPLE_SOURCES := $(EXAMPLE) $(wildcard $(EXAMPLE)/*.pony)
 COMMON := Makefile lock.json corral.json
 LIB := fitzroy $(wildcard fitzroy/*.pony) $(COMMON)
 
 build: $(BUILD_DIR)/typed $(BUILD_DIR)/tests $(BUILD_DIR)/fixture \
-       $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames
+       $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames $(BUILD_DIR)/alphabet
 
 $(BUILD_DIR)/typed: tests/typed $(wildcard tests/typed/*.pony) $(LIB)
 	$(PONYC) tests/typed
@@ -41,7 +43,10 @@ $(BUILD_DIR)/passthrough: $(EXAMPLE_SOURCES) $(LIB)
 $(BUILD_DIR)/short_frames: $(SHORT) $(wildcard $(SHORT)/*.pony) $(LIB)
 	$(PONYC) $(SHORT)
 
-$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(LIB)
+$(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
+	$(PONYC) $(ALPHABET)
+
+$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(LIB)
 	$(PONYC) tests
 
 $(BUILD_DIR)/fixture: tests/fixture $(wildcard tests/fixture/*.pony) $(COMMON)
@@ -56,8 +61,9 @@ typecheck: $(BUILD_DIR)/typed
 	  | diff -u tests/negative/expected.txt - || { cat $(TYPE_ERRORS); exit 1; }
 
 lint:
-	corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLE) $(SHORT)
+	PONYPATH="$(CURDIR)$${PONYPATH:+:$$PONYPATH}" \
+	  corral run -- pony-lint fitzroy tests tests/typed tests/fixture $(EXAMPLE) $(SHORT) $(ALPHABET)
 
 clean:
 	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests \
-	  $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames
+	  $(BUILD_DIR)/fixture $(BUILD_DIR)/passthrough $(BUILD_DIR)/short_frames $(BUILD_DIR)/alphabet

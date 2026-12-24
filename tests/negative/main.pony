@@ -20,6 +20,14 @@ actor Main
       f.TCPSourceConfig[U32].framed(_Size, "127.0.0.1", 0)
       let handler: _MutableHandler ref = _MutableHandler
       f.TCPSourceConfig[U32].framed(handler, "127.0.0.1", 0)
+      pipeline.key_by(_BadKey)
+      let keyed = pipeline.key_by(_Key)
+      keyed.to_sink(output)
+      keyed.to[String, _State](_WrongInput, 1)
+      keyed.to[U32, _State](_Convert, 1)
+      keyed.to[String, Array[U32]](_Convert, 1)
+      let text = keyed.to[String, _State](_Convert, 1)
+      text.to_sink(output)
     else
       env.exitcode(1)
     end
@@ -46,3 +54,22 @@ class ref _MutableHandler
   fun header_length(): USize => 1
   fun payload_length(header: Array[U8] iso): USize ? => header(0)?.usize()
   fun decode(data: Array[U8] val): U32 => data.size().u32()
+
+primitive _BadKey
+  fun apply(input: String): String => input
+
+primitive _Key
+  fun apply(input: U32): String => input.string()
+
+class _State
+  var total: U32 = 0
+
+primitive _WrongInput
+  fun name(): String => "Text"
+  fun initial_state(): _State => _State
+  fun apply(input: String, state: _State): String => input
+
+primitive _Convert
+  fun name(): String => "Convert"
+  fun initial_state(): _State => _State
+  fun apply(input: U32, state: _State): String => input.string()

@@ -45,11 +45,32 @@ primitive _Encode
     [data]
 ```
 
-The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. Both examples use OpenBSD netcat to send records.
+The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. All three examples use OpenBSD netcat to send records.
 
 ## API Documentation
 
 Start with [Fitzroy](fitzroy/fitzroy.pony). A [Pipeline](fitzroy/pipeline.pony) is immutable. Its `to_sink` method requires a sink for the pipeline's output type and returns a complete [Application](fitzroy/application.pony). Only a complete application can run. Each launch creates fresh connections.
+
+### Keyed state
+
+Add a stage between the source and sink to update a separate value for each key. In [Alphabet](examples/alphabet/alphabet.pony), the input type is `Votes`. The output type is `LetterTotal`.
+
+```pony
+let totals = votes.key_by(ByLetter).to(AddVotes where max_keys = 26)
+let app = totals.to_sink(output)
+```
+
+`key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Call `to` with a [StateComputation](fitzroy/state_computation.pony) before you attach a sink. Each successful call to the computation returns one value. An array or `None` also counts as one value.
+
+`AddVotes` declares `is f.StateComputation[Votes, LetterTotal, LetterState]`. This lets Pony infer the output and state types. If you implement the methods without that declaration, use `.to[LetterTotal, LetterState](AddVotes where max_keys = 26)`.
+
+Fitzroy compares the bytes of the key strings. Each stage calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A new run starts with empty tables, even when you reuse an application. Fitzroy retries a blocked write with the same encoded buffers.
+
+Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries. It does not limit the size of a key or its state. A string slice can keep its entire backing buffer alive.
+
+A computation error also stops the run. Fitzroy reports the stage number and name. Stage numbers start at 1 after the source. Fitzroy does not roll back earlier updates.
+
+### TCP connections
 
 Both endpoints require numeric IP addresses. Port zero lets the OS choose a listening port. The sink requires a nonzero port. The addresses `0.0.0.0` and `::` select all interfaces on the source. Pony connects to loopback for these addresses on the sink.
 
@@ -74,6 +95,6 @@ make test
 make test config=debug
 ```
 
-`make build` compiles both examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
+`make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both `make test` and `make integration` run the four deadline tests in pairs.
 
-`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [six invalid calls](tests/negative/main.pony).
+`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [twelve invalid calls](tests/negative/main.pony).

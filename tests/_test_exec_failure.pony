@@ -25,7 +25,7 @@ class \nodoc\ iso _TestExecFailure is pt.UnitTest
         h.assert_true((out == "") and (err == ""), status.string())
         h.complete(true)
       }
-    let worker = _Worker(h.env, path, "bad", deadline, deadline, report)
+    let worker = _Worker(h.env, path, ["bad"], deadline, deadline, report)
     h.dispose_when_done(worker)
 
   fun ref tear_down(h: pt.TestHelper) =>

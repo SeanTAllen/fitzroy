@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a standalone Pony program.
+Each directory contains a standalone Pony program. Start with passthrough, then try a custom header and finally a keyed computation.
 
 ## [passthrough](passthrough/)
 
@@ -9,3 +9,7 @@ Reads length-prefixed records from a sender and forwards the bodies in order to 
 ## [short_frames](short_frames/)
 
 Uses `TCPSourceConfig.framed` with a `FramedSourceHandler` to read a marker and a one-byte length. The receiver gets a newline after each body. An empty body produces a blank line.
+
+## [alphabet](alphabet/)
+
+Keeps a running total for each lowercase ASCII letter. Use this example to see how `key_by` selects state and how `to` changes the pipeline's output type from `Votes` to `LetterTotal`.

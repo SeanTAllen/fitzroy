@@ -1,11 +1,10 @@
-use buffered = "buffered"
 use net = "net"
 
 actor _Source[A: Any val] is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
   let _run: _Run[A]
   let _sink: _Sink[A]
-  embed _codec: _Codec[A]
+  let _step: _Step[Array[U8] val]
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _frames: _Frames
   embed _deadline: _Deadline = _Deadline
@@ -17,14 +16,14 @@ actor _Source[A: Any val] is
     run: _Run[A],
     auth: net.TCPServerAuth,
     fd: U32,
-    handler: SourceHandler[A],
+    path: _Path[A],
     encoder: TCPSinkEncoder[A],
     sink: _Sink[A],
     framing: _Framing)
   =>
     _run = run
     _sink = sink
-    _codec = _Codec[A](handler, encoder)
+    _step = path.bind(_Write[A](encoder))
     _frames = _Frames(_Limits.bytes(), framing)
     _socket = net.TCPConnection.server(auth, fd, this, this)
 
@@ -55,7 +54,7 @@ actor _Source[A: Any val] is
     | let payload: Array[U8] val =>
       if reading then _socket.mute() end
       _deadline.cancel(_socket)
-      match \exhaustive\ _codec(payload)
+      match \exhaustive\ _step(payload)
       | let output: Array[ByteSeq] val =>
         try
           _records = _records +? 1
@@ -109,36 +108,3 @@ actor _Source[A: Any val] is
 primitive _Limits
   fun bytes(): USize => 1_048_576
   fun buffers(): USize => 64
-
-class _Codec[A: Any val]
-  let _handler: SourceHandler[A]
-  let _encoder: TCPSinkEncoder[A]
-
-  new create(handler: SourceHandler[A], encoder: TCPSinkEncoder[A]) =>
-    _handler = handler
-    _encoder = encoder
-
-  fun apply(payload: Array[U8] val): (Array[ByteSeq] val | String) =>
-    try
-      let value = _handler.decode(payload)?
-      // An encoder can return its own buffers without draining the writer.
-      let chunks = _encoder(value, buffered.Writer)
-      if chunks.size() > _Limits.buffers() then
-        return "output / too many buffers"
-      end
-      var remaining = _Limits.bytes()
-      var empty: USize = 0
-      for chunk in chunks.values() do
-        if chunk.size() > remaining then return "output / record too large" end
-        remaining = remaining - chunk.size()
-        if chunk.size() == 0 then empty = empty + 1 end
-      end
-      if empty == 0 then return chunks end
-      let output = recover trn Array[ByteSeq](chunks.size() - empty) end
-      for chunk in chunks.values() do
-        if chunk.size() > 0 then output.push(chunk) end
-      end
-      consume output
-    else
-      "input / decode failed"
-    end

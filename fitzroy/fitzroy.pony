@@ -1,7 +1,8 @@
 """
 Build an immutable stream processing application in Pony. A TCP source
-decodes one value per frame. The sink encodes each value and sends the
-result to an independent TCP receiver.
+decodes one value per frame. Optional keyed stages update their state
+and pass each result to the next stage. The sink encodes the final
+result and sends it to an independent TCP receiver.
 """
 primitive Fitzroy
   """
