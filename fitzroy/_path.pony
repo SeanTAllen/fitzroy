@@ -9,16 +9,64 @@ interface val _Path[A: Any val]
   fun describe(coverage: _Coverage): (String | None)
   fun checkpoint(stages: Array[_CheckpointStage]): (String | None)
 
-  // Passing slots appends keyed slots in pipeline order, enforces the
-  // 1 MiB key limit, and clones each newly stored key.
+  // Passing slots to bind, before, or after appends keyed slots in
+  // pipeline order, enforces the 1 MiB key limit, and clones each
+  // newly stored key.
   fun val bind(
     dest: _Step[A],
     cut: (_Cut | None) = None,
     slots: (Array[_StateSlot] | None) = None)
     : _Head
 
-  fun val before(cut: _Cut): _Head ?
-  fun val after(cut: _Cut, dest: _Step[A]): _Inbound ?
+  fun val before(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+
+  fun val after(
+    cut: _Cut,
+    dest: _Step[A],
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+
+primitive _SourceEdges
+  fun describe[A: Any val](coverage: _Coverage): (String | None) =>
+    coverage.raw(_Body)
+    if not coverage.add[A](0, _Decoded) then "input / missing codec" end
+
+  fun before[A: Any val](
+    path: _Path[A],
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None),
+    epoch: (U64 | None))
+    : _Head ?
+  =>
+    match cut.edge.kind
+    | _Body => _Pack[_Bytes](cut.edge where epoch = epoch)?
+    | _Decoded =>
+      path.bind(_Pack[A](cut.edge where epoch = epoch)?, cut, slots)
+    else error
+    end
+
+  fun after[A: Any val](
+    path: _Path[A],
+    cut: _Cut,
+    dest: _Step[A],
+    slots: (Array[_StateSlot] | None),
+    base_frame: U64,
+    expected_epoch: (U64 | None))
+    : _Inbound ?
+  =>
+    match cut.edge.kind
+    | _Body =>
+      _Unpack[_Bytes](
+        cut, path.bind(dest, cut, slots), base_frame, expected_epoch)?
+    | _Decoded => _Unpack[A](cut, dest, base_frame, expected_epoch)?
+    else error
+    end
 
 class val _Start[A: Any val] is _Path[A]
   let _input: TCPSourceConfig[A]
@@ -39,8 +87,7 @@ class val _Start[A: Any val] is _Path[A]
   fun position(): USize => 0
 
   fun describe(coverage: _Coverage): (String | None) =>
-    coverage.raw(_Body)
-    if not coverage.add[A](0, _Decoded) then "input / missing codec" end
+    _SourceEdges.describe[A](coverage)
 
   fun checkpoint(stages: Array[_CheckpointStage]): (String | None) => None
 
@@ -51,19 +98,23 @@ class val _Start[A: Any val] is _Path[A]
     : _Head =>
     _Read[A](_input._decode_with(), dest)
 
-  fun val before(cut: _Cut): _Head ? =>
-    match cut.edge.kind
-    | _Body => _Pack[_Bytes](cut.edge)?
-    | _Decoded => bind(_Pack[A](cut.edge)?, cut)
-    else error
-    end
+  fun val before(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+  =>
+    _SourceEdges.before[A](this, cut, slots, epoch)?
 
-  fun val after(cut: _Cut, dest: _Step[A]): _Inbound ? =>
-    match cut.edge.kind
-    | _Body => _Unpack[_Bytes](cut, bind(dest, cut))?
-    | _Decoded => _Unpack[A](cut, dest)?
-    else error
-    end
+  fun val after(
+    cut: _Cut,
+    dest: _Step[A],
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+  =>
+    _SourceEdges.after[A](this, cut, dest, slots, base_frame, expected_epoch)?
 
 class val _ReplayStart[A: Any val] is _Path[A]
   let _input: ReplaySourceConfig[A]
@@ -85,7 +136,7 @@ class val _ReplayStart[A: Any val] is _Path[A]
   fun position(): USize => 0
 
   fun describe(coverage: _Coverage): (String | None) =>
-    "input / replay source does not support two workers"
+    _SourceEdges.describe[A](coverage)
 
   fun checkpoint(stages: Array[_CheckpointStage]): (String | None) => None
 
@@ -97,8 +148,23 @@ class val _ReplayStart[A: Any val] is _Path[A]
   =>
     _Read[A](_input._decode_with(), dest)
 
-  fun val before(cut: _Cut): _Head ? => error
-  fun val after(cut: _Cut, dest: _Step[A]): _Inbound ? => error
+  fun val before(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+  =>
+    _SourceEdges.before[A](this, cut, slots, epoch)?
+
+  fun val after(
+    cut: _Cut,
+    dest: _Step[A],
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+  =>
+    _SourceEdges.after[A](this, cut, dest, slots, base_frame, expected_epoch)?
 
 class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   let _path: _Path[A]
@@ -179,22 +245,45 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     end
     head
 
-  fun val before(cut: _Cut): _Head ? =>
-    if cut.edge.position != _position then return _path.before(cut)? end
+  fun val before(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+  =>
+    if cut.edge.position != _position then
+      return _path.before(cut, slots, epoch)?
+    end
     match cut.edge.kind
-    | _Selected => _path.bind(_Pack[A](cut.edge, _key)?, cut)
-    | let stage: _Computed => bind(_Pack[B](cut.edge)?, cut)
+    | _Selected => _path.bind(_Pack[A](cut.edge, _key, epoch)?, cut, slots)
+    | let stage: _Computed =>
+      bind(_Pack[B](cut.edge where epoch = epoch)?, cut, slots)
     else error
     end
 
-  fun val after(cut: _Cut, dest: _Step[B]): _Inbound ? =>
+  fun val after(
+    cut: _Cut,
+    dest: _Step[B],
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+  =>
     if (cut.edge.position == _position) and cut.edge.computed() then
-      return _Unpack[B](cut, dest)?
+      return _Unpack[B](cut, dest, base_frame, expected_epoch)?
     end
-    let keyed = _Keyed[A, B, S](this, dest, cut)
-    if cut.edge.position != _position then return _path.after(cut, keyed)? end
-    if cut.edge.kind isnt _Selected then error end
-    _Unpack[A].selected(cut, keyed)?
+    let keyed = _Keyed[A, B, S](this, dest, cut, slots isnt None)
+    let inbound: _Inbound =
+      if cut.edge.position != _position then
+        _path.after(cut, keyed, slots, base_frame, expected_epoch)?
+      elseif cut.edge.kind is _Selected then
+        _Unpack[A].selected(cut, keyed, base_frame, expected_epoch)?
+      else error
+      end
+    match slots
+    | let list: Array[_StateSlot] => list.push(keyed)
+    end
+    inbound
 
   fun key(input: A): String => _key(input)
   fun limit(): USize => _max
@@ -257,17 +346,32 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
   =>
     _path.bind(_Expand[A, B](this, dest, cut), cut, slots)
 
-  fun val before(cut: _Cut): _Head ? =>
-    if cut.edge.position != _position then return _path.before(cut)? end
-    if not cut.edge.computed() then error end
-    bind(_Pack[B](cut.edge)?, cut)
-
-  fun val after(cut: _Cut, dest: _Step[B]): _Inbound ? =>
+  fun val before(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+  =>
     if cut.edge.position != _position then
-      return _path.after(cut, _Expand[A, B](this, dest, cut))?
+      return _path.before(cut, slots, epoch)?
     end
     if not cut.edge.computed() then error end
-    _Unpack[B](cut, dest)?
+    bind(_Pack[B](cut.edge where epoch = epoch)?, cut, slots)
+
+  fun val after(
+    cut: _Cut,
+    dest: _Step[B],
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+  =>
+    if cut.edge.position != _position then
+      return _path.after(
+        cut, _Expand[A, B](this, dest, cut), slots, base_frame, expected_epoch)?
+    end
+    if not cut.edge.computed() then error end
+    _Unpack[B](cut, dest, base_frame, expected_epoch)?
 
   fun limit(): USize => _max
   fun computation(): StatelessComputation[A, B] => _computation

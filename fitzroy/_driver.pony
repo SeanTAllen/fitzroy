@@ -12,31 +12,51 @@ class val _DriverPause
   new val _create(position': U64) => position = position'
 
 class _CheckpointBinding
-  let spec: _CheckpointSpec
+  let description: String
+  let limits: Array[USize] val
   let slots: Array[_StateSlot]
+  let epoch: (U64 | None)
 
   new create(spec': _CheckpointSpec, slots': Array[_StateSlot]) =>
-    if slots'.size() != spec'.limits.size() then _Unreachable() end
+    description = spec'.description
+    limits = spec'.limits
+    slots = slots'
+    epoch = None
+    _verify(limits, slots)
+
+  new coordinated(
+    spec': _CoordinatedSpec,
+    slots': Array[_StateSlot],
+    active_epoch: U64)
+  =>
+    description = spec'.description
+    limits = spec'.limits
+    slots = slots'
+    epoch = active_epoch
+    _verify(limits, slots)
+
+  fun _verify(expected: Array[USize] val, actual: Array[_StateSlot] box) =>
+    if actual.size() != expected.size() then _Unreachable() end
     var i: USize = 0
-    while i < slots'.size() do
+    while i < actual.size() do
       try
-        if slots'(i)?.limit() != spec'.limits(i)? then _Unreachable() end
+        if actual(i)?.limit() != expected(i)? then _Unreachable() end
       else
         _Unreachable()
       end
       i = i + 1
     end
-    spec = spec'
-    slots = slots'
 
 // Finish the innermost iterator before asking its parent for another
 // value. Each bound stage can occupy at most one slot on the stack.
 class _Driver
   let _head: _Step[Array[U8] val]
+  let _inbound: (_Inbound | None)
   embed _stack: Array[_Pending] = Array[_Pending]
   let _checkpoint: (_CheckpointBinding | None)
   var _records: U64
   var _completed: U64
+  var _completed_frame: U64
   var _waiting: Bool = false
   var _stopped: Bool = false
   var _sealed: Bool = false
@@ -48,12 +68,29 @@ class _Driver
     checkpoint: (_CheckpointBinding | None) = None)
   =>
     _head = head
+    _inbound = None
     _records = position
     _completed = position
+    _completed_frame = position
+    _checkpoint = checkpoint
+
+  new inbound(
+    head: _Inbound,
+    checkpoint: (_CheckpointBinding | None) = None)
+  =>
+    _head = head
+    _inbound = head
+    _records = 0
+    _completed = 0
+    _completed_frame = head.original_frame()
     _checkpoint = checkpoint
 
   fun records(): U64 => _records
   fun completed(): U64 => _completed
+
+  fun original_frame(): U64 =>
+    if _inbound isnt None then _completed_frame else _completed end
+
   fun pending(): Bool => _stack.size() > 0
   fun blocked(): Bool => _waiting or _stopped or (_pause isnt None)
   fun idle(): Bool => (not blocked()) and (not pending())
@@ -61,6 +98,12 @@ class _Driver
 
   fun is_paused(token: _DriverPause): Bool =>
     (not _stopped) and (_pause is token)
+
+  fun ref _mark_completed() =>
+    _completed = _records
+    match _inbound
+    | let recv: _Inbound box => _completed_frame = recv.original_frame()
+    end
 
   fun ref start(payload: Array[U8] val): _Action =>
     if blocked() or pending() then _Unreachable() end
@@ -72,7 +115,7 @@ class _Driver
     end
     let action = _accept(_head(payload, _records))
     if (not _stopped) and (not _waiting) and (not pending()) then
-      _completed = _records
+      _mark_completed()
     end
     action
 
@@ -82,7 +125,7 @@ class _Driver
       match \exhaustive\ _stack(_stack.size() - 1)?.pull()
       | None =>
         _stack.pop()?
-        if not pending() then _completed = _records end
+        if not pending() then _mark_completed() end
         None
       | let result: _Result => _accept(result)
       end
@@ -108,7 +151,7 @@ class _Driver
   fun ref written(): Bool =>
     if (not _waiting) or _stopped then return false end
     _waiting = false
-    if not pending() then _completed = _records end
+    if not pending() then _mark_completed() end
     true
 
   fun ref pause(): (_DriverPause | _DriverPauseError) =>

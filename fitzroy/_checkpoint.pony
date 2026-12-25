@@ -58,9 +58,9 @@ primitive _CheckpointDescribe
     let out: buffered.Writer = buffered.Writer
     m.MessagePackEncoder.array(out, 6)
     m.MessagePackEncoder.uint(out, 1) // Checkpoint description version.
-    _bin(out, name)?
-    _bin(out, revision)?
-    _bin(out, source)?
+    _Describe._bin(out, name)?
+    _Describe._bin(out, revision)?
+    _Describe._bin(out, source)?
     match \exhaustive\ desc
     | _PlainU32 =>
       m.MessagePackEncoder.array(out, 2)
@@ -75,8 +75,17 @@ primitive _CheckpointDescribe
       m.MessagePackEncoder.array(out, 3)
       m.MessagePackEncoder.uint(out, 2)
       m.MessagePackEncoder.uint(out, _ReplayWire.version())
-      _bin(out, replay.stream_id)?
+      _Describe._bin(out, replay.stream_id)?
     end
+    _encode_stages(out, stages)?
+    if out.size() > _Limits.description() then error end
+    _Describe._finish(out)
+
+  fun _encode_stages(
+    out: buffered.Writer,
+    stages: Array[_CheckpointStage] box)
+    ?
+  =>
     if stages.size() > _Limits.description() then error end
     m.MessagePackEncoder.array(out, stages.size().u32())
     for stage in stages.values() do
@@ -86,26 +95,17 @@ primitive _CheckpointDescribe
         m.MessagePackEncoder.array(out, 4)
         m.MessagePackEncoder.uint(out, 1)
         m.MessagePackEncoder.uint(out, s.position.u64())
-        _bin(out, s.name)?
+        _Describe._bin(out, s.name)?
         m.MessagePackEncoder.uint(out, s.limit.u64())
       | let k: _KeyedStage =>
         m.MessagePackEncoder.array(out, 5)
         m.MessagePackEncoder.uint(out, 2)
         m.MessagePackEncoder.uint(out, k.position.u64())
-        _bin(out, k.name)?
+        _Describe._bin(out, k.name)?
         m.MessagePackEncoder.uint(out, k.limit.u64())
-        _bin(out, k.schema)?
+        _Describe._bin(out, k.schema)?
       end
     end
-    if out.size() > _Limits.description() then error end
-    let bytes = recover trn String(out.size()) end
-    for chunk in out.done().values() do bytes.append(chunk) end
-    consume bytes
-
-  fun _bin(out: buffered.Writer, bytes: String) ? =>
-    if out.size() > _Limits.description() then error end
-    if bytes.size() > (_Limits.description() - out.size()) then error end
-    m.MessagePackEncoder.bin(out, bytes)?
 
 class val _CheckpointSpec
   let description: String
@@ -187,7 +187,11 @@ class _SnapshotStage
 class _PreparedReady
   let driver: _Driver
   let pause: _DriverPause
-  let spec: _CheckpointSpec
+  let description: String
+  let limits: Array[USize] val
+  let epoch: (U64 | None)
+  let position: U64
+  let owns_pause: Bool
   let stages: Array[_SnapshotStage]
   let max_entries: USize
   let max_bytes: USize
@@ -195,14 +199,22 @@ class _PreparedReady
   new create(
     driver': _Driver,
     pause': _DriverPause,
-    spec': _CheckpointSpec,
+    description': String,
+    limits': Array[USize] val,
+    epoch': (U64 | None),
+    position': U64,
+    owns_pause': Bool,
     stages': Array[_SnapshotStage],
     max_entries': USize,
     max_bytes': USize)
   =>
     driver = driver'
     pause = pause'
-    spec = spec'
+    description = description'
+    limits = limits'
+    epoch = epoch'
+    position = position'
+    owns_pause = owns_pause'
     stages = stages'
     max_entries = max_entries'
     max_bytes = max_bytes'
@@ -222,15 +234,11 @@ class _PreparedSnapshot
     match \exhaustive\ _state
     | let ready: _PreparedReady =>
       _state = _PreparedCancelled
-      ready.driver.unpause(ready.pause)
+      if ready.owns_pause then ready.driver.unpause(ready.pause) end
     | _PreparedStarted | _PreparedCancelled => None
     end
 
-  fun ref _start(
-    output: _ImageOutput,
-    auto_unpause: Bool = true)
-    : (_Snapshot | String)
-  =>
+  fun ref _claim_ready(): (_PreparedReady | String) =>
     let ready =
       match \exhaustive\ _state
       | let active: _PreparedReady => active
@@ -240,24 +248,72 @@ class _PreparedSnapshot
         return "checkpoint / write / snapshot cancelled"
       end
     _state = _PreparedStarted
-    let spec = ready.spec
-    let pause = ready.pause
-    if not ready.driver.is_paused(pause) then
+    if not ready.driver.is_paused(ready.pause) then
       return "checkpoint / write / driver not paused"
     end
-    match \exhaustive\
-      _Image.writer(output, spec.description, spec.limits, pause.position)
+    ready
+
+  fun ref _finish_start(
+    ready: _PreparedReady,
+    opened: (_ImageWriter | _ImageError),
+    auto_unpause: Bool)
+    : (_Snapshot | String)
+  =>
+    match \exhaustive\ opened
     | let writer: _ImageWriter =>
       _Snapshot._create(
-        pause.position,
-        _SnapshotWorking(ready.driver, pause, ready.stages, writer),
+        ready.position,
+        _SnapshotWorking(ready.driver, ready.pause, ready.stages, writer),
         ready.max_entries,
         ready.max_bytes,
         auto_unpause)
     | let problem: _ImageError =>
-      ready.driver.unpause(pause)
+      if ready.owns_pause then ready.driver.unpause(ready.pause) end
       _CheckpointError.image("checkpoint / write", problem)
     end
+
+  fun ref _start(
+    output: _ImageOutput,
+    auto_unpause: Bool = true)
+    : (_Snapshot | String)
+  =>
+    let ready =
+      match \exhaustive\ _claim_ready()
+      | let active: _PreparedReady => active
+      | let err: String => return err
+      end
+    if ready.epoch isnt None then
+      if ready.owns_pause then ready.driver.unpause(ready.pause) end
+      return "checkpoint / write / incompatible checkpoint epoch"
+    end
+    let opened =
+      _Image.writer(output, ready.description, ready.limits, ready.position)
+    _finish_start(ready, opened, auto_unpause)
+
+  fun ref _start_v2(
+    output: _ImageOutput,
+    cp_id: U64,
+    commit_epoch: U64,
+    peer_digest: _Bytes,
+    role: _CoordRole,
+    auto_unpause: Bool = false)
+    : (_Snapshot | String)
+  =>
+    let ready =
+      match \exhaustive\ _claim_ready()
+      | let active: _PreparedReady => active
+      | let err: String => return err
+      end
+    match ready.epoch
+    | let ep: U64 if ep == commit_epoch => None
+    else
+      if ready.owns_pause then ready.driver.unpause(ready.pause) end
+      return "checkpoint / write / incompatible checkpoint epoch"
+    end
+    let meta = _ImageMeta(cp_id, ready.position, commit_epoch, peer_digest)
+    let opened =
+      _Image.writer_v2(output, ready.description, ready.limits, meta, role)
+    _finish_start(ready, opened, auto_unpause)
 
 class _SnapshotWorking
   let driver: _Driver
@@ -306,13 +362,20 @@ class _RestoreLoading
   var _driver: (_Driver iso | None)
   let reader: _ImageReader
   let stage_count: USize
+  let expected_digest: (_Bytes | None)
   var stage: USize = 0
   var remaining: U64 = 0
 
-  new create(driver': _Driver iso, reader': _ImageReader, count: USize) =>
+  new create(
+    driver': _Driver iso,
+    reader': _ImageReader,
+    count: USize,
+    expected_digest': (_Bytes | None) = None)
+  =>
     _driver = consume driver'
     reader = reader'
     stage_count = count
+    expected_digest = expected_digest'
 
   fun ref load(index: USize, key: String, data: _Bytes): (String | None) =>
     match (_driver = None)
@@ -399,7 +462,9 @@ primitive _Checkpoint
   fun _prepare_snapshot(
     driver: _Driver,
     max_entries: USize,
-    max_bytes: USize)
+    max_bytes: USize,
+    held_pause: (_DriverPause | None) = None,
+    position_override: (U64 | None) = None)
     : (_PreparedSnapshot | _DriverBusy | String)
   =>
     if (max_entries == 0) or (max_bytes == 0) then
@@ -410,14 +475,29 @@ primitive _Checkpoint
       | let found: _CheckpointBinding box => found
       else return "checkpoint / write / missing checkpoint binding"
       end
-    let spec = binding.spec
+    let description = binding.description
+    let limits = binding.limits
+    let epoch = binding.epoch
     let slots = binding.slots
-    let pause =
-      match \exhaustive\ driver.pause()
-      | let token: _DriverPause => token
-      | _DriverBusy => return _DriverBusy
-      | _DriverStopped => return "checkpoint / write / driver stopped"
-      | _DriverPaused => return "checkpoint / write / driver already paused"
+    (let pause, let owns_pause) =
+      match \exhaustive\ held_pause
+      | let token: _DriverPause =>
+        if not driver.is_paused(token) then
+          return "checkpoint / write / driver not paused"
+        end
+        (token, false)
+      | None =>
+        match \exhaustive\ driver.pause()
+        | let token: _DriverPause => (token, true)
+        | _DriverBusy => return _DriverBusy
+        | _DriverStopped => return "checkpoint / write / driver stopped"
+        | _DriverPaused => return "checkpoint / write / driver already paused"
+        end
+      end
+    let snap_pos =
+      match \exhaustive\ position_override
+      | let pos: U64 => pos
+      | None => pause.position
       end
     let stages = Array[_SnapshotStage](slots.size())
     var i: USize = 0
@@ -430,18 +510,18 @@ primitive _Checkpoint
           match \exhaustive\ slot.entries()
           | let it: _SlotEntries => it
           | _SlotMissingCodec =>
-            driver.unpause(pause)
+            if owns_pause then driver.unpause(pause) end
             return _CheckpointError.stage(
               "checkpoint / write", slot, "missing state codec")
           end
         let count = slot.size()
-        if (pause.position == 0) and (count > 0) then
-          driver.unpause(pause)
+        if (snap_pos == 0) and (count > 0) then
+          if owns_pause then driver.unpause(pause) end
           return _CheckpointError.stage(
             "checkpoint / write", slot, "nonempty state at position 0")
         end
-        if count > spec.limits(i)? then
-          driver.unpause(pause)
+        if count > limits(i)? then
+          if owns_pause then driver.unpause(pause) end
           return _CheckpointError.stage(
             "checkpoint / write", slot, "key limit " + slot.limit().string())
         end
@@ -452,7 +532,17 @@ primitive _Checkpoint
       i = i + 1
     end
     _PreparedSnapshot._create(
-      _PreparedReady(driver, pause, spec, stages, max_entries, max_bytes))
+      _PreparedReady(
+        driver,
+        pause,
+        description,
+        limits,
+        epoch,
+        snap_pos,
+        owns_pause,
+        stages,
+        max_entries,
+        max_bytes))
 
   fun restore(
     spec: _CheckpointSpec,
@@ -476,11 +566,68 @@ primitive _Checkpoint
       max_entries,
       max_bytes)
 
+  fun restore_v2(
+    spec: _CoordinatedSpec,
+    input: _ImageInput,
+    active_epoch: U64,
+    expected_meta: _ImageMeta,
+    expected_digest: (_Bytes | None),
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144)
+    : (_Restore | String)
+  =>
+    if (max_entries == 0) or (max_bytes == 0) then
+      return "checkpoint / read / invalid budget"
+    end
+    if (active_epoch == 0) or (active_epoch <= expected_meta.commit_epoch) then
+      return "checkpoint / read / invalid epoch"
+    end
+    if not expected_meta.valid_for(spec.role) then
+      return "checkpoint / read / invalid checkpoint image"
+    end
+    match \exhaustive\ spec.role
+    | _CoordConnectorRole =>
+      if expected_digest isnt None then
+        return "checkpoint / read / invalid digest"
+      end
+    | _CoordListenerRole =>
+      match expected_digest
+      | let d: _Bytes if d.size() == 32 => None
+      else return "checkpoint / read / invalid digest"
+      end
+    end
+    let reader =
+      match \exhaustive\
+        _Image.reader_v2(input, spec.description, spec.limits, spec.role)
+      | let stream: _ImageReader => stream
+      | let problem: _ImageError =>
+        return _CheckpointError.image("checkpoint / read", problem)
+      end
+    match reader.meta()
+    | let found: _ImageMeta =>
+      if not found.matches(expected_meta) then
+        return "checkpoint / read / checkpoint metadata mismatch"
+      end
+    else
+      _Unreachable()
+      return "checkpoint / read / invalid checkpoint image"
+    end
+    let driver =
+      try spec._bind_restore(active_epoch, expected_meta.position)?
+      else return "checkpoint / read / cannot bind pipeline"
+      end
+    _Restore._create(
+      _RestoreLoading(
+        consume driver, reader, spec.limits.size(), expected_digest),
+      max_entries,
+      max_bytes)
+
 class _Snapshot
   let _position: U64
   let _max_entries: USize
   let _max_bytes: USize
   let _auto_unpause: Bool
+  var _digest: (_Bytes | None) = None
   var _state: _SnapshotState
 
   new _create(
@@ -497,6 +644,7 @@ class _Snapshot
     _auto_unpause = auto_unpause
 
   fun position(): U64 => _position
+  fun digest(): (_Bytes | None) => _digest
 
   fun ref step(): (_StepProgress | _StepDone | String) =>
     let work =
@@ -607,11 +755,13 @@ class _Snapshot
       if not work.driver.unpause(work.pause) then
         return _fail(work, "checkpoint / write / driver not paused")
       end
+      _digest = work.writer.digest()
       _state = _SnapshotDone
     else
       if not work.driver.is_paused(work.pause) then
         return _fail(work, "checkpoint / write / driver not paused")
       end
+      _digest = work.writer.digest()
       _state = _SnapshotFinishedPaused(work.driver, work.pause)
     end
     _StepDone
@@ -636,6 +786,7 @@ class _Snapshot
         None
       else
         let err = "checkpoint / write / driver not paused"
+        _digest = None
         _state = _SnapshotFailed(err)
         err
       end
@@ -645,18 +796,38 @@ class _Snapshot
     | let _: _SnapshotFailed => "checkpoint / write / driver not paused"
     end
 
+  fun ref _take_pause(): (_DriverPause | None) =>
+    match \exhaustive\ _state
+    | let paused: _SnapshotFinishedPaused =>
+      if paused.driver.is_paused(paused.pause) then
+        _state = _SnapshotDone
+        paused.pause
+      else
+        _digest = None
+        _state = _SnapshotFailed("checkpoint / write / driver not paused")
+        None
+      end
+    | let _: _SnapshotWorking
+    | _SnapshotDone
+    | _SnapshotAborted
+    | let _: _SnapshotFailed => None
+    end
+
   fun ref abort() =>
     match \exhaustive\ _state
     | let work: _SnapshotWorking =>
+      _digest = None
       _state = _SnapshotAborted
       work.driver.unpause(work.pause)
     | let paused: _SnapshotFinishedPaused =>
+      _digest = None
       _state = _SnapshotAborted
       paused.driver.unpause(paused.pause)
     | _SnapshotDone | _SnapshotAborted | let _: _SnapshotFailed => None
     end
 
   fun ref _fail(work: _SnapshotWorking, reason: String): String =>
+    _digest = None
     _state = _SnapshotFailed(reason)
     work.driver.unpause(work.pause)
     reason
@@ -668,6 +839,8 @@ class _Snapshot
 class _Restore
   let _max_entries: USize
   let _max_bytes: USize
+  var _meta: (_ImageMeta | None) = None
+  var _digest: (_Bytes | None) = None
   var _state: _RestoreState
 
   new _create(
@@ -678,6 +851,9 @@ class _Restore
     _state = loading
     _max_entries = max_entries
     _max_bytes = max_bytes
+
+  fun meta(): (_ImageMeta | None) => _meta
+  fun digest(): (_Bytes | None) => _digest
 
   fun ref step(): (_StepProgress | _Driver iso^ | String) =>
     let work =
@@ -739,8 +915,23 @@ class _Restore
     | let problem: _ImageError =>
       return _fail(_CheckpointError.image("checkpoint / read", problem))
     end
+    let actual_digest = work.reader.digest()
+    match work.expected_digest
+    | let expected: _Bytes =>
+      match actual_digest
+      | let actual: _Bytes =>
+        if not _DigestBytes.equal(actual, expected) then
+          return _fail("checkpoint / read / digest mismatch")
+        end
+      else
+        _Unreachable()
+        return _fail("checkpoint / read / digest mismatch")
+      end
+    end
     try
       let restored = work.take_driver()?
+      _meta = work.reader.meta()
+      _digest = actual_digest
       _state = _RestoreDone
       consume restored
     else

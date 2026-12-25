@@ -305,6 +305,127 @@ primitive _StorageUtil
       "checkpoint / storage / unsupported platform"
     end
 
+  fun open_dir_validated(path: files.FilePath)
+    : ((files.Directory, _OwnedFD, _OwnedFD) | _StoreLocked | String)
+  =>
+    if not has_caps(path.caps) then
+      return "checkpoint / storage / missing file capabilities"
+    end
+    let pinfo =
+      try
+        let found = files.FileInfo(path)?
+        if (not found.directory) or found.symlink then
+          return "checkpoint / storage / invalid checkpoint directory"
+        end
+        found
+      else
+        return "checkpoint / storage / invalid checkpoint directory"
+      end
+    let dir_fd =
+      match \exhaustive\ open_dir_fd(path)
+      | let opened: _OwnedFD => opened
+      | let err: String => return err
+      end
+    let dir =
+      try files.Directory(path)?
+      else
+        dir_fd.dispose()
+        return "checkpoint / storage / directory open failed"
+      end
+    let same_dir =
+      try
+        let dinfo = dir.info()?
+        dinfo.directory and (not dinfo.symlink) and same_inode(pinfo, dinfo)
+      else false
+      end
+    if not same_dir then
+      dir.dispose()
+      dir_fd.dispose()
+      return "checkpoint / storage / invalid checkpoint directory"
+    end
+    let lock =
+      match \exhaustive\ _FileLocks.acquire(dir, dir_fd)
+      | let acquired: _OwnedFD => acquired
+      | _StoreLocked =>
+        dir.dispose()
+        dir_fd.dispose()
+        return _StoreLocked
+      | let err: String =>
+        dir.dispose()
+        dir_fd.dispose()
+        return err
+      end
+    (dir, dir_fd, lock)
+
+  fun open_regular_readonly(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box,
+    name: String)
+    : (_OwnedFD | String)
+  =>
+    let before =
+      match \exhaustive\ stat_at(dir, name)
+      | let info: files.FileInfo =>
+        if not is_regular(info) then
+          return "checkpoint / storage / invalid checkpoint file"
+        end
+        info
+      | _StatMissing => return "checkpoint / storage / open failed"
+      | _StatError => return "checkpoint / storage / stat failed"
+      end
+    let fd =
+      match \exhaustive\ open_readonly(dir, dir_fd, name)
+      | let opened: _OwnedFD => opened
+      | let err: String => return err
+      end
+    match \exhaustive\ stat_at(dir, name)
+    | let after: files.FileInfo =>
+      if (not is_regular(after)) or (not same_inode(before, after)) then
+        fd.dispose()
+        return "checkpoint / storage / invalid checkpoint file"
+      end
+    | _StatMissing | _StatError =>
+      fd.dispose()
+      return "checkpoint / storage / invalid checkpoint file"
+    end
+    fd
+
+  fun write_and_rename(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box,
+    tmp: String,
+    dest: String,
+    data: _Bytes)
+    : (String | None)
+  =>
+    match remove_regular(dir, dir_fd, tmp)
+    | let err: String => return err
+    end
+    let fd =
+      match \exhaustive\ open_private_create(dir, dir_fd, tmp)
+      | let opened: _OwnedFD => opened
+      | let err: String => return err
+      end
+    let buf_cap = data.size().max(1).min(65_536)
+    let output = _FileImageOutput(fd, dir.path.caps where cap = buf_cap)
+    if not output.writev([as ByteSeq: data]) then
+      output.dispose()
+      remove_regular(dir, dir_fd, tmp)
+      return "checkpoint / storage / write failed"
+    end
+    match output.sync_and_close()
+    | let err: String =>
+      output.dispose()
+      remove_regular(dir, dir_fd, tmp)
+      return err
+    end
+    match rename_at(dir_fd, dir.path.caps, tmp, dest)
+    | let err: String =>
+      remove_regular(dir, dir_fd, tmp)
+      return err
+    end
+    None
+
 primitive _FileLocks
   fun acquire(
     dir: files.Directory box,
@@ -373,19 +494,22 @@ class _FileImageOutput is _ImageOutput
   let _fd: _OwnedFD
   let _caps: files.FileCaps val
   let _writer: (_RawWriter | None)
-  let _cap: USize = 65_536
-  embed _buf: Array[U8] = Array[U8](65_536)
+  let _cap: USize
+  embed _buf: Array[U8]
   var _failed: Bool = false
   var _closed: Bool = false
 
   new create(
     fd: _OwnedFD,
     caps: files.FileCaps val,
-    writer: (_RawWriter | None) = None)
+    writer: (_RawWriter | None) = None,
+    cap: USize = 65_536)
   =>
     _fd = fd
     _caps = caps
     _writer = writer
+    _cap = cap.max(1)
+    _buf = Array[U8](_cap)
 
   fun ref writev(data: Array[ByteSeq] val): Bool =>
     if _failed or _closed or (not _caps(files.FileWrite)) then
@@ -521,15 +645,16 @@ class _FileImageOutput is _ImageOutput
 
 class _FileImageInput is _ImageInput
   let _fd: _OwnedFD
-  let _fill_size: USize = 65_536
+  let _fill_size: USize
   let _empty: Array[U8] val = []
   var _buf: Array[U8] val = []
   var _offset: USize = 0
   var _errno: files.FileErrNo = files.FileOK
   var _closed: Bool = false
 
-  new create(fd: _OwnedFD) =>
+  new create(fd: _OwnedFD, fill_size: USize = 65_536) =>
     _fd = fd
+    _fill_size = fill_size.max(1)
 
   fun errno(): files.FileErrNo => _errno
 
@@ -655,86 +780,53 @@ class _FileImageInput is _ImageInput
 
 primitive _Storage
   fun open(path: files.FilePath): (_CheckpointStore | _StoreLocked | String) =>
-    if not _StorageUtil.has_caps(path.caps) then
-      return "checkpoint / storage / missing file capabilities"
-    end
-    let pinfo =
-      try
-        let found = files.FileInfo(path)?
-        if (not found.directory) or found.symlink then
-          return "checkpoint / storage / invalid checkpoint directory"
-        end
-        found
-      else
-        return "checkpoint / storage / invalid checkpoint directory"
-      end
-    let dir_fd =
-      match \exhaustive\ _StorageUtil.open_dir_fd(path)
-      | let opened: _OwnedFD => opened
+    (let dir, let dir_fd, let lock) =
+      match \exhaustive\ _StorageUtil.open_dir_validated(path)
+      | (let d: files.Directory, let dfd: _OwnedFD, let l: _OwnedFD) =>
+        (d, dfd, l)
+      | _StoreLocked => return _StoreLocked
       | let err: String => return err
       end
-    let dir =
-      try files.Directory(path)?
-      else
-        dir_fd.dispose()
-        return "checkpoint / storage / directory open failed"
-      end
-    let same_dir =
-      try
-        let dinfo = dir.info()?
-        dinfo.directory and (not dinfo.symlink) and
-          _StorageUtil.same_inode(pinfo, dinfo)
-      else false
-      end
-    if not same_dir then
-      dir.dispose()
-      dir_fd.dispose()
-      return "checkpoint / storage / invalid checkpoint directory"
-    end
-    let lock =
-      match \exhaustive\ _FileLocks.acquire(dir, dir_fd)
-      | let acquired: _OwnedFD => acquired
-      | _StoreLocked =>
-        dir.dispose()
-        dir_fd.dispose()
-        return _StoreLocked
-      | let err: String =>
-        dir.dispose()
-        dir_fd.dispose()
-        return err
-      end
-    match \exhaustive\ _StorageUtil.remove_regular(dir, dir_fd, "pending")
-    | true =>
-      match _StorageUtil.sync_directory(dir_fd, dir.path.caps)
-      | let err: String =>
-        lock.dispose()
-        dir.dispose()
-        dir_fd.dispose()
-        return err
-      end
-    | false => None
+    match _open_validated(dir, dir_fd)
     | let err: String =>
       lock.dispose()
       dir.dispose()
       dir_fd.dispose()
-      return err
+      err
+    else
+      _CheckpointStore._create(dir, dir_fd, lock)
+    end
+
+  fun _open_validated(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box)
+    : (String | None)
+  =>
+    for foreign in ["epoch"; "prepared"; "epoch.pending"].values() do
+      match \exhaustive\ _StorageUtil.stat_at(dir, foreign)
+      | let _: files.FileInfo =>
+        return "checkpoint / storage / incompatible checkpoint format"
+      | _StatMissing => None
+      | _StatError => return "checkpoint / storage / stat failed"
+      end
     end
     match \exhaustive\ _StorageUtil.stat_at(dir, "current")
     | let current: files.FileInfo =>
       if not _StorageUtil.is_regular(current) then
-        lock.dispose()
-        dir.dispose()
-        dir_fd.dispose()
         return "checkpoint / storage / invalid checkpoint file"
       end
     | _StatMissing => None
-    | _StatError =>
-      lock.dispose()
-      dir.dispose()
-      dir_fd.dispose()
-      return "checkpoint / storage / stat failed"
+    | _StatError => return "checkpoint / storage / stat failed"
     end
-    _CheckpointStore._create(dir, dir_fd, lock)
+    match \exhaustive\ _StorageUtil.remove_regular(dir, dir_fd, "pending")
+    | true =>
+      match _StorageUtil.sync_directory(dir_fd, dir.path.caps)
+      | let err: String => return err
+      end
+    | false => None
+    | let err: String => return err
+    end
+    None
 
 class _CheckpointStore
   let _dir: files.Directory
@@ -823,20 +915,11 @@ class _CheckpointStore
     | _StatError => return "checkpoint / storage / stat failed"
     end
     let fd =
-      match \exhaustive\ _StorageUtil.open_readonly(_dir, _dir_fd, "current")
+      match \exhaustive\
+        _StorageUtil.open_regular_readonly(_dir, _dir_fd, "current")
       | let opened: _OwnedFD => opened
       | let err: String => return err
       end
-    match \exhaustive\ _StorageUtil.stat_at(_dir, "current")
-    | let info: files.FileInfo =>
-      if not _StorageUtil.is_regular(info) then
-        fd.dispose()
-        return "checkpoint / storage / invalid checkpoint file"
-      end
-    | _StatMissing | _StatError =>
-      fd.dispose()
-      return "checkpoint / storage / invalid checkpoint file"
-    end
     let input = _FileImageInput(fd)
     let rest =
       match \exhaustive\

@@ -4,12 +4,18 @@ class _Pack[A: Any val] is _Step[A]
   let _codec: Codec[A]
   let _edge: _Edge
   let _key: (KeyExtractor[A] | None)
-  embed _send: _Transfer = _Transfer
+  embed _send: _Transfer
 
-  new create(edge: _Edge, key: (KeyExtractor[A] | None) = None) ? =>
+  new create(
+    edge: _Edge,
+    key: (KeyExtractor[A] | None) = None,
+    epoch: (U64 | None) = None)
+    ?
+  =>
     _edge = edge
     _codec = edge.codec[A]()?
     _key = key
+    _send = _Transfer.for_epoch(epoch)?
 
   fun ref apply(input: A, frame: U64): _Result =>
     let key =
@@ -36,31 +42,61 @@ class _Unpack[A: Any val] is _Inbound
   let _strict: Bool
   let _dest: (_Step[A] | _ByKey[A])
   let _keyed: Bool
-  var _previous: U64 = 0
+  let _base_frame: U64
+  let _expected_epoch: (U64 | None)
+  var _previous: U64
 
-  new create(cut: _Cut, dest: _Step[A]) ? =>
+  new create(
+    cut: _Cut,
+    dest: _Step[A],
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    ?
+  =>
+    _Wire.check_epoch(base_frame, expected_epoch)?
     _edge = cut.edge
     _strict = cut.one_per_frame
     _codec = _edge.codec[A]()?
     _dest = dest
     _keyed = false
+    _base_frame = base_frame
+    _expected_epoch = expected_epoch
+    _previous = base_frame
 
-  new selected(cut: _Cut, dest: _ByKey[A]) ? =>
+  new selected(
+    cut: _Cut,
+    dest: _ByKey[A],
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    ?
+  =>
+    _Wire.check_epoch(base_frame, expected_epoch)?
     _edge = cut.edge
     _strict = cut.one_per_frame
     _codec = _edge.codec[A]()?
     _dest = dest
     _keyed = true
+    _base_frame = base_frame
+    _expected_epoch = expected_epoch
+    _previous = base_frame
 
   fun original_frame(): U64 => _previous
 
   fun ref apply(input: _Bytes, sequence: U64): _Result =>
     let record =
-      try _Record(input, sequence, _previous, _keyed)?
+      try
+        _Record(
+          input, sequence, _previous, _keyed, _base_frame, _expected_epoch)?
       else return "peer / invalid transfer / " + _edge.label()
       end
-    if _strict and (record.frame != sequence) then
-      return "peer / invalid frame / " + _edge.label()
+    if _strict then
+      let expected_frame =
+        try _base_frame +? sequence
+        else return "peer / invalid frame / " + _edge.label()
+        end
+      if record.frame != expected_frame then
+        return "peer / invalid frame / " + _edge.label()
+      end
     end
     _previous = record.frame
     let value =
@@ -77,10 +113,12 @@ class _Unpack[A: Any val] is _Inbound
     end
 
 class _PackOutput[A: Any val] is _Step[A]
-  embed _send: _Transfer = _Transfer
+  embed _send: _Transfer
   let _encoder: TCPSinkEncoder[A]
 
-  new create(encoder: TCPSinkEncoder[A]) => _encoder = encoder
+  new create(encoder: TCPSinkEncoder[A], epoch: (U64 | None) = None) ? =>
+    _send = _Transfer.for_epoch(epoch)?
+    _encoder = encoder
 
   fun ref apply(input: A, frame: U64): _Result =>
     _send(_encoder(input, buffered.Writer), frame where encoded = true)

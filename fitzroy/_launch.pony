@@ -2,14 +2,29 @@ use net = "net"
 
 interface val _Launch
   fun label(name: String): String
-  fun val before(cut: _Cut): _Head ?
-  fun val after(cut: _Cut): _Inbound ?
+
+  fun val before(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+
+  fun val after(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+
   fun apply(env: Env, name: String)
   fun endpoints(): (_Endpoints | String)
   fun edges(codecs: _Registrations): (Array[_Edge] | String)
 
   fun val checkpoint_spec(name: String, revision: String)
     : (_CheckpointSpec | String)
+
+  fun val coordinated_parts(revision: String)
+    : ((String, _ReplaySourceDesc, Array[_CheckpointStage] val) | String)
 
   fun val bind_checkpoint(slots: Array[_StateSlot]): _Head
 
@@ -23,18 +38,34 @@ class val _Direct[A: Any val] is _Launch
     _input = input
     _output = output
 
-  fun val before(cut: _Cut): _Head ? =>
+  fun val before(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+  =>
     if cut.edge.kind is _Encoded then
-      _input.bind(_PackOutput[A](_output._encode_with()), cut)
+      _input.bind(_PackOutput[A](_output._encode_with(), epoch)?, cut, slots)
     else
-      _input.before(cut)?
+      _input.before(cut, slots, epoch)?
     end
 
-  fun val after(cut: _Cut): _Inbound ? =>
+  fun val after(
+    cut: _Cut,
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+  =>
     if cut.edge.kind is _Encoded then
-      _Unpack[_Bytes](cut, _OutputBytes)?
+      _Unpack[_Bytes](cut, _OutputBytes, base_frame, expected_epoch)?
     else
-      _input.after(cut, _Write[A](_output._encode_with()))?
+      _input.after(
+        cut,
+        _Write[A](_output._encode_with()),
+        slots,
+        base_frame,
+        expected_epoch)?
     end
 
   fun edges(codecs: _Registrations): (Array[_Edge] | String) =>
@@ -73,6 +104,16 @@ class val _Direct[A: Any val] is _Launch
 
   fun label(name: String): String => name + " / " + _name
 
+  fun val _collect_stages(): (Array[_CheckpointStage] val | String) =>
+    let input = _input
+    recover val
+      let s = Array[_CheckpointStage]
+      match input.checkpoint(s)
+      | let reason: String => reason
+      else s
+      end
+    end
+
   fun val checkpoint_spec(name: String, revision: String)
     : (_CheckpointSpec | String)
   =>
@@ -84,22 +125,35 @@ class val _Direct[A: Any val] is _Launch
       try _input.source_desc()?
       else return "header size must be 1 to " + _Limits.bytes().string()
       end
-    let input = _input
-    let collected: (Array[_CheckpointStage] val | String) =
-      recover val
-        let s = Array[_CheckpointStage]
-        match input.checkpoint(s)
-        | let reason: String => reason
-        else s
-        end
-      end
     let stages =
-      match \exhaustive\ collected
+      match \exhaustive\ _collect_stages()
       | let list: Array[_CheckpointStage] val => list
       | let reason: String => return reason
       end
     try _CheckpointSpec(name, revision, _name, desc, stages, this)?
     else "checkpoint description too large"
+    end
+
+  fun val coordinated_parts(revision: String)
+    : ((String, _ReplaySourceDesc, Array[_CheckpointStage] val) | String)
+  =>
+    if revision.size() == 0 then return "empty application revision" end
+    match _input.issue()
+    | let reason: String => return reason
+    end
+    let desc =
+      try
+        match \exhaustive\ _input.source_desc()?
+        | let replay: _ReplaySourceDesc => replay
+        | _PlainU32 | let _: _PlainFramed =>
+          return "input / coordinated recovery requires replay source"
+        end
+      else
+        return "header size must be 1 to " + _Limits.bytes().string()
+      end
+    match \exhaustive\ _collect_stages()
+    | let list: Array[_CheckpointStage] val => (_name, desc, list)
+    | let reason: String => reason
     end
 
   fun val bind_checkpoint(slots: Array[_StateSlot]): _Head =>

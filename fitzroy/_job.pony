@@ -52,6 +52,9 @@ primitive _Describe
     m.MessagePackEncoder.array(out, routes.edges.size().u32())
     for edge in routes.edges.values() do _edge(out, edge)? end
     if out.size() > _Limits.description() then error end
+    _finish(out)
+
+  fun _finish(out: buffered.Writer): String =>
     let bytes = recover trn String(out.size()) end
     for chunk in out.done().values() do bytes.append(chunk) end
     consume bytes

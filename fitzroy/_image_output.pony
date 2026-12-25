@@ -8,14 +8,17 @@ class _ImageWriter
   let _output: _ImageOutput
   embed _cursor: _ImageCursor
   embed _writer: buffered.Writer = buffered.Writer
+  var _finished_digest: (_Bytes | None) = None
 
   new create(
     output: _ImageOutput,
     limits: Array[USize] val,
-    digest: crypto.Digest)
+    digest': crypto.Digest)
   =>
     _output = output
-    _cursor = _ImageCursor(limits, digest)
+    _cursor = _ImageCursor(limits, digest')
+
+  fun digest(): (_Bytes | None) => _finished_digest
 
   fun ref header(description: String, position: U64): (_ImageError | None) =>
     try
@@ -25,6 +28,28 @@ class _ImageWriter
       _writer.u32_be(description.size().u32())
       _writer.write(description)
       _writer.u64_be(position)
+      _write(_writer.done())?
+    else _cursor.failure()
+    end
+
+  fun ref header_v2(
+    description: String,
+    meta: _ImageMeta,
+    role: _CoordRole)
+    : (_ImageError | None)
+  =>
+    try
+      _cursor.header(description)?
+      if not meta.valid_for(role) then _cursor.reject(_ImageInvalid)? end
+      _cursor.start(meta.position)
+      _writer.write(_Image.magic_v2())
+      _writer.u32_be(description.size().u32())
+      _writer.write(description)
+      _writer.u64_be(meta.position)
+      _writer.u64_be(meta.cp_id)
+      _writer.u64_be(meta.commit_epoch)
+      _writer.u8(_CoordRoleByte(role))
+      _writer.write(meta.peer_digest)
       _write(_writer.done())?
     else _cursor.failure()
     end
@@ -79,9 +104,11 @@ class _ImageWriter
 
   fun ref finish(): (_ImageError | None) =>
     try
-      let digest = _cursor.finish()?
-      if not _output.writev([as ByteSeq: digest]) then
+      let computed = _cursor.finish()?
+      if not _output.writev([as ByteSeq: computed]) then
         _cursor.reject(_ImageIOError)?
       end
+      _finished_digest = computed
+      None
     else _cursor.failure()
     end
