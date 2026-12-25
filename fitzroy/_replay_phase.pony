@@ -12,6 +12,8 @@ trait val _ReplayPhase
   fun resume(ctx: _ReplayContext)
   fun written(ctx: _ReplayContext)
   fun step_checkpoint(ctx: _ReplayContext)
+  fun downstream_prepared(ctx: _ReplayContext, cp_id: U64, digest: _Bytes)
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64)
   fun release_store(ctx: _ReplayContext)
   fun dispose(ctx: _ReplayContext)
 
@@ -22,11 +24,40 @@ primitive _ReplayOps
     | None =>
       ctx.set_phase(_ReplayCheckpointing(ending))
       ctx.schedule_checkpoint_step()
+    | _ReplayWaitDownstream =>
+      ctx.set_phase(_ReplayPreparingDownstream(ending))
     | _DriverBusy =>
       _Unreachable()
       fail(ctx, "checkpoint / write / driver busy")
     | let err: String =>
       fail(ctx, err)
+    end
+
+  fun checkpoint_received(
+    ctx: _ReplayContext,
+    ending: Bool,
+    data: Array[U8] iso)
+  =>
+    if ending then
+      if data.size() > 0 then
+        fail(ctx, "input / unexpected data after end")
+      end
+    else
+      ctx.receive_bytes(consume data)
+    end
+
+  fun checkpoint_closed(ctx: _ReplayContext, ending: Bool) =>
+    if ending then
+      fail(ctx, "checkpoint / source closed during final checkpoint")
+    else
+      fail(ctx, "input / source closed before end")
+    end
+
+  fun send_ack(ctx: _ReplayContext, pos: U64, ending: Bool) =>
+    let bytes = _ReplayWire.encode_checkpointed(pos)
+    ctx.set_phase(_ReplaySendingAck(ending))
+    if not ctx.send_offer(bytes) then
+      fail(ctx, "checkpoint / ack failed")
     end
 
   fun enter_ended(ctx: _ReplayContext) =>
@@ -88,6 +119,8 @@ primitive _ReplayConnecting is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
 
@@ -127,6 +160,8 @@ primitive _ReplayStarting is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
 
@@ -154,6 +189,8 @@ primitive _ReplayAwaitingStart is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
 
@@ -184,6 +221,8 @@ primitive _ReplayReading is _ReplayPhase
   fun resume(ctx: _ReplayContext) => advance(ctx, false)
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
 
@@ -290,6 +329,8 @@ primitive _ReplayWaitingSink is _ReplayPhase
     end
 
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
 
@@ -302,13 +343,7 @@ class val _ReplayCheckpointing is _ReplayPhase
   fun on_start_failure(ctx: _ReplayContext) => None
 
   fun on_received(ctx: _ReplayContext, data: Array[U8] iso) =>
-    if ending then
-      if data.size() > 0 then
-        _ReplayOps.fail(ctx, "input / unexpected data after end")
-      end
-    else
-      ctx.receive_bytes(consume data)
-    end
+    _ReplayOps.checkpoint_received(ctx, ending, consume data)
 
   fun on_send_accepted(ctx: _ReplayContext, id: USize) => None
   fun on_sent(ctx: _ReplayContext, id: USize) => None
@@ -317,11 +352,7 @@ class val _ReplayCheckpointing is _ReplayPhase
   fun on_timer_failure(ctx: _ReplayContext) => None
 
   fun on_closed(ctx: _ReplayContext) =>
-    if ending then
-      _ReplayOps.fail(ctx, "checkpoint / source closed during final checkpoint")
-    else
-      _ReplayOps.fail(ctx, "input / source closed before end")
-    end
+    _ReplayOps.checkpoint_closed(ctx, ending)
 
   fun start_reading(ctx: _ReplayContext) => None
   fun resume(ctx: _ReplayContext) => None
@@ -332,11 +363,88 @@ class val _ReplayCheckpointing is _ReplayPhase
     | _StepProgress =>
       ctx.schedule_checkpoint_step()
     | let pos: U64 =>
-      let bytes = _ReplayWire.encode_checkpointed(pos)
-      ctx.set_phase(_ReplaySendingAck(ending))
-      if not ctx.send_offer(bytes) then
-        _ReplayOps.fail(ctx, "checkpoint / ack failed")
-      end
+      _ReplayOps.send_ack(ctx, pos, ending)
+    | _ReplayWaitDownstream =>
+      ctx.set_phase(_ReplayCommittingDownstream(ending))
+    | let err: String =>
+      _ReplayOps.fail(ctx, err)
+    end
+
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
+  fun release_store(ctx: _ReplayContext) => None
+  fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
+
+class val _ReplayPreparingDownstream is _ReplayPhase
+  let ending: Bool
+
+  new val create(ending': Bool) => ending = ending'
+
+  fun on_started(ctx: _ReplayContext) => None
+  fun on_start_failure(ctx: _ReplayContext) => None
+
+  fun on_received(ctx: _ReplayContext, data: Array[U8] iso) =>
+    _ReplayOps.checkpoint_received(ctx, ending, consume data)
+
+  fun on_send_accepted(ctx: _ReplayContext, id: USize) => None
+  fun on_sent(ctx: _ReplayContext, id: USize) => None
+  fun on_unthrottled(ctx: _ReplayContext) => None
+  fun on_timer(ctx: _ReplayContext, id: USize) => None
+  fun on_timer_failure(ctx: _ReplayContext) => None
+
+  fun on_closed(ctx: _ReplayContext) =>
+    _ReplayOps.checkpoint_closed(ctx, ending)
+
+  fun start_reading(ctx: _ReplayContext) => None
+  fun resume(ctx: _ReplayContext) => None
+  fun written(ctx: _ReplayContext) => None
+  fun step_checkpoint(ctx: _ReplayContext) => None
+
+  fun downstream_prepared(ctx: _ReplayContext, cp_id: U64, digest: _Bytes) =>
+    match \exhaustive\ ctx.start_local_commit(cp_id, digest)
+    | None =>
+      ctx.set_phase(_ReplayCheckpointing(ending))
+      ctx.schedule_checkpoint_step()
+    | let err: String =>
+      _ReplayOps.fail(ctx, err)
+    end
+
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
+  fun release_store(ctx: _ReplayContext) => None
+  fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
+
+class val _ReplayCommittingDownstream is _ReplayPhase
+  let ending: Bool
+
+  new val create(ending': Bool) => ending = ending'
+
+  fun on_started(ctx: _ReplayContext) => None
+  fun on_start_failure(ctx: _ReplayContext) => None
+
+  fun on_received(ctx: _ReplayContext, data: Array[U8] iso) =>
+    _ReplayOps.checkpoint_received(ctx, ending, consume data)
+
+  fun on_send_accepted(ctx: _ReplayContext, id: USize) => None
+  fun on_sent(ctx: _ReplayContext, id: USize) => None
+  fun on_unthrottled(ctx: _ReplayContext) => None
+  fun on_timer(ctx: _ReplayContext, id: USize) => None
+  fun on_timer_failure(ctx: _ReplayContext) => None
+
+  fun on_closed(ctx: _ReplayContext) =>
+    _ReplayOps.checkpoint_closed(ctx, ending)
+
+  fun start_reading(ctx: _ReplayContext) => None
+  fun resume(ctx: _ReplayContext) => None
+  fun written(ctx: _ReplayContext) => None
+  fun step_checkpoint(ctx: _ReplayContext) => None
+
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) =>
+    match \exhaustive\ ctx.finish_downstream_commit(cp_id)
+    | let pos: U64 =>
+      _ReplayOps.send_ack(ctx, pos, ending)
     | let err: String =>
       _ReplayOps.fail(ctx, err)
     end
@@ -353,13 +461,7 @@ class val _ReplaySendingAck is _ReplayPhase
   fun on_start_failure(ctx: _ReplayContext) => None
 
   fun on_received(ctx: _ReplayContext, data: Array[U8] iso) =>
-    if ending then
-      if data.size() > 0 then
-        _ReplayOps.fail(ctx, "input / unexpected data after end")
-      end
-    else
-      ctx.receive_bytes(consume data)
-    end
+    _ReplayOps.checkpoint_received(ctx, ending, consume data)
 
   fun on_send_accepted(ctx: _ReplayContext, id: USize) =>
     ctx.send_accepted(id)
@@ -401,6 +503,8 @@ class val _ReplaySendingAck is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
 
@@ -440,6 +544,8 @@ primitive _ReplayEnded is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => _ReplayOps.dispose(ctx)
 
@@ -457,6 +563,8 @@ primitive _ReplayDraining is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
 
   fun release_store(ctx: _ReplayContext) =>
     ctx.dispose_session()
@@ -481,5 +589,7 @@ primitive _ReplayClosed is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
+  fun downstream_prepared(ctx: _ReplayContext, cp: U64, d: _Bytes) => None
+  fun downstream_committed(ctx: _ReplayContext, cp_id: U64) => None
   fun release_store(ctx: _ReplayContext) => None
   fun dispose(ctx: _ReplayContext) => None

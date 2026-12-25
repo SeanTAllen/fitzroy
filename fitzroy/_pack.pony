@@ -44,6 +44,7 @@ class _Unpack[A: Any val] is _Inbound
   let _keyed: Bool
   let _base_frame: U64
   let _expected_epoch: (U64 | None)
+  var _floor: U64
   var _previous: U64
 
   new create(
@@ -61,6 +62,7 @@ class _Unpack[A: Any val] is _Inbound
     _keyed = false
     _base_frame = base_frame
     _expected_epoch = expected_epoch
+    _floor = base_frame
     _previous = base_frame
 
   new selected(
@@ -78,9 +80,13 @@ class _Unpack[A: Any val] is _Inbound
     _keyed = true
     _base_frame = base_frame
     _expected_epoch = expected_epoch
+    _floor = base_frame
     _previous = base_frame
 
   fun original_frame(): U64 => _previous
+
+  fun ref advance_floor(pos: U64) =>
+    if pos > _floor then _floor = pos end
 
   fun ref apply(input: _Bytes, sequence: U64): _Result =>
     let record =
@@ -89,6 +95,9 @@ class _Unpack[A: Any val] is _Inbound
           input, sequence, _previous, _keyed, _base_frame, _expected_epoch)?
       else return "peer / invalid transfer / " + _edge.label()
       end
+    if record.frame <= _floor then
+      return "peer / invalid frame / " + _edge.label()
+    end
     if _strict then
       let expected_frame =
         try _base_frame +? sequence

@@ -1,19 +1,43 @@
 class _Counts
   let _strict: Bool
+  var _base_frame: U64
   var sequence: U64 = 0
-  var _last: U64 = 0
+  var _last: U64
 
-  new create(strict: Bool) => _strict = strict
+  new create(strict: Bool, base_frame': U64 = 0) =>
+    _strict = strict
+    _base_frame = base_frame'
+    _last = base_frame'
+
+  fun base_frame(): U64 => _base_frame
+  fun last_frame(): U64 => _last
+
+  fun ref reset(base_frame': U64) =>
+    _base_frame = base_frame'
+    sequence = 0
+    _last = base_frame'
 
   fun ref advance() ? => sequence = sequence +? 1
 
   fun ref complete(seq: U64, frame: U64) ? =>
-    if (seq != sequence) or (frame < _last) or (frame == 0) then error end
-    if _strict and (frame != seq) then error end
+    if (seq != sequence) or (frame == 0) or (frame <= _base_frame) or
+      (frame < _last)
+    then
+      error
+    end
+    if _strict then
+      let expected = _base_frame +? seq
+      if frame != expected then error end
+    end
     _last = frame
 
   fun valid(seq: U64, count: U64): Bool =>
-    (seq == sequence) and (count >= _last) and ((not _strict) or (count == seq))
+    if (seq != sequence) or (count < _last) then return false end
+    if _strict then
+      try count == (_base_frame +? seq) else false end
+    else
+      true
+    end
 
 primitive _OpenSink
 primitive _ScheduleCredit
@@ -36,6 +60,7 @@ class _Replies
 
   fun confirmed(): Bool => phase.confirmed()
   fun readable(): Bool => phase.readable() and (not exchange.answered())
+  fun defer_drain(): Bool => phase.defer_drain() and exchange.answered()
 
   fun ref received(message: _Message): (_ReplyAction | _Data) ? =>
     phase.received(this, message)?
@@ -54,6 +79,9 @@ interface box _WriteStatus
   fun idle(): Bool
   fun refused(): Bool
 
+trait val _NoDefer is _ReplyPhase
+  fun defer_drain(): Bool => false
+
 trait val _NoTransfer is _ReplyPhase
   fun tick(idle: Bool): _ReplyAction ? => error
 
@@ -69,7 +97,7 @@ trait val _ExpectRequest is _NoTransfer
   fun connected(r: _Replies): _ReplyAction ? => error
   fun drained(r: _Replies, idle: Bool): _ReplyAction ? => error
 
-trait val _NoRequest is _NoTransfer
+trait val _NoRequest is (_NoTransfer & _NoDefer)
   fun readable(): Bool => false
   fun received(r: _Replies, message: _Message): _ReplyAction ? => error
 
@@ -88,6 +116,7 @@ trait val _OfferingReply is _SendingReply
 trait val _ReplyPhase
   fun confirmed(): Bool
   fun readable(): Bool
+  fun defer_drain(): Bool
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ?
   fun accepted(r: _Replies)
   fun sent(r: _Replies): _ReplyAction
@@ -99,7 +128,7 @@ trait val _ReplyPhase
 
   fun drained(r: _Replies, idle: Bool): _ReplyAction ?
 
-primitive _WaitMatch is _ExpectRequest
+primitive _WaitMatch is (_ExpectRequest & _NoDefer)
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ? =>
     match message
     | _Mismatch => _Mismatch
@@ -126,6 +155,8 @@ primitive _OpeningSink is _NoRequest
   fun drained(r: _Replies, idle: Bool): _ReplyAction ? => error
 
 primitive _WaitStart is _ExpectRequest
+  fun defer_drain(): Bool => true
+
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ? =>
     if message isnt _Started then error end
     if r.exchange.answer()? then _start(r) end
@@ -137,7 +168,7 @@ primitive _WaitStart is _ExpectRequest
     r.phase = _Serving
     _Started
 
-primitive _Serving is _ExpectRequest
+primitive _Serving is (_ExpectRequest & _NoDefer)
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ? =>
     match message
     | _Data =>
@@ -154,7 +185,7 @@ primitive _Serving is _ExpectRequest
 
   fun sent(r: _Replies): _ReplyAction => None
 
-primitive _Processing is _ReplyPhase
+primitive _Processing is _NoDefer
   fun confirmed(): Bool => false
 
   fun tick(idle: Bool): _ReplyAction =>
@@ -216,7 +247,7 @@ primitive _PendingDrained is _PendingReply
 primitive _OfferDrained is _OfferingReply
   fun accepted(r: _Replies) => r.phase = _ConfirmWait
 
-primitive _ConfirmWait is _ExpectRequest
+primitive _ConfirmWait is (_ExpectRequest & _NoDefer)
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ? =>
     match message
     | (_Confirm, let seq: U64, let n: U64) =>

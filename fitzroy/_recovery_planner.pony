@@ -141,6 +141,41 @@ class val _RecoverMsg
     active_epoch = active_epoch'
     action = action'
 
+  fun valid(): Bool =>
+    if (not _ClusterIdBytes.valid(cluster_id)) or (active_epoch == 0) then
+      return false
+    end
+    match \exhaustive\ action
+    | _ActionFresh | _ActionDiscardPreparedAndFresh => true
+    | let a: _ActionRestoreCurrent =>
+      _valid_target(
+        a.cp_id, a.position, a.commit_epoch, a.expected_listener_digest)
+    | let a: _ActionDiscardPreparedAndRestoreCurrent =>
+      _valid_target(
+        a.cp_id, a.position, a.commit_epoch, a.expected_listener_digest)
+    | let a: _ActionRollForwardPrepared =>
+      _valid_target(
+        a.cp_id, a.position, a.commit_epoch, a.expected_listener_digest)
+    end
+
+  fun _valid_target(
+    cp_id: U64,
+    position: U64,
+    commit_epoch: U64,
+    digest: _Bytes)
+    : Bool
+  =>
+    (cp_id > 0) and (position > 0) and (commit_epoch > 0) and
+      (commit_epoch < active_epoch) and (digest.size() == 32)
+
+  fun target(): (U64, U64) =>
+    match \exhaustive\ action
+    | _ActionFresh | _ActionDiscardPreparedAndFresh => (0, 0)
+    | let a: _ActionRestoreCurrent => (a.cp_id, a.position)
+    | let a: _ActionDiscardPreparedAndRestoreCurrent => (a.cp_id, a.position)
+    | let a: _ActionRollForwardPrepared => (a.cp_id, a.position)
+    end
+
 class val _PlanReject
   let reason: String
 

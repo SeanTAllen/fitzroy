@@ -53,10 +53,31 @@ primitive _Signals
     m.MessagePackEncoder.uint(out, _Wire.version())
     m.MessagePackEncoder.uint(out, kind)
 
-  fun decode(data: _Bytes, job: _Job): _Message ? =>
-    if data.size() > _Wire.limit() then error end
-    let input = m.ZeroCopyReader
+  fun decode(
+    data: _Bytes,
+    job: _Job,
+    input: m.ZeroCopyReader = m.ZeroCopyReader)
+    : _Message ?
+  =>
+    _clear_reader(input)
+    if (data.size() == 0) or (data.size() > _Wire.limit()) then error end
     input.append(data)
+    try
+      let msg = _decode_body(input, job)?
+      _clear_reader(input)
+      msg
+    else
+      _clear_reader(input)
+      error
+    end
+
+  fun _clear_reader(input: m.ZeroCopyReader) =>
+    let rem = input.size()
+    if rem > 0 then
+      try input.skip(rem)? else _Unreachable() end
+    end
+
+  fun _decode_body(input: m.ZeroCopyReader, job: _Job): _Message ? =>
     let size = m.MessagePackZeroCopyDecoder.array(input)?
     if m.MessagePackZeroCopyDecoder.uint(input)? != _Wire.version() then
       error
@@ -98,3 +119,22 @@ primitive _Signals
     let last = m.MessagePackZeroCopyDecoder.uint(input)?
     let count = m.MessagePackZeroCopyDecoder.uint(input)?
     (kind, last, count)
+
+class val _V1LinkCodec is _LinkCodec[_Control, _Message]
+  let _job: _Job
+
+  new val create(job': _Job) => _job = job'
+
+  fun limit(): USize => _Wire.limit()
+
+  fun encode(control: _Control): Array[ByteSeq] val ? =>
+    _Signals.encode(control, _job)?
+
+  fun decode(data: _Bytes, reader: m.ZeroCopyReader): _Message ? =>
+    _Signals.decode(data, _job, reader)?
+
+  fun allow_pipelined(message: _Message): Bool =>
+    match message
+    | _Started | (_Busy, _) => true
+    else false
+    end

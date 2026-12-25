@@ -1394,7 +1394,9 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     else None
     end
 
-  fun ref start_checkpoint(): (_DriverBusy | String | None) =>
+  fun ref start_checkpoint()
+    : (_ReplayWaitDownstream | _DriverBusy | String | None)
+  =>
     match fail_start_cp
     | let err: String => return err
     end
@@ -1403,13 +1405,21 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     else None
     end
 
-  fun ref step_checkpoint(): (_StepProgress | U64 | String) =>
+  fun ref start_local_commit(cp_id: U64, digest: _Bytes): (String | None) =>
+    "checkpoint / write / not coordinated"
+
+  fun ref step_checkpoint()
+    : (_StepProgress | U64 | _ReplayWaitDownstream | String)
+  =>
     match _session
     | let s: _ReplaySession => s.step_checkpoint()
     else
       _last_saved = _completed
       _completed
     end
+
+  fun ref finish_downstream_commit(cp_id: U64): (U64 | String) =>
+    "checkpoint / write / not coordinated"
 
   fun ref dispose_session() =>
     session_disposed = true
