@@ -5,7 +5,7 @@ interface val Codec[A: Any val]
   Convert one immutable value to bytes and back. Decoding must preserve
   the fields and key bytes that downstream stages observe. Do not rely on
   object identity or on earlier calls.
-  Local runs ignore worker codec registrations.
+  Local and recoverable single-worker runs ignore worker codec registrations.
   """
   fun schema(): String
     """

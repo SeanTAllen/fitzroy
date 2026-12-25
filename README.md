@@ -4,7 +4,7 @@ Fitzroy is a stream processing library in Pony. It reads framed TCP records and 
 
 ## Status
 
-Fitzroy is in development. Run a pipeline in one process or split it across two processes on the same host. Each run handles one input connection and one output connection. It has no replay or recovery yet.
+Fitzroy is in development. Run a pipeline in one process, split a plain TCP pipeline across two processes on the same host or run a single-worker pipeline with durable checkpointing and cooperating replay recovery. Each run handles one input connection and one output connection.
 
 ## Installation
 
@@ -20,7 +20,7 @@ Fitzroy has no release yet. To use the development branch in a Corral project, f
 
 Use [ponyc 0.78.2](https://github.com/ponylang/ponyc/releases/tag/0.78.2), [Corral 0.9.2](https://github.com/ponylang/corral/releases/tag/0.9.2) and the OpenSSL 3 development libraries. Pony's `net` package requires an SSL backend even for these plaintext connections.
 
-Corral fetches [MessagePack 0.8.0](https://github.com/ponylang/msgpack/tree/0.8.0) for the internal worker protocol.
+Corral fetches [MessagePack 0.8.0](https://github.com/ponylang/msgpack/tree/0.8.0) for the internal worker protocol, checkpoint descriptions and the replay wire protocol.
 
 ## Usage
 
@@ -47,7 +47,7 @@ primitive _Encode
     [data]
 ```
 
-The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. The [Word Count example](examples/word_count/README.md) updates each total as it extracts a word. All four examples use OpenBSD netcat to send records.
+The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. The [Word Count example](examples/word_count/README.md) updates each total as it extracts a word and supports local, two-worker and checkpointed recovery modes. The [replay sender example](examples/replay_sender/README.md) feeds newline-delimited frames to a recoverable worker over the replay wire protocol.
 
 ## API Documentation
 
@@ -83,7 +83,7 @@ let app = totals.to_sink(output)
 
 `AddVotes` declares `is f.StateComputation[Votes, LetterTotal, LetterState]`. This lets Pony infer the output and state types. If you implement the methods without that declaration, use `.to[LetterTotal, LetterState](AddVotes where max_keys = 26)`.
 
-Fitzroy compares the bytes of the key strings. Each stage calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A new run starts with empty tables, even when you reuse an application. Fitzroy retries a blocked write with the same encoded buffers.
+Fitzroy compares the bytes of the key strings. Each stage calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A plain run starts with empty tables, even when you reuse an application. A recoverable run restores saved tables when a checkpoint exists. Fitzroy retries a blocked write with the same encoded buffers.
 
 Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries and does not limit the size of in-memory state. In local runs without checkpoints, Fitzroy also does not limit key size or clone newly stored keys, so a string slice can keep its entire backing buffer alive.
 
@@ -96,7 +96,7 @@ let totals = words.key_by(_ByWord).to(
   AddCount where max_keys = 1_000_000, state_codec = WordCounts)
 ```
 
-Checkpoints are not enabled yet. Fitzroy does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
+Fitzroy calls `state_codec` in recoverable runs launched with `Fitzroy.build_recoverable_application`. It does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
 
 If you declare a structural interface for `KeyedPipeline.to`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`.
 
@@ -134,7 +134,7 @@ Check both process exit codes. Each worker prints `records COUNT` on success. Th
 
 ### Worker codecs
 
-Register a [Codec](fitzroy/codec.pony) for each custom stream type before a two-worker run. Fitzroy checks every possible boundary at startup. Local runs ignore these registrations.
+Register a [Codec](fitzroy/codec.pony) for each custom stream type before a two-worker run. Fitzroy checks every possible boundary at startup. Local and recoverable single-worker runs ignore these registrations.
 
 ```pony
 let app = totals.to_sink(output)
@@ -150,7 +150,66 @@ Change the schema name when the format changes. A codec converts one value to a 
 
 Workers exchange MessagePack records. Each record carries a transfer sequence number and the original frame number. If the pipeline splits after key selection, the record also carries the key.
 
-Each encoded value sent between workers must fit in 1 MiB across at most 64 buffers. A key has a separate 1 MiB allowance. Fitzroy checks the key at extraction and checks the encoded value on transfer. Stages on the same worker can pass a value directly, so a size error can depend on placement. Local runs retain the input and output limits below.
+Each encoded value sent between workers must fit in 1 MiB across at most 64 buffers. A key has a separate 1 MiB allowance. Fitzroy checks the key at extraction and checks the encoded value on transfer. Stages on the same worker can pass a value directly, so a size error can depend on placement. Plain local runs retain the input and output limits below.
+
+### Checkpoints and recovery
+
+Use [ReplaySourceConfig](fitzroy/replay_source_config.pony), `Fitzroy.replay_source`, [MakeCheckpointConfig](fitzroy/checkpoint_config.pony) and `Fitzroy.build_recoverable_application` to run a single-worker pipeline with durable checkpoints and crash recovery.
+
+The [SourceMode](fitzroy/source_mode.pony) type parameter (`Plain` or `Replayable`, defaulting to `Plain`) separates plain and recoverable pipelines at compile time. `Fitzroy.source` returns `Pipeline[A, Plain]`. `Fitzroy.replay_source` returns `Pipeline[A, Replayable]`. `Fitzroy.build_application` accepts only `Application[Plain]`. `Fitzroy.build_recoverable_application` accepts only `Application[Replayable]` and does not take a `WorkerConfig`.
+
+```pony
+let checkpoint =
+  match \exhaustive\ f.MakeCheckpointConfig(dir, "word-count/1", 100)
+  | let cfg: f.CheckpointConfig => cfg
+  | let err: f.CheckpointConfigError =>
+    env.err.print(err.string())
+    env.exitcode(1)
+    return
+  end
+let input =
+  f.ReplaySourceConfig[String](_Decode, "127.0.0.1", 0, "orders-2026-12-24")
+let app =
+  f.Fitzroy.replay_source[String]("Input", input)
+    .to(Split where max_outputs = 524_288)
+    .key_by(_ByWord)
+    .to(AddCount where max_keys = 1_000_000, state_codec = WordCounts)
+    .to_sink(output)
+f.Fitzroy.build_recoverable_application(env, "Word Count", app, checkpoint)
+```
+
+`MakeCheckpointConfig` validates that `revision` is nonempty (`EmptyRevision`) and that `every_frames` is positive (`ZeroCheckpointInterval`). At launch, `Fitzroy.build_recoverable_application` validates all stage limits, state codecs, endpoint addresses, the nonempty `stream_id` and the checkpoint directory.
+
+The checkpoint directory must already exist, must not be a symlink and must grant `FileLookup`, `FileRead`, `FileWrite`, `FileCreate`, `FileRemove`, `FileRename`, `FileStat`, `FileSync` and `FileChmod`. Fitzroy acquires an exclusive non-blocking POSIX `flock` on `lock` inside the directory and holds it until the sink finishes draining. Only one worker can use a checkpoint directory at a time.
+
+Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. It writes `pending`, syncs `pending`, renames `pending` to `current` atomically and syncs the directory. The replay TCP connection runs unencrypted. Use a trusted host and trusted network.
+
+Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
+
+Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. On each checkpoint, Fitzroy serializes all keyed state and syncs both the checkpoint file and directory while input processing pauses. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
+
+#### Replay wire protocol (v1)
+
+The replay connection uses length-prefixed MessagePack frames (`[body_len: u32_be][msgpack_body]`) over TCP. Each message is a MessagePack array starting with protocol version `1` and a message kind integer. All integer fields use MessagePack unsigned integers (`uint`, `0` to `2^64 - 1`). All byte fields (stream IDs and `DATA` payloads) use MessagePack binary (`bin`, not `str`). Frame numbers start at `1`. Each `DATA` payload holds `0` to `1,048,576` bytes. The maximum wire `body_len` is `1,048,613` bytes for `DATA` and `RESUME` (1 MiB payload plus worst-case non-compact MessagePack headers) and `32` bytes for `CHECKPOINTED`, `END` and `UNAVAILABLE`.
+
+Let `completed` be the worker's completed frame count (initialized to `last_completed` from `RESUME`):
+
+* `RESUME` (Fitzroy to sender): `[1, 1, last_completed, stream_id_bin]`. Fitzroy sends this message immediately after the sender connects. `last_completed` is `0` on a fresh run or the restored checkpoint position. `stream_id_bin` holds the configured `stream_id` bytes.
+* `DATA` (sender to Fitzroy): `[1, 2, frame, body_bin]`. `frame` must equal `completed + 1`.
+* `END` (sender to Fitzroy): `[1, 3, last_frame]`. `last_frame` must equal `completed` with no trailing bytes.
+* `UNAVAILABLE` (sender to Fitzroy): `[1, 4, earliest_frame]`. The sender replies with `UNAVAILABLE` when it cannot resume from `last_completed`. Fitzroy stops the run with an error and leaves the existing checkpoint intact.
+* `CHECKPOINTED` (Fitzroy to sender): `[1, 5, pos]`. Fitzroy sends this message only after durable storage commit at frame `pos`.
+
+External senders implement this contract outside the `fitzroy` package (see [replay_sender](examples/replay_sender/replay_sender.pony)):
+
+1. Connect to the worker's listening address and wait for `RESUME(last_completed, stream_id)`.
+2. Verify `stream_id`. Close and fail if it does not match.
+3. If `last_completed` exceeds `total_frames`, or if `last_completed` is less than `total_frames` and the sender cannot serve `last_completed + 1`, reply with `UNAVAILABLE(earliest_frame)` and close after the write completes. If `last_completed` equals `total_frames`, skip to step 6 and send `END(total_frames)`.
+4. Set `last_acked = last_completed` and `last_sent = last_completed`. Send `DATA(frame, body)` in order starting at `last_completed + 1`, updating `last_sent` as you send each frame.
+5. Concurrently read `CHECKPOINTED(pos)` while pipelining `DATA`. Verify `last_acked < pos <= last_sent`, update `last_acked = pos` and discard retained frames up to `pos`.
+6. After the last frame, send `END(total_frames)` and keep the read side open until Fitzroy closes. A write-side half-close after `END` is valid. Fitzroy sends a final `CHECKPOINTED(total_frames)` only when `total_frames` exceeds the last checkpointed position.
+
+Fitzroy enforces 30-second deadlines on startup, partial input frames, `CHECKPOINTED` writes and graceful close after `END`. Recovery provides at-least-once frame processing and local sink socket writes: on replay, Fitzroy can emit results again when it wrote them after the last checkpoint before a crash. As with plain TCP, a raw TCP sink cannot confirm receipt or durability at the receiver.
 
 ### TCP connections
 
@@ -162,7 +221,7 @@ The [decoder](fitzroy/source_handler.pony) receives one complete body, including
 
 The worker allows 30 seconds for startup, 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. It pauses input until it finishes processing the current frame and completes all writes for that frame. It can wait indefinitely between frames.
 
-Close the sender's write side to end input. The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
+For plain TCP sources, close the sender's write side to end input. (Replay sources end input with `END(last_frame)`.) The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
 
 A truncated or oversized frame, a decode error, an output limit violation or a timeout stops the run. The run also fails if the worker detects a receiver close before it starts closing the output connection. On failure, the worker prints a diagnostic on stderr and sets a nonzero process exit code.
 

@@ -3,6 +3,7 @@ The compiler must reject the invalid calls in this client.
 """
 use buffered = "buffered"
 use f = "fitzroy"
+use files = "files"
 
 actor Main
   new create(env: Env) =>
@@ -47,6 +48,46 @@ actor Main
       keyed.to[String, _State](_Convert, 1, state_codec)
       keyed.to[String, _State](_Convert, 1, _MutatingStateCodec)
       let bad_state_codec: (f.StateCodec[U32] | None) = None
+      let replay_input = f.ReplaySourceConfig[U32](_Size, "127.0.0.1", 0, "s1")
+      let replay_pipe = f.Fitzroy.replay_source[U32]("Input", replay_input)
+      let replay_app =
+        replay_pipe.to[U32](_Echo, 1)
+          .key_by(_Key)
+          .to[String, _State](_Convert, 1)
+          .to_sink(sink)
+          .with_codec[U32](_GoodCodec)
+      let plain_full =
+        pipeline.to[U32](_Echo, 1)
+          .key_by(_Key)
+          .to[String, _State](_Convert, 1)
+          .to_sink(sink)
+          .with_codec[U32](_GoodCodec)
+      let ckpt_dir = files.FilePath(files.FileAuth(env.root), ".")
+      f.CheckpointConfig._create(ckpt_dir, "v1", 1)
+      let raw_ckpt = f.MakeCheckpointConfig(ckpt_dir, "v1", 1)
+      f.Fitzroy.build_recoverable_application(
+        env, "Typed", replay_app, raw_ckpt)
+      match raw_ckpt
+      | let checkpoint: f.CheckpointConfig =>
+        f.Fitzroy.build_recoverable_application(
+          env, "Typed", replay_pipe, checkpoint)
+        f.Fitzroy.build_recoverable_application(
+          env, "Typed", plain_full, checkpoint)
+        f.Fitzroy.build_application(env, "Typed", replay_app)
+        f.Fitzroy.build_application(
+          env, "Typed", replay_app, f.WorkerConfig.listen("v1", 0))
+        f.Fitzroy.source[U32]("Input", replay_input)
+        f.Fitzroy.replay_source[U32]("Input", input)
+        f.ReplaySourceConfig[U32].framed(_Size, "127.0.0.1", 0, "s1")
+        f.ReplaySourceConfig[Array[U8]](_Mutable, "127.0.0.1", 0, "s1")
+        let bad_mode: (f.Application[String] | None) = None
+        let either: (f.Application[f.SourceMode] | None) = None
+        match either
+        | let any: f.Application[f.SourceMode] =>
+          f.Fitzroy.build_application(env, "Typed", any)
+          f.Fitzroy.build_recoverable_application(env, "Typed", any, checkpoint)
+        end
+      end
     else
       env.exitcode(1)
     end
@@ -166,3 +207,16 @@ primitive _MutatingStateCodec
     []
 
   fun decode(data: Array[U8] val): _State => _State
+
+primitive _Echo
+  fun name(): String => "Echo"
+  fun apply(input: U32): Iterator[U32] => Array[U32].values()
+
+primitive _GoodCodec
+  fun schema(): String => "u32/1"
+
+  fun encode(input: U32, writer: buffered.Writer): Array[ByteSeq] val =>
+    writer.u32_be(input)
+    writer.done()
+
+  fun decode(data: Array[U8] val): U32 => 0

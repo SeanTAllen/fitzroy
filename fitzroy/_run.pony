@@ -7,10 +7,11 @@ actor _Run is net.TCPListenerActor
   let _config: _Endpoints
   var _driver: (_Driver iso | None)
   let _timers: time.Timers = time.Timers
-  let _sink: (_Sink | _Connect)
+  var _sink: (_Sink | _Connect | None)
   var _socket: net.TCPListener = net.TCPListener.none()
-  var _source: (_Source | None) = None
-  embed _life: _Lifecycle = _Lifecycle(_Connecting)
+  var _source: (_Source | _ReplaySource | None) = None
+  var _session: (_ReplaySession iso | None) = None
+  embed _life: _Lifecycle
   var _records: U64 = 0
 
   new create(
@@ -23,6 +24,7 @@ actor _Run is net.TCPListenerActor
     _label = label
     _config = config
     _driver = consume driver
+    _life = _Lifecycle(_Connecting)
     _sink = _Sink(this, net.TCPConnectAuth(env.root), config)
     _timers(time.Timer(_Startup(this), time.Nanos.from_seconds(30)))
 
@@ -37,8 +39,53 @@ actor _Run is net.TCPListenerActor
     _label = label
     _config = job.endpoints
     _driver = consume driver
+    _life = _Lifecycle(_Connecting)
     _sink = _Connect(this, net.TCPConnectAuth(env.root), job, port)
     _timers(time.Timer(_Startup(this), time.Nanos.from_seconds(30)))
+
+  new recoverable(
+    env: Env,
+    label: String,
+    config: _Endpoints,
+    session: _ReplaySession iso)
+  =>
+    _env = env
+    _label = label
+    _config = config
+    _driver = None
+    if session.needs_restore() then
+      _life = _Lifecycle(_Restoring)
+      _sink = None
+      _session = consume session
+      _step_restore()
+    else
+      _life = _Lifecycle(_Connecting)
+      _session = consume session
+      _sink = _Sink(this, net.TCPConnectAuth(env.root), config)
+      _timers(time.Timer(_Startup(this), time.Nanos.from_seconds(30)))
+    end
+
+  be _step_restore() =>
+    if not _life.restoring() then return end
+    match _session = None
+    | let s: _ReplaySession iso =>
+      match \exhaustive\ s.step_restore()
+      | _StepProgress =>
+        _session = consume s
+        _step_restore()
+      | let _: U64 =>
+        _session = consume s
+        if _life.restored() then
+          _sink = _Sink(this, net.TCPConnectAuth(_env.root), _config)
+          _timers(time.Timer(_Startup(this), time.Nanos.from_seconds(30)))
+        end
+      | let err: String =>
+        _fail(err)
+      end
+    else
+      _Unreachable()
+      _fail("checkpoint / read / missing session")
+    end
 
   be connected() =>
     if not _life.connected() then return end
@@ -76,24 +123,37 @@ actor _Run is net.TCPListenerActor
   fun ref _on_closed() =>
     if _life.listening() then _fail("setup / listener closed") end
 
-  fun ref _on_accept(fd: U32): _Source ? =>
+  fun ref _on_accept(fd: U32): (_Source | _ReplaySource) ? =>
     if not _life.accept() then error end
-    let auth = net.TCPServerAuth(net.TCPListenAuth(_env.root))
-    let driver: _Driver iso =
-      match _driver = None
-      | let value: _Driver iso => consume value
-      else error
+    let sink: _Writer =
+      match \exhaustive\ _sink
+      | let local: _Sink => local
+      | let peer: _Connect => peer
+      | None => error
       end
-    let source = _Source(this, auth, fd, consume driver, _sink, _config.framing)
-    _source = source
-    dispose()
-    source
+    let auth = net.TCPServerAuth(net.TCPListenAuth(_env.root))
+    match _driver = None
+    | let value: _Driver iso =>
+      let source = _Source(this, auth, fd, consume value, sink, _config.framing)
+      _source = source
+      dispose()
+      return source
+    end
+    match _session = None
+    | let session: _ReplaySession iso =>
+      let source = _ReplaySource(this, auth, fd, consume session, sink)
+      _source = source
+      dispose()
+      return source
+    end
+    error
 
   be ready() =>
     if not _life.starting() then return end
     match \exhaustive\ _sink
     | let peer: _Connect => peer.input_ready()
     | let local: _Sink => _ready()
+    | None => _Unreachable()
     end
 
   be started() => _ready()
@@ -103,18 +163,33 @@ actor _Run is net.TCPListenerActor
     _timers.dispose()
     _env.out.print("ready")
     _env.out.flush()
-    match _source
+    match \exhaustive\ _source
     | let source: _Source => source.start_reading()
-    else _Unreachable()
+    | let source: _ReplaySource => source.start_reading()
+    | None => _Unreachable()
     end
 
   be end_input(count: U64) =>
     if not _life.drain() then return end
     _records = count
-    _sink.drain(count)
+    match \exhaustive\ _sink
+    | let local: _Sink => local.drain(count)
+    | let peer: _Connect => peer.drain(count)
+    | None => _Unreachable()
+    end
 
   be drained() =>
-    if not _life.drained() then return end
+    match \exhaustive\ _source
+    | let source: _ReplaySource =>
+      if _life.releasing() then source.release_store() end
+    | let _: _Source =>
+      if not _life.drained() then return end
+      _env.out.print("records " + _records.string())
+    | None => _Unreachable()
+    end
+
+  be store_released() =>
+    if not _life.released() then return end
     _env.out.print("records " + _records.string())
 
   be startup_failed(reason: String) =>
@@ -127,10 +202,19 @@ actor _Run is net.TCPListenerActor
     if not _life.fail() then return end
     _timers.dispose()
     if listening then _socket.close() end
-    match _source
-    | let source: _Source => source.dispose()
+    match _session = None
+    | let session: _ReplaySession iso => session.dispose()
     end
-    _sink.dispose()
+    match \exhaustive\ _source
+    | let source: _Source => source.dispose()
+    | let source: _ReplaySource => source.dispose()
+    | None => None
+    end
+    match \exhaustive\ _sink
+    | let local: _Sink => local.dispose()
+    | let peer: _Connect => peer.dispose()
+    | None => None
+    end
     _env.err.print(_label + " / " + reason)
     _env.exitcode(1)
 

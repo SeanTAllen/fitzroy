@@ -24,11 +24,13 @@ EXAMPLE := examples/passthrough
 SHORT := examples/short_frames
 ALPHABET := examples/alphabet
 WORDS := examples/word_count
-EXAMPLES := $(EXAMPLE) $(SHORT) $(ALPHABET) $(WORDS)
+REPLAY_SENDER := examples/replay_sender
+EXAMPLES := $(EXAMPLE) $(SHORT) $(ALPHABET) $(WORDS) $(REPLAY_SENDER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
 EXAMPLE_SOURCES := $(EXAMPLE) $(wildcard $(EXAMPLE)/*.pony)
+REPLAY_SENDER_SOURCES := $(REPLAY_SENDER) $(wildcard $(REPLAY_SENDER)/*.pony)
 COMMON := Makefile lock.json corral.json
 LIB := fitzroy $(wildcard fitzroy/*.pony) $(COMMON)
 
@@ -49,6 +51,9 @@ $(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
 
 $(BUILD_DIR)/word_count: $(WORD_SOURCES) $(LIB)
 	$(PONYC) $(WORDS)
+
+$(BUILD_DIR)/replay_sender: $(REPLAY_SENDER_SOURCES) $(COMMON)
+	$(PONYC) $(REPLAY_SENDER)
 
 $(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(WORD_SOURCES) $(LIB)
 	$(PONYC) tests

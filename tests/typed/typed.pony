@@ -3,11 +3,16 @@ Exercise typed framing through an independent application.
 """
 use buffered = "buffered"
 use f = "fitzroy"
+use files = "files"
 
 actor \nodoc\ Main
   new create(env: Env) =>
     try
       let arg = env.args(1)?
+      if (arg == "replay-no-codec") and (env.args.size() == 4) then
+        _replay_no_codec(env, env.args(2)?.u16()?, env.args(3)?)?
+        return
+      end
       if env.args.size() == 4 then
         _pair(env, arg.u16()?, env.args(2)?, env.args(3)?.u16()?)?
         return
@@ -76,6 +81,35 @@ actor \nodoc\ Main
       .to_sink(output)
       .with_codec[U32](counter)
     f.Fitzroy.build_application(env, "Typed", app, worker)
+
+  fun _replay_no_codec(env: Env, sink: U16, dir_arg: String) ? =>
+    let plain_in = f.TCPSourceConfig[U32].u32_be(_Size, "127.0.0.1", 0)
+    let output = f.TCPSinkConfig[U32](_Length, "127.0.0.1", sink)
+    // Verify unparameterized defaults resolve to Plain.
+    let plain_pipe: f.Pipeline[U32] = f.Fitzroy.source[U32]("Input", plain_in)
+    let plain_keyed: f.KeyedPipeline[U32] = plain_pipe.key_by(_BySize)
+    let plain_app: f.Application =
+      plain_keyed.to[U32, _Sum](_Add, 3).to_sink(output)
+    let _ = plain_app
+    // Verify Replayable propagates through every stage and with_codec.
+    let replay_in = f.ReplaySourceConfig[U32](_Size, "127.0.0.1", 0, "typed")
+    let replay_pipe: f.Pipeline[U32, f.Replayable] =
+      f.Fitzroy.replay_source[U32]("Input", replay_in)
+    let replay_keyed: f.KeyedPipeline[U32, f.Replayable] =
+      replay_pipe.key_by(_BySize)
+    let replay_app: f.Application[f.Replayable] =
+      replay_keyed.to[U32, _Sum](_Add, 3)
+        .to[U32](_Once, 1)
+        .to_sink(output)
+        .with_codec[U32](_Unexpected(env.err))
+    let dir = files.FilePath(files.FileAuth(env.root), dir_arg)
+    let checkpoint =
+      match \exhaustive\ f.MakeCheckpointConfig(dir, "typed/1", 10)
+      | let cfg: f.CheckpointConfig => cfg
+      | let _: f.CheckpointConfigError => error
+      end
+    f.Fitzroy.build_recoverable_application(
+      env, "Typed", replay_app, checkpoint)
 
 class \nodoc\ val _Reader
   let _err: OutStream

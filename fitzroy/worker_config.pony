@@ -27,7 +27,7 @@ class val WorkerConfig
     _revision = revision
     _port = port
 
-  fun _start(env: Env, name: String, app: Application) =>
+  fun _start(env: Env, name: String, app: Application[Plain]) =>
     let label = app._label(name)
     if (not _listen) and (_port == 0) then
       _fail(env, label, "peer port must be nonzero")

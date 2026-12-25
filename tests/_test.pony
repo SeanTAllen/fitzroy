@@ -90,7 +90,9 @@ actor \nodoc\ Main is pt.TestList
         2,
         (large.size(), "\x00\x00\x00\x01b")
         where pause = 31))
-    let words = "usage: word_count SINK_PORT [listen|connect PORT]\n"
+    let words =
+      "usage: word_count SINK_PORT " +
+        "[listen|connect PORT | checkpoint DIR EVERY_FRAMES STREAM_ID]\n"
     let examples = ["passthrough"; "alphabet"; "short_frames"; "word_count"]
     for program in examples.values() do
       let usage: String val =
@@ -114,6 +116,67 @@ actor \nodoc\ Main is pt.TestList
     test(
       _TestStartup.with_args(
         "word_count", "long", ["9001"; "listen"; "0"; "x"], words))
+    for arg in ["0"; "010"; "abc"].values() do
+      test(
+        _TestStartup.with_args(
+          "word_count",
+          "ckpt-every-" + arg,
+          ["9001"; "checkpoint"; "/tmp"; arg; "s1"],
+          words))
+    end
+    test(
+      _TestStartup.with_args(
+        "word_count",
+        "ckpt-short",
+        ["9001"; "checkpoint"; "/tmp"; "10"],
+        words))
+    test(
+      _TestStartup.with_args(
+        "word_count",
+        "ckpt-empty-id",
+        ["9001"; "checkpoint"; "/tmp"; "10"; ""],
+        words))
+    test(
+      _TestStartup.with_args(
+        "word_count",
+        "ckpt-extra",
+        ["9001"; "checkpoint"; "/tmp"; "10"; "s1"; "x"],
+        words))
+    test(
+      _TestStartup.with_args(
+        "word_count",
+        "ckpt-keyword",
+        ["9001"; "other"; "/tmp"; "10"; "s1"],
+        words))
+    test(
+      _TestStartup.with_args(
+        "word_count",
+        "ckpt-empty-dir",
+        ["9001"; "checkpoint"; ""; "10"; "s1"],
+        words))
+    let sender_usage = "usage: replay_sender HOST PORT FILE STREAM_ID\n"
+    test(
+      _TestStartup.with_args("replay_sender", "missing", [], sender_usage))
+    for arg in ["0"; "65536"; "080"; "http"].values() do
+      test(
+        _TestStartup.with_args(
+          "replay_sender",
+          "port-" + arg,
+          ["127.0.0.1"; arg; "/tmp/x"; "s1"],
+          sender_usage))
+    end
+    test(
+      _TestStartup.with_args(
+        "replay_sender",
+        "empty-id",
+        ["127.0.0.1"; "9001"; "/tmp/x"; ""],
+        sender_usage))
+    test(
+      _TestStartup.with_args(
+        "replay_sender",
+        "missing-file",
+        ["127.0.0.1"; "9001"; "/nonexistent/fitzroy-missing-file"; "s1"],
+        "replay_sender: cannot open file\n"))
     let config = "Typed / Input / config / "
     test(
       _TestStartup(
@@ -153,6 +216,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageCrash("crash-after-rename", "restored 101 w0=22\n"))
     test(_TestStorageCrash("crash-after-publish", "restored 101 w0=22\n"))
     test(_TestStorageConcurrentLock)
+    _RecoveryTests(test)
 
   fun tag _keyed(test: pt.PonyTest) =>
     let invalid = "Typed / Input / config / stage 1 / Sum / max_keys"

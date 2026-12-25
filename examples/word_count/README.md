@@ -48,6 +48,26 @@ The second worker decodes the frame. The first splits the text, updates the coun
 
 Both copies use `word-count/1` as the application revision. If you change how the program interprets input, change the revision in both copies. The worker connection uses plaintext TCP on loopback. Use a trusted host.
 
+## Run with checkpoints and recovery
+
+Create a private, non-symlink checkpoint directory and an input file with one frame per line. Start the receiver in the first terminal, then start the recoverable worker in the second terminal.
+
+```sh
+CKPT_DIR=$(mktemp -d)
+printf 'Blue,,blue\nRED\n' > "$CKPT_DIR/input.txt"
+build/release/word_count 9001 checkpoint "$CKPT_DIR" 1 demo-stream
+```
+
+The worker prints `listening 127.0.0.1 PORT`. In the third terminal, run the [replay sender](../replay_sender/README.md) with that port, the same `CKPT_DIR` input file and the same stream ID.
+
+```sh
+build/release/replay_sender 127.0.0.1 PORT "$CKPT_DIR/input.txt" demo-stream
+```
+
+The worker saves a checkpoint after every `1` completed frame (the fourth argument, `EVERY_FRAMES`) and saves a final checkpoint on a clean end of stream when unsaved frames remain. On each checkpoint, the worker serializes all word counters and syncs disk while input pauses. Use a larger `EVERY_FRAMES` value for larger runs. If the worker stops after a checkpoint, restart it with the same checkpoint directory and stream ID. It restores the saved word counters and input position, sends `RESUME` with that position and stream ID, and continues from the next frame.
+
+Checkpoints are unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. The replay connection uses plaintext TCP on loopback. Use a trusted host.
+
 ## What counts as a word
 
 `Split` treats ASCII punctuation and whitespace as separators. It skips empty words and converts ASCII uppercase letters to lowercase. It preserves all other bytes, including NUL and bytes outside ASCII. A passage without ASCII separators forms one word. This rule does not implement Unicode word boundaries.
@@ -56,7 +76,7 @@ Each output contains the word bytes, a comma, a space, the decimal total and a l
 
 ## Limits
 
-The worker accepts up to 1 MiB of text per frame, excluding the four-byte header. Even with one-byte words and one-byte separators, a frame can produce at most 524,288 words.
+The worker accepts up to 1 MiB of text per frame, excluding the four-byte length header in plain mode or the MessagePack framing in checkpoint mode. Even with one-byte words and one-byte separators, a frame can produce at most 524,288 words.
 
 This example accepts up to 256 bytes per word and 1,000,000 distinct words per run. It copies each word into a compact string so one key cannot keep a whole frame in memory. The stage stores up to 256 MB of key bytes, plus the table, counters and allocation overhead.
 
@@ -66,8 +86,8 @@ A word over the length limit, a new word beyond capacity or a count over the U64
 
 The application registers `WordTotalWire` for `WordTotal`. Fitzroy supplies a codec for the strings that enter and leave `Split`.
 
-`WordTotalWire` returns two buffers. The first contains the count as an eight-byte big-endian integer. The second holds the original word bytes. A local run ignores the registration. A two-worker run checks it even when the `WordTotal` values stay on one worker. The TCP receiver still gets the text format shown above.
+`WordTotalWire` returns two buffers. The first contains the count as an eight-byte big-endian integer. The second holds the original word bytes. Local and checkpointed single-worker runs ignore the registration. A two-worker run checks it even when the `WordTotal` values stay on one worker. The TCP receiver still gets the text format shown above.
 
 ## State codec
 
-The application attaches `WordCounts` to the keyed stage through the optional `state_codec` argument on `KeyedPipeline.to` for checkpoints. `WordCounts` encodes a read-only view of `WordState` as an eight-byte big-endian count and decodes exactly eight bytes into a fresh `WordState`. Fitzroy does not call `WordCounts` in local or two-worker runs without checkpoints.
+The application attaches `WordCounts` to the keyed stage through the optional `state_codec` argument on `KeyedPipeline.to`. `WordCounts` encodes a read-only view of `WordState` as an eight-byte big-endian count and decodes exactly eight bytes into a fresh `WordState`. Recoverable runs call `WordCounts` to save and restore checkpoints. Plain local and two-worker runs do not call `WordCounts`.
