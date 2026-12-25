@@ -30,7 +30,9 @@ actor Main
       let lines = f.Fitzroy.source[String]("Input", input)
       // A 1 MiB body holds up to 524,288 one-byte words with separators.
       let words = lines.to(Split where max_outputs = 524_288)
-      let totals = words.key_by(_ByWord).to(AddCount where max_keys = 1_000_000)
+      let totals =
+        words.key_by(_ByWord).to(
+          AddCount where max_keys = 1_000_000, state_codec = WordCounts)
       let app = totals.to_sink(output).with_codec(WordTotalWire)
       f.Fitzroy.build_application(env, "Word Count", app, worker)
     else
@@ -112,6 +114,34 @@ primitive AddCount is f.StateComputation[String, WordTotal, WordState]
   fun apply(input: String, state: WordState): WordTotal ? =>
     state.count = state.count +? 1
     WordTotal(input, state.count)
+
+primitive WordCounts is f.StateCodec[WordState]
+  """
+  Encode each word counter as an eight-byte big-endian unsigned integer.
+  """
+  fun schema(): String =>
+    """
+    Identify the first version of the word state format.
+    """
+    "word-state/1"
+
+  fun encode(state: WordState box, writer: buffered.Writer)
+    : Array[ByteSeq] val
+  =>
+    """
+    Return the current count as eight big-endian bytes.
+    """
+    writer .> u64_be(state.count).done()
+
+  fun decode(data: Array[U8] val): WordState ? =>
+    """
+    Read an eight-byte count into a fresh counter.
+    """
+    if data.size() != 8 then error end
+    let raw = data.read_u64(0)?
+    let state = WordState
+    state.count = ifdef littleendian then raw.bswap() else raw end
+    state
 
 primitive WordTotalWire is f.Codec[WordTotal]
   """

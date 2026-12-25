@@ -42,3 +42,15 @@ argument not assignable to parameter
       f.Fitzroy.build_application(env, "Typed", app, port)
 argument not assignable to parameter
       f.WorkerConfig.listen("v1", port.u32())
+argument not assignable to parameter
+      keyed.to[String, _State](_Convert, 1, _WrongStateEncode)
+argument not assignable to parameter
+      keyed.to[String, _State](_Convert, 1, _WrongStateDecode)
+argument not assignable to parameter
+        state_codec = _WrongStateEncode)
+argument not assignable to parameter
+      keyed.to[String, _State](_Convert, 1, state_codec)
+argument not assignable to parameter
+      keyed.to[String, _State](_Convert, 1, _MutatingStateCodec)
+type argument is outside its constraint
+      let bad_state_codec: (f.StateCodec[U32] | None) = None

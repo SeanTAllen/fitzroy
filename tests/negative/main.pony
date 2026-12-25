@@ -39,6 +39,14 @@ actor Main
       app.with_codec[Array[U8]](_Mutable)
       f.Fitzroy.build_application(env, "Typed", app, port)
       f.WorkerConfig.listen("v1", port.u32())
+      keyed.to[String, _State](_Convert, 1, _WrongStateEncode)
+      keyed.to[String, _State](_Convert, 1, _WrongStateDecode)
+      keyed.to(_InferredConvert where max_keys = 1,
+        state_codec = _WrongStateEncode)
+      let state_codec: _MutableStateCodec ref = _MutableStateCodec
+      keyed.to[String, _State](_Convert, 1, state_codec)
+      keyed.to[String, _State](_Convert, 1, _MutatingStateCodec)
+      let bad_state_codec: (f.StateCodec[U32] | None) = None
     else
       env.exitcode(1)
     end
@@ -114,3 +122,46 @@ primitive _WrongDecode
     [input.string()]
 
   fun decode(data: Array[U8] val): String => String.from_array(data)
+
+class _OtherState
+  var count: U64 = 0
+
+primitive _InferredConvert is f.StateComputation[U32, String, _State]
+  fun name(): String => "Convert"
+  fun initial_state(): _State => _State
+  fun apply(input: U32, state: _State): String => input.string()
+
+primitive _WrongStateEncode
+  fun schema(): String => "wrong"
+
+  fun encode(state: _OtherState box, writer: buffered.Writer)
+    : Array[ByteSeq] val
+  =>
+    []
+
+  fun decode(data: Array[U8] val): _State => _State
+
+primitive _WrongStateDecode
+  fun schema(): String => "wrong"
+
+  fun encode(state: _State box, writer: buffered.Writer): Array[ByteSeq] val =>
+    []
+
+  fun decode(data: Array[U8] val): _OtherState => _OtherState
+
+class ref _MutableStateCodec
+  fun schema(): String => "mutable"
+
+  fun encode(state: _State box, writer: buffered.Writer): Array[ByteSeq] val =>
+    []
+
+  fun decode(data: Array[U8] val): _State => _State
+
+primitive _MutatingStateCodec
+  fun schema(): String => "mutating"
+
+  fun encode(state: _State ref, writer: buffered.Writer): Array[ByteSeq] val =>
+    state.total = 0
+    []
+
+  fun decode(data: Array[U8] val): _State => _State

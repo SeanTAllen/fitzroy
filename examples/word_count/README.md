@@ -67,3 +67,7 @@ A word over the length limit, a new word beyond capacity or a count over the U64
 The application registers `WordTotalWire` for `WordTotal`. Fitzroy supplies a codec for the strings that enter and leave `Split`.
 
 `WordTotalWire` returns two buffers. The first contains the count as an eight-byte big-endian integer. The second holds the original word bytes. A local run ignores the registration. A two-worker run checks it even when the `WordTotal` values stay on one worker. The TCP receiver still gets the text format shown above.
+
+## State codec
+
+The application attaches `WordCounts` to the keyed stage through the optional `state_codec` argument on `KeyedPipeline.to` for checkpoints. `WordCounts` encodes a read-only view of `WordState` as an eight-byte big-endian count and decodes exactly eight bytes into a fresh `WordState`. Fitzroy does not call `WordCounts` in local or two-worker runs without checkpoints.

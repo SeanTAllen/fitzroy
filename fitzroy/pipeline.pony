@@ -37,3 +37,6 @@ class val Pipeline[A: Any val]
     startup. An extra value stops the run.
     """
     Pipeline[B]._from(_name, _Split[A, B](_path, computation, max_outputs))
+
+  fun _bind(dest: _Step[A], slots: Array[_StateSlot]): _Head =>
+    _path.bind(dest where slots = slots)
