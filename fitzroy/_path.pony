@@ -3,6 +3,7 @@ interface val _Path[A: Any val]
   fun address(): String
   fun service(): U16
   fun framing(): _Framing ?
+  fun source_desc(): _SourceDesc ?
   fun issue(): (String | None)
   fun position(): USize
   fun describe(coverage: _Coverage): (String | None)
@@ -27,6 +28,13 @@ class val _Start[A: Any val] is _Path[A]
   fun address(): String => _input._address()
   fun service(): U16 => _input._service()
   fun framing(): _Framing ? => _input._framing()?
+
+  fun source_desc(): _SourceDesc ? =>
+    match \exhaustive\ _input._framing()?
+    | None => _PlainU32
+    | (let size: USize, _) => _PlainFramed(size)
+    end
+
   fun issue(): (String | None) => None
   fun position(): USize => 0
 
@@ -57,6 +65,41 @@ class val _Start[A: Any val] is _Path[A]
     else error
     end
 
+class val _ReplayStart[A: Any val] is _Path[A]
+  let _input: ReplaySourceConfig[A]
+
+  new val create(input: ReplaySourceConfig[A]) => _input = input
+
+  fun address(): String => _input._address()
+  fun service(): U16 => _input._service()
+  fun framing(): _Framing => None
+  fun source_desc(): _SourceDesc => _ReplaySourceDesc(_input._stream_id())
+
+  fun issue(): (String | None) =>
+    if _input._stream_id().size() == 0 then
+      "empty stream id"
+    elseif _input._stream_id().size() > _Limits.bytes() then
+      "stream id too large"
+    end
+
+  fun position(): USize => 0
+
+  fun describe(coverage: _Coverage): (String | None) =>
+    "input / replay source does not support two workers"
+
+  fun checkpoint(stages: Array[_CheckpointStage]): (String | None) => None
+
+  fun val bind(
+    dest: _Step[A],
+    cut: (_Cut | None) = None,
+    slots: (Array[_StateSlot] | None) = None)
+    : _Head
+  =>
+    _Read[A](_input._decode_with(), dest)
+
+  fun val before(cut: _Cut): _Head ? => error
+  fun val after(cut: _Cut, dest: _Step[A]): _Inbound ? => error
+
 class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   let _path: _Path[A]
   let _key: KeyExtractor[A]
@@ -82,6 +125,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun address(): String => _path.address()
   fun service(): U16 => _path.service()
   fun framing(): _Framing ? => _path.framing()?
+  fun source_desc(): _SourceDesc ? => _path.source_desc()?
   fun position(): USize => _position
 
   fun issue(): (String | None) =>
@@ -176,6 +220,7 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
   fun address(): String => _path.address()
   fun service(): U16 => _path.service()
   fun framing(): _Framing ? => _path.framing()?
+  fun source_desc(): _SourceDesc ? => _path.source_desc()?
   fun position(): USize => _position
 
   fun issue(): (String | None) =>

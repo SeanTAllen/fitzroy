@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a standalone Pony program. Start with passthrough, then try a custom header, keyed state and finally a computation with multiple outputs.
+Each directory contains a standalone Pony program. Start with passthrough, then try a custom header, keyed state, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -16,4 +16,8 @@ Keeps a running total for each lowercase ASCII letter. Use this example to see h
 
 ## [word_count](word_count/)
 
-Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage. Run the same program in one process or use `WorkerConfig` to split the pipeline across two processes on loopback. The worker codec for `WordTotal` reuses the word buffer, and `WordCounts` implements `StateCodec` for `WordState`.
+Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage. Run the same program locally, split it across two processes with `WorkerConfig` or enable single-worker checkpointing and recovery with `Fitzroy.replay_source` and `Fitzroy.build_recoverable_application`. The worker codec for `WordTotal` reuses the word buffer, and `WordCounts` implements `StateCodec` for `WordState`.
+
+## [replay_sender](replay_sender/)
+
+Sends newline-delimited frames from a file to a recoverable Fitzroy worker using the MessagePack replay protocol v1. Pair it with `word_count` in `checkpoint` mode to test `RESUME`, `DATA`, `CHECKPOINTED`, `END` and crash recovery.

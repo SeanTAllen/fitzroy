@@ -3,42 +3,110 @@ Count occurrences of each word and emit the updated total in stream order.
 """
 use buffered = "buffered"
 use f = "fitzroy"
+use files = "files"
+
+class val _PlainMode
+  let port: U16
+  let worker: (f.WorkerConfig | None)
+
+  new val create(port': U16, worker': (f.WorkerConfig | None)) =>
+    port = port'
+    worker = worker'
+
+class val _RecoverableMode
+  let port: U16
+  let checkpoint: f.CheckpointConfig
+  let stream_id: String
+
+  new val create(
+    port': U16,
+    checkpoint': f.CheckpointConfig,
+    stream_id': String)
+  =>
+    port = port'
+    checkpoint = checkpoint'
+    stream_id = stream_id'
+
+type _RunMode is (_PlainMode | _RecoverableMode)
 
 actor Main
   new create(env: Env) =>
+    match \exhaustive\ _parse(env)
+    | let mode: _PlainMode =>
+      let input = f.TCPSourceConfig[String].u32_be(_Decode, "127.0.0.1", 0)
+      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", mode.port)
+      let app =
+        _build[f.Plain](f.Fitzroy.source[String]("Input", input), output)
+      f.Fitzroy.build_application(env, "Word Count", app, mode.worker)
+    | let mode: _RecoverableMode =>
+      let input =
+        f.ReplaySourceConfig[String](_Decode, "127.0.0.1", 0, mode.stream_id)
+      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", mode.port)
+      let app =
+        _build[f.Replayable](
+          f.Fitzroy.replay_source[String]("Input", input), output)
+      f.Fitzroy.build_recoverable_application(
+        env, "Word Count", app, mode.checkpoint)
+    | None =>
+      env.err.print(
+        "usage: word_count SINK_PORT " +
+          "[listen|connect PORT | checkpoint DIR EVERY_FRAMES STREAM_ID]")
+      env.exitcode(1)
+    end
+
+  fun _parse(env: Env): (_RunMode | None) =>
+    let revision = "word-count/1"
     try
-      let worker =
-        match env.args.size()
-        | 2 => None
-        | 4 =>
-          let peer = env.args(3)?
-          let number = peer.u16()?
-          if number.string() != peer then error end
-          let revision = "word-count/1"
-          match env.args(2)?
-          | "listen" => f.WorkerConfig.listen(revision, number)
-          | "connect" if number != 0 => f.WorkerConfig.connect(revision, number)
-          else error
-          end
-        else error
-        end
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
-      let input = f.TCPSourceConfig[String].u32_be(_Decode, "127.0.0.1", 0)
-      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", port)
-      let lines = f.Fitzroy.source[String]("Input", input)
-      // A 1 MiB body holds up to 524,288 one-byte words with separators.
-      let words = lines.to(Split where max_outputs = 524_288)
-      let totals =
-        words.key_by(_ByWord).to(
-          AddCount where max_keys = 1_000_000, state_codec = WordCounts)
-      let app = totals.to_sink(output).with_codec(WordTotalWire)
-      f.Fitzroy.build_application(env, "Word Count", app, worker)
+      match env.args.size()
+      | 2 => _PlainMode(port, None)
+      | 4 =>
+        let peer = env.args(3)?
+        let number = peer.u16()?
+        if number.string() != peer then error end
+        let worker =
+          match env.args(2)?
+          | "listen" => f.WorkerConfig.listen(revision, number)
+          | "connect" if number != 0 =>
+            f.WorkerConfig.connect(revision, number)
+          else error
+          end
+        _PlainMode(port, worker)
+      | 6 =>
+        if env.args(2)? != "checkpoint" then error end
+        let dir_arg = env.args(3)?
+        if dir_arg.size() == 0 then error end
+        let every_arg = env.args(4)?
+        let every = every_arg.u64()?
+        if (every == 0) or (every.string() != every_arg) then error end
+        let stream_id = env.args(5)?
+        if stream_id.size() == 0 then error end
+        let dir = files.FilePath(files.FileAuth(env.root), dir_arg)
+        let checkpoint =
+          match \exhaustive\ f.MakeCheckpointConfig(dir, revision, every)
+          | let cfg: f.CheckpointConfig => cfg
+          | let _: f.CheckpointConfigError => error
+          end
+        _RecoverableMode(port, checkpoint, stream_id)
+      else error
+      end
     else
-      env.err.print("usage: word_count SINK_PORT [listen|connect PORT]")
-      env.exitcode(1)
+      None
     end
+
+  fun _build[R: f.SourceMode](
+    lines: f.Pipeline[String, R],
+    output: f.TCPSinkConfig[WordTotal])
+    : f.Application[R]
+  =>
+    // A 1 MiB body holds up to 524,288 one-byte words with separators.
+    let words = lines.to(Split where max_outputs = 524_288)
+    let totals =
+      words.key_by(_ByWord).to(
+        AddCount where max_keys = 1_000_000, state_codec = WordCounts)
+    totals.to_sink(output).with_codec(WordTotalWire)
 
 primitive _Decode
   fun decode(body: Array[U8] val): String => String.from_array(body)

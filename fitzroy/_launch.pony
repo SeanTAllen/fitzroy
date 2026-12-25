@@ -80,8 +80,8 @@ class val _Direct[A: Any val] is _Launch
     match _input.issue()
     | let reason: String => return reason
     end
-    let framing =
-      try _input.framing()?
+    let desc =
+      try _input.source_desc()?
       else return "header size must be 1 to " + _Limits.bytes().string()
       end
     let input = _input
@@ -98,7 +98,7 @@ class val _Direct[A: Any val] is _Launch
       | let list: Array[_CheckpointStage] val => list
       | let reason: String => return reason
       end
-    try _CheckpointSpec(name, revision, _name, framing, stages, this)?
+    try _CheckpointSpec(name, revision, _name, desc, stages, this)?
     else "checkpoint description too large"
     end
 
@@ -151,3 +151,50 @@ primitive _Address
   fun apply(host: String): Bool =>
     (not host.contains("\x00")) and
       (net.DNS.is_ip4(host) or net.DNS.is_ip6(host))
+
+primitive _ReplayLaunch
+  fun prepare(
+    name: String,
+    launch: _Launch,
+    checkpoint: CheckpointConfig,
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144,
+    ops: (_StoreOps iso | None) = None)
+    : ((_Endpoints, _ReplaySession iso^) | String)
+  =>
+    let spec =
+      match \exhaustive\ launch.checkpoint_spec(name, checkpoint._revision())
+      | let built: _CheckpointSpec => built
+      | let reason: String => return "config / " + reason
+      end
+    let config =
+      match \exhaustive\ launch.endpoints()
+      | let resolved: _Endpoints => resolved
+      | let reason: String => return "config / " + reason
+      end
+    match \exhaustive\
+      _OpenReplaySession(
+        checkpoint._directory(),
+        spec,
+        checkpoint._every_frames(),
+        max_entries,
+        max_bytes,
+        consume ops)
+    | let session: _ReplaySession iso => (config, consume session)
+    | let reason: String => reason
+    end
+
+  fun start(
+    env: Env,
+    name: String,
+    launch: _Launch,
+    checkpoint: CheckpointConfig)
+  =>
+    let prefix = launch.label(name)
+    match \exhaustive\ prepare(name, launch, checkpoint)
+    | (let config: _Endpoints, let session: _ReplaySession iso) =>
+      _Run.recoverable(env, prefix, config, consume session)
+    | let reason: String =>
+      env.err.print(prefix + " / " + reason)
+      env.exitcode(1)
+    end

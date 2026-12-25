@@ -30,6 +30,20 @@ class val _KeyedStage
 
 type _CheckpointStage is (_StatelessStage | _KeyedStage)
 
+primitive _PlainU32
+
+class val _PlainFramed
+  let size: USize
+
+  new val create(size': USize) => size = size'
+
+class val _ReplaySourceDesc
+  let stream_id: String
+
+  new val create(stream_id': String) => stream_id = stream_id'
+
+type _SourceDesc is (_PlainU32 | _PlainFramed | _ReplaySourceDesc)
+
 // Omit endpoints, worker placement, and transfer codecs so checkpoints
 // stay portable across restarts.
 primitive _CheckpointDescribe
@@ -37,7 +51,7 @@ primitive _CheckpointDescribe
     name: String,
     revision: String,
     source: String,
-    framing: _Framing,
+    desc: _SourceDesc,
     stages: Array[_CheckpointStage] box)
     : String ?
   =>
@@ -47,14 +61,21 @@ primitive _CheckpointDescribe
     _bin(out, name)?
     _bin(out, revision)?
     _bin(out, source)?
-    m.MessagePackEncoder.array(out, 2)
-    match \exhaustive\ framing
-    | None =>
+    match \exhaustive\ desc
+    | _PlainU32 =>
+      m.MessagePackEncoder.array(out, 2)
       m.MessagePackEncoder.uint(out, 0)
       m.MessagePackEncoder.uint(out, 4)
-    | (let size: USize, _) =>
+    | let framed: _PlainFramed =>
+      m.MessagePackEncoder.array(out, 2)
       m.MessagePackEncoder.uint(out, 1)
-      m.MessagePackEncoder.uint(out, size.u64())
+      m.MessagePackEncoder.uint(out, framed.size.u64())
+    | let replay: _ReplaySourceDesc =>
+      if replay.stream_id.size() == 0 then error end
+      m.MessagePackEncoder.array(out, 3)
+      m.MessagePackEncoder.uint(out, 2)
+      m.MessagePackEncoder.uint(out, _ReplayWire.version())
+      _bin(out, replay.stream_id)?
     end
     if stages.size() > _Limits.description() then error end
     m.MessagePackEncoder.array(out, stages.size().u32())
@@ -89,18 +110,19 @@ primitive _CheckpointDescribe
 class val _CheckpointSpec
   let description: String
   let limits: Array[USize] val
+  let stream_id: String
   let _launch: _Launch
 
   new val create(
     name: String,
     revision: String,
     source: String,
-    framing: _Framing,
+    desc: _SourceDesc,
     stages: Array[_CheckpointStage] val,
     launch: _Launch)
     ?
   =>
-    description = _CheckpointDescribe(name, revision, source, framing, stages)?
+    description = _CheckpointDescribe(name, revision, source, desc, stages)?
     let built = recover trn Array[USize] end
     for stage in stages.values() do
       match \exhaustive\ stage
@@ -109,6 +131,11 @@ class val _CheckpointSpec
       end
     end
     limits = consume built
+    stream_id =
+      match \exhaustive\ desc
+      | let replay: _ReplaySourceDesc => replay.stream_id
+      | _PlainU32 | let _: _PlainFramed => ""
+      end
     _launch = launch
 
   fun val bind(): _Driver iso^ =>

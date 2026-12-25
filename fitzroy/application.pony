@@ -1,4 +1,4 @@
-class val Application
+class val Application[R: SourceMode = Plain]
   """
   A complete pipeline. You can run the same application more than once.
   Each run uses independent connections.
@@ -10,17 +10,35 @@ class val Application
     _start = start
     _codecs = codecs
 
-  fun with_codec[A: Any val](codec: Codec[A]): Application =>
+  fun with_codec[A: Any val](codec: Codec[A]): Application[R] =>
     """
     Return a new application with a codec for A. Register each custom
     stream type once. String and Array[U8] val have built-in codecs.
-    Local runs ignore registrations.
+    Local and recoverable single-worker runs ignore registrations.
     """
-    Application._create(_start, _codecs.push(_Registered[A](codec)))
+    Application[R]._create(_start, _codecs.push(_Registered[A](codec)))
 
   fun _label(name: String): String => _start.label(name)
 
   fun _launch(env: Env, name: String) => _start(env, name)
+
+  fun _launch_recoverable(
+    env: Env,
+    name: String,
+    checkpoint: CheckpointConfig)
+  =>
+    _ReplayLaunch.start(env, name, _start, checkpoint)
+
+  fun _prepare_recoverable(
+    name: String,
+    checkpoint: CheckpointConfig,
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144,
+    ops: (_StoreOps iso | None) = None)
+    : ((_Endpoints, _ReplaySession iso^) | String)
+  =>
+    _ReplayLaunch.prepare(
+      name, _start, checkpoint, max_entries, max_bytes, consume ops)
 
   fun _edges(): (Array[_Edge] val | String) =>
     let launch = _start

@@ -1,0 +1,89 @@
+use files = "files"
+
+primitive EmptyRevision
+  """
+  MakeCheckpointConfig returns this error when the application revision string
+  is empty.
+  """
+  fun string(): String iso^ =>
+    """
+    Return a human-readable description of this error.
+    """
+    "empty application revision".clone()
+
+primitive ZeroCheckpointInterval
+  """
+  MakeCheckpointConfig returns this error when the checkpoint frame interval is
+  zero.
+  """
+  fun string(): String iso^ =>
+    """
+    Return a human-readable description of this error.
+    """
+    "checkpoint interval must be positive".clone()
+
+type CheckpointConfigError is (EmptyRevision | ZeroCheckpointInterval)
+  """
+  Error that MakeCheckpointConfig returns when checkpoint configuration is
+  invalid.
+  """
+
+class val CheckpointConfig
+  """
+  Configuration for single-worker checkpointing and recovery. Create a
+  CheckpointConfig with MakeCheckpointConfig.
+
+  Give each application a nonempty revision. Change the revision when a
+  callback changes how it interprets input or updates state.
+
+  Fitzroy writes checkpoints as unencrypted mode 0600 files with an unkeyed
+  SHA-256 digest for corruption detection. The replay TCP connection runs
+  unencrypted. Use a trusted host and trusted network. The checkpoint
+  directory must already exist, must not be a symlink, and must grant
+  FileLookup, FileRead, FileWrite, FileCreate, FileRemove, FileRename,
+  FileStat, FileSync, and FileChmod.
+
+  Fitzroy saves a checkpoint after every every_frames completed input frames.
+  On each checkpoint, Fitzroy serializes all keyed state and syncs both the
+  checkpoint file and directory while input processing pauses. On a clean
+  stream end, Fitzroy saves a final checkpoint when completed frames remain
+  unsaved.
+  """
+  let _dir: files.FilePath
+  let _rev: String
+  let _interval: U64
+
+  new val _create(
+    directory': files.FilePath,
+    revision': String,
+    every_frames': U64)
+  =>
+    _dir = directory'
+    _rev = revision'
+    _interval = every_frames'
+
+  fun _directory(): files.FilePath => _dir
+  fun _revision(): String => _rev
+  fun _every_frames(): U64 => _interval
+
+primitive MakeCheckpointConfig
+  """
+  Construct a validated CheckpointConfig. MakeCheckpointConfig checks that
+  revision is nonempty and every_frames is positive. At launch,
+  Fitzroy.build_recoverable_application verifies that the directory exists, is
+  not a symlink, and grants the required file capabilities. It then acquires an
+  exclusive lock in that directory.
+  """
+  fun apply(
+    directory: files.FilePath,
+    revision: String,
+    every_frames: U64)
+    : (CheckpointConfig | CheckpointConfigError)
+  =>
+    """
+    Return a CheckpointConfig when revision is nonempty and every_frames is
+    positive, or a CheckpointConfigError otherwise.
+    """
+    if revision.size() == 0 then return EmptyRevision end
+    if every_frames == 0 then return ZeroCheckpointInterval end
+    CheckpointConfig._create(directory, revision, every_frames)

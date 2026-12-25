@@ -1,4 +1,4 @@
-class val KeyedPipeline[A: Any val]
+class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
   """
   A pipeline that needs a state computation for the selected key.
   """
@@ -15,14 +15,15 @@ class val KeyedPipeline[A: Any val]
     computation: StateComputation[A, B, S],
     max_keys: USize,
     state_codec: (StateCodec[S] | None) = None)
-    : Pipeline[B]
+    : Pipeline[B, R]
   =>
     """
     Add a stage with room for max_keys distinct keys. Zero prevents
     startup. At capacity, an existing key still works. A new key stops
     the run before the stage creates state for it. Supply state_codec
-    to encode and restore this stage's state for checkpoints. Fitzroy
-    does not call state_codec in runs without checkpoints.
+    to encode and restore this stage's state for checkpoints. Omitting
+    state_codec prevents startup in recoverable runs. Fitzroy does not
+    call state_codec in runs without checkpoints.
     """
-    Pipeline[B]._from(
+    Pipeline[B, R]._from(
       _name, _Via[A, B, S](_path, _key, computation, max_keys, state_codec))

@@ -54,3 +54,29 @@ argument not assignable to parameter
       keyed.to[String, _State](_Convert, 1, _MutatingStateCodec)
 type argument is outside its constraint
       let bad_state_codec: (f.StateCodec[U32] | None) = None
+can't lookup private methods from outside the module
+      f.CheckpointConfig._create(ckpt_dir, "v1", 1)
+argument not assignable to parameter
+        env, "Typed", replay_app, raw_ckpt)
+argument not assignable to parameter
+          env, "Typed", replay_pipe, checkpoint)
+argument not assignable to parameter
+          env, "Typed", plain_full, checkpoint)
+argument not assignable to parameter
+        f.Fitzroy.build_application(env, "Typed", replay_app)
+argument not assignable to parameter
+          env, "Typed", replay_app, f.WorkerConfig.listen("v1", 0))
+argument not assignable to parameter
+        f.Fitzroy.source[U32]("Input", replay_input)
+argument not assignable to parameter
+        f.Fitzroy.replay_source[U32]("Input", input)
+couldn't find 'framed' in 'ReplaySourceConfig'
+        f.ReplaySourceConfig[U32].framed(_Size, "127.0.0.1", 0, "s1")
+type argument is outside its constraint
+        f.ReplaySourceConfig[Array[U8]](_Mutable, "127.0.0.1", 0, "s1")
+type argument is outside its constraint
+        let bad_mode: (f.Application[String] | None) = None
+argument not assignable to parameter
+          f.Fitzroy.build_application(env, "Typed", any)
+argument not assignable to parameter
+          f.Fitzroy.build_recoverable_application(env, "Typed", any, checkpoint)

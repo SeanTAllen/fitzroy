@@ -23,8 +23,11 @@ class _Deadline
     end
 
   fun ref fired(token: net.TimerToken): Bool =>
+    fired_id(token.id)
+
+  fun ref fired_id(id: USize): Bool =>
     match _token
-    | let current: net.TimerToken if token == current =>
+    | let current: net.TimerToken if id == current.id =>
       _token = None
       true
     else
