@@ -2,7 +2,6 @@ use files = "files"
 
 use @pony_os_clear_errno[None]()
 use @pony_os_errno[I32]()
-use @memcpy[Pointer[U8]](dst: Pointer[U8] tag, src: Pointer[U8] tag, n: USize)
 use @ponyint_o_rdonly[I32]() if posix
 use @ponyint_o_rdwr[I32]() if posix
 use @ponyint_o_creat[I32]() if posix
@@ -373,14 +372,20 @@ primitive _FileLocks
 class _FileImageOutput is _ImageOutput
   let _fd: _OwnedFD
   let _caps: files.FileCaps val
+  let _writer: (_RawWriter | None)
   let _cap: USize = 65_536
   embed _buf: Array[U8] = Array[U8](65_536)
   var _failed: Bool = false
   var _closed: Bool = false
 
-  new create(fd: _OwnedFD, caps: files.FileCaps val) =>
+  new create(
+    fd: _OwnedFD,
+    caps: files.FileCaps val,
+    writer: (_RawWriter | None) = None)
+  =>
     _fd = fd
     _caps = caps
+    _writer = writer
 
   fun ref writev(data: Array[ByteSeq] val): Bool =>
     if _failed or _closed or (not _caps(files.FileWrite)) then
@@ -398,7 +403,7 @@ class _FileImageOutput is _ImageOutput
           else
             if (_buf.size() > 0) and (not _flush_buf()) then return false end
             if n >= _cap then
-              if not _write_bytes(chunk) then return false end
+              if not _write_seq(chunk) then return false end
             else
               _copy_into_buf(chunk)
             end
@@ -451,41 +456,58 @@ class _FileImageOutput is _ImageOutput
     end
 
   fun ref _copy_into_buf(chunk: ByteSeq) =>
-    let n = chunk.size()
     let cur = _buf.size()
-    let src =
-      match \exhaustive\ chunk
-      | let s: String => s.cpointer()
-      | let a: Array[U8] val => a.cpointer()
-      end
-    @memcpy(_buf.cpointer(cur), src, n)
-    _buf.undefined(cur + n)
+    match \exhaustive\ chunk
+    | let s: String => s.array().copy_to(_buf, 0, cur, s.size())
+    | let a: Array[U8] val => a.copy_to(_buf, 0, cur, a.size())
+    end
 
   fun ref _flush_buf(): Bool =>
-    let ok = _write_bytes(_buf)
+    let len = _buf.size()
+    if len == 0 then return true end
+    let n = _write_once(_buf.cpointer(), len)
+    if (n <= 0) or (n.usize() > len) then
+      _buf.clear()
+      _failed = true
+      return false
+    end
+    let wrote = n.usize()
+    if wrote == len then
+      _buf.clear()
+      return true
+    end
+    let full: Array[U8] val = _buf.clone()
     _buf.clear()
-    ok
+    _write_seq(full.trim(wrote))
 
-  fun ref _write_bytes(data: (String box | Array[U8] box)): Bool =>
-    var off: USize = 0
-    let len = data.size()
-    while off < len do
-      let rem = len - off
+  fun ref _write_seq(data: ByteSeq): Bool =>
+    var view = data
+    while view.size() > 0 do
+      let rem = view.size()
       let ptr =
-        match \exhaustive\ data
-        | let s: String box => s.cpointer(off)
-        | let a: Array[U8] box => a.cpointer(off)
+        match \exhaustive\ view
+        | let s: String => s.cpointer()
+        | let a: Array[U8] val => a.cpointer()
         end
       let n = _write_once(ptr, rem)
       if (n <= 0) or (n.usize() > rem) then
         _failed = true
         return false
       end
-      off = off + n.usize()
+      let wrote = n.usize()
+      if wrote == rem then return true end
+      view =
+        match \exhaustive\ view
+        | let s: String => s.trim(wrote)
+        | let a: Array[U8] val => a.trim(wrote)
+        end
     end
     true
 
-  fun _write_once(ptr: Pointer[U8] tag, count: USize): ISize =>
+  fun ref _write_once(ptr: Pointer[U8] tag, count: USize): ISize =>
+    match _writer
+    | let w: _RawWriter => return w(ptr, count)
+    end
     ifdef posix then
       let fd = _fd.fd()
       if fd < 0 then return -1 end
@@ -500,7 +522,8 @@ class _FileImageOutput is _ImageOutput
 class _FileImageInput is _ImageInput
   let _fd: _OwnedFD
   let _fill_size: USize = 65_536
-  embed _buf: Array[U8] = Array[U8](65_536)
+  let _empty: Array[U8] val = []
+  var _buf: Array[U8] val = []
   var _offset: USize = 0
   var _errno: files.FileErrNo = files.FileOK
   var _closed: Bool = false
@@ -519,11 +542,10 @@ class _FileImageInput is _ImageInput
       let avail = _buf.size() - _offset
       if len <= avail then
         let out = recover iso Array[U8](len) end
-        @memcpy(out.cpointer(), _buf.cpointer(_offset), len)
-        out.undefined(len)
+        out.copy_from(_buf, _offset, 0, len)
         _offset = _offset + len
         if _offset == _buf.size() then
-          _buf.clear()
+          _buf = _empty
           _offset = 0
         end
         return consume out
@@ -545,7 +567,8 @@ class _FileImageInput is _ImageInput
       out.undefined(got)
       return consume out
     end
-    let n = _read_once(_buf.cpointer(), _fill_size)
+    let fresh = recover iso Array[U8](_fill_size) end
+    let n = _read_once(fresh.cpointer(), _fill_size)
     if (n < 0) or (n.usize() > _fill_size) then
       _errno = files.FileError
       return recover iso Array[U8] end
@@ -555,51 +578,57 @@ class _FileImageInput is _ImageInput
       return recover iso Array[U8] end
     end
     let filled = n.usize()
-    _buf.undefined(filled)
+    fresh.undefined(filled)
+    let fresh_val: Array[U8] val = consume fresh
     let take = len.min(filled)
     let out = recover iso Array[U8](take) end
-    @memcpy(out.cpointer(), _buf.cpointer(), take)
-    out.undefined(take)
+    out.copy_from(fresh_val, 0, 0, take)
     if take == filled then
-      _buf.clear()
+      _buf = _empty
       _offset = 0
     else
+      _buf = fresh_val
       _offset = take
     end
     consume out
 
   fun ref _drain_and_read(len: USize, avail: USize): Array[U8] iso^ =>
     let out = recover iso Array[U8](len) end
-    @memcpy(out.cpointer(), _buf.cpointer(_offset), avail)
-    out.undefined(avail)
-    _buf.clear()
+    out.copy_from(_buf, _offset, 0, avail)
+    _buf = _empty
     _offset = 0
     let rem = len - avail
     if rem >= _fill_size then
-      let n = _read_once(out.cpointer(avail), rem)
+      let tail = recover iso Array[U8](rem) end
+      let n = _read_once(tail.cpointer(), rem)
       if (n < 0) or (n.usize() > rem) then
         _errno = files.FileError
         return recover iso Array[U8] end
       end
       if n == 0 then return consume out end
-      out.undefined(avail + n.usize())
+      let got = n.usize()
+      tail.undefined(got)
+      let tail_val: Array[U8] val = consume tail
+      out.copy_from(tail_val, 0, avail, got)
       return consume out
     end
-    let n = _read_once(_buf.cpointer(), _fill_size)
+    let fresh = recover iso Array[U8](_fill_size) end
+    let n = _read_once(fresh.cpointer(), _fill_size)
     if (n < 0) or (n.usize() > _fill_size) then
       _errno = files.FileError
       return recover iso Array[U8] end
     end
     if n == 0 then return consume out end
     let filled = n.usize()
-    _buf.undefined(filled)
+    fresh.undefined(filled)
+    let fresh_val: Array[U8] val = consume fresh
     let take = rem.min(filled)
-    @memcpy(out.cpointer(avail), _buf.cpointer(), take)
-    out.undefined(avail + take)
+    out.copy_from(fresh_val, 0, avail, take)
     if take == filled then
-      _buf.clear()
+      _buf = _empty
       _offset = 0
     else
+      _buf = fresh_val
       _offset = take
     end
     consume out
@@ -619,7 +648,7 @@ class _FileImageInput is _ImageInput
   fun ref dispose() =>
     if not _closed then
       _closed = true
-      _buf.clear()
+      _buf = _empty
       _offset = 0
       _fd.dispose()
     end

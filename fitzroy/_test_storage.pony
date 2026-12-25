@@ -3,6 +3,7 @@ use files = "files"
 use pt = "pony_test"
 
 use @mkfifo[I32](pathname: Pointer[U8] tag, mode: U32) if posix
+use @pipe[I32](fds: Pointer[I32] tag) if posix
 use @symlink[I32](target: Pointer[U8] tag, linkpath: Pointer[U8] tag) if posix
 use @unlink[I32](pathname: Pointer[U8] tag) if posix
 
@@ -283,6 +284,135 @@ class \nodoc\ iso _TestStorageRoundtrip is pt.UnitTest
     h.assert_true(sinp.errno() is files.FileEOF)
     sinp.dispose()
     short_path.remove()
+
+    ifdef posix then
+      _pipe_short_reads(h)?
+      _partial_writes(h, dir)?
+    end
+
+  fun _write_all_fd(fd: I32, data: String): ISize =>
+    ifdef posix then
+      var n: ISize = -1
+      repeat
+        n = @write(fd, data.cpointer(), data.size())
+      until (n >= 0) or (not _StorageUtil.is_eintr()) end
+      n
+    else -1
+    end
+
+  fun _pipe_short_reads(h: pt.TestHelper) ? =>
+    let asks: Array[USize] val = [100; 70_000]
+    for ask in asks.values() do
+      let fds = Array[I32].init(-1, 2)
+      ifdef posix then
+        if @pipe(fds.cpointer()) != 0 then
+          h.fail("pipe failed")
+          continue
+        end
+      end
+      let rfd = _OwnedFD._create(fds(0)?)
+      let wfd = _OwnedFD._create(fds(1)?)
+      let inp = _FileImageInput(rfd)
+      let head = "0123456789"
+      let tail = "ABCDEFGHIJ"
+      h.assert_eq[ISize](head.size().isize(), _write_all_fd(wfd.fd(), head))
+      let first = inp.read(3)
+      h.assert_true(inp.errno() is files.FileOK)
+      h.assert_eq[String]("012", String.from_array(consume first))
+      h.assert_eq[ISize](tail.size().isize(), _write_all_fd(wfd.fd(), tail))
+      wfd.dispose()
+      let combined = inp.read(ask)
+      h.assert_true(inp.errno() is files.FileOK)
+      h.assert_eq[String](
+        "3456789ABCDEFGHIJ", String.from_array(consume combined))
+      h.assert_eq[USize](0, inp.read(1).size())
+      h.assert_true(inp.errno() is files.FileEOF)
+      inp.dispose()
+    end
+
+  fun _partial_writes(h: pt.TestHelper, dir: files.FilePath) ? =>
+    // _flush_buf partial write -> completion, then second flush is a no-op.
+    let f1 = files.FilePath.from(dir, "partial-flush-ok", dir.caps)?
+    let fd1 = _OpenTestFD(f1, true, true) as _OwnedFD
+    let w1 = _ScriptedRawWriter(fd1, [5; 1; 7; 100])
+    let out1 = _FileImageOutput(fd1, f1.caps, w1)
+    let payload1 = "0123456789abcdefXYZ!"
+    h.assert_true(out1.writev([as ByteSeq: payload1]))
+    h.assert_true(out1.flush() is None)
+    h.assert_eq[USize](4, w1.calls)
+    h.assert_true(out1.flush() is None)
+    h.assert_eq[USize](4, w1.calls)
+    h.assert_true(out1.sync_and_close() is None)
+    out1.dispose()
+    h.assert_eq[String](payload1, String.from_array(_ReadAllBytes(f1)?))
+    f1.remove()
+
+    // _write_seq multi-step partial writes for large String (with NUL) and
+    // Array[U8] val chunks >= 65_536.
+    let big_str =
+      recover val
+        let s = String(70_000)
+        var i: USize = 0
+        while i < 70_000 do
+          s.push((i % 251).u8())
+          i = i + 1
+        end
+        s
+      end
+    let big_arr = _PatternBytes(70_000, 0x41)
+    let f2 = files.FilePath.from(dir, "partial-seq-ok", dir.caps)?
+    let fd2 = _OpenTestFD(f2, true, true) as _OwnedFD
+    let w2 =
+      _ScriptedRawWriter(
+        fd2, [10_000; 1; 25_000; 40_000; 15_000; 2; 30_000; 40_000])
+    let out2 = _FileImageOutput(fd2, f2.caps, w2)
+    h.assert_true(out2.writev([as ByteSeq: big_str; big_arr]))
+    h.assert_eq[USize](8, w2.calls)
+    h.assert_true(out2.sync_and_close() is None)
+    out2.dispose()
+    let got2 = _ReadAllBytes(f2)?
+    h.assert_eq[USize](140_000, got2.size())
+    h.assert_array_eq[U8](big_str.array(), got2.trim(0, 70_000))
+    h.assert_array_eq[U8](big_arr, got2.trim(70_000))
+    f2.remove()
+
+    // Partial write followed by error (0, -1, and -2 for > rem) in both
+    // _flush_buf and _write_seq.
+    let bad_returns: Array[ISize] val = [0; -1; -2]
+    for bad in bad_returns.values() do
+      let ff =
+        files.FilePath.from(dir, "partial-flush-err-" + bad.string(), dir.caps)?
+      let fdf = _OpenTestFD(ff, true, true) as _OwnedFD
+      let wf = _ScriptedRawWriter(fdf, [3; bad])
+      let outf = _FileImageOutput(fdf, ff.caps, wf)
+      try
+        h.assert_true(outf.writev([as ByteSeq: "0123456789"]))
+        h.assert_eq[String](
+          "checkpoint / storage / write failed", outf.flush() as String)
+        h.assert_false(outf.writev([as ByteSeq: "more"]))
+        h.assert_eq[String](
+          "checkpoint / storage / write failed", outf.flush() as String)
+      else error
+      then
+        outf.dispose()
+      end
+      ff.remove()
+
+      let fs =
+        files.FilePath.from(dir, "partial-seq-err-" + bad.string(), dir.caps)?
+      let fds_err = _OpenTestFD(fs, true, true) as _OwnedFD
+      let ws = _ScriptedRawWriter(fds_err, [10_000; bad])
+      let outs = _FileImageOutput(fds_err, fs.caps, ws)
+      try
+        h.assert_false(outs.writev([as ByteSeq: big_str]))
+        h.assert_eq[String](
+          "checkpoint / storage / write failed", outs.flush() as String)
+      else error
+      then
+        outs.dispose()
+      end
+      fs.remove()
+    end
 
   fun _large_entry_roundtrip(h: pt.TestHelper, dir: files.FilePath) ? =>
     let max_val = _PatternBytes(_Limits.bytes(), 0x2B)
@@ -1719,3 +1849,30 @@ class \nodoc\ _UnlinkPendingOps is _StoreOps
 
   fun ref after_rename(): (String | None) => None
   fun ref after_publish(): (String | None) => None
+
+class \nodoc\ _ScriptedRawWriter is _RawWriter
+  let _fd: _OwnedFD
+  let _limits: Array[ISize] val
+  var calls: USize = 0
+
+  new create(fd: _OwnedFD, limits: Array[ISize] val) =>
+    _fd = fd
+    _limits = limits
+
+  fun ref apply(ptr: Pointer[U8] tag, count: USize): ISize =>
+    let idx = calls
+    calls = calls + 1
+    let limit = try _limits(idx)? else count.isize() end
+    if limit == -2 then return (count + 1).isize() end
+    if limit <= 0 then return limit end
+    let take = count.min(limit.usize())
+    ifdef posix then
+      let fd = _fd.fd()
+      if fd < 0 then return -1 end
+      var n: ISize = -1
+      repeat
+        n = @write(fd, ptr, take)
+      until (n >= 0) or (not _StorageUtil.is_eintr()) end
+      n
+    else -1
+    end

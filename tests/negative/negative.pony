@@ -53,6 +53,7 @@ actor Main
 
 primitive _Size
   fun header_length(): USize => 1
+
   fun decode(data: Array[U8] val): U32 ? =>
     if (data.size() > 0) and (data(0)? == 255) then error end
     data.size().u32()

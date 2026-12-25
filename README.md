@@ -177,6 +177,6 @@ make test
 make test config=debug
 ```
 
-`make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. Both commands run tests sequentially. When tests overlap, a child process can keep another test’s socket open.
+`make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. `make test` and `make integration` run tests sequentially. When tests overlap, a child process can keep another test’s socket open.
 
-`make test` includes `make typecheck`. It compiles a valid application and checks the expected compiler errors from [invalid calls](tests/negative/main.pony).
+`make test` includes `make typecheck`. `make typecheck` compiles a valid application and checks the expected compiler errors from [invalid calls](tests/negative/negative.pony).

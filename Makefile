@@ -61,7 +61,7 @@ TYPE_ERRORS := $(BUILD_DIR)/type-errors.log
 typecheck: $(BUILD_DIR)/typed
 	@status=0; $(PONYC) --pass=expr tests/negative > $(TYPE_ERRORS) 2>&1 || status=$$?; \
 	if [ "$$status" != 255 ]; then cat $(TYPE_ERRORS); exit 1; fi
-	@sed -n '/^Error:$$/{n;s/^.*main\.pony:[0-9]*:[0-9]*: //p;n;p;}' $(TYPE_ERRORS) \
+	@sed -n '/^Error:$$/{n;s/^.*negative\.pony:[0-9]*:[0-9]*: //p;n;p;}' $(TYPE_ERRORS) \
 	  | diff -u tests/negative/expected.txt - || { cat $(TYPE_ERRORS); exit 1; }
 
 lint:
