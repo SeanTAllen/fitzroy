@@ -35,7 +35,8 @@ actor \nodoc\ _Worker
     startup_timeout: U64,
     run_timeout: U64,
     report: _Report,
-    stop_after_output: Bool = false)
+    stop_after_output: Bool = false,
+    dir: (files.FilePath | None) = None)
   =>
     _report = report
     _run_timeout = run_timeout
@@ -53,7 +54,7 @@ actor \nodoc\ _Worker
         _Capture(this, stop_after_output),
         path,
         args,
-        [])
+        [] where wdir = dir)
     match \exhaustive\ started
     | let child: proc.ProcessMonitor =>
       _child = child

@@ -16,7 +16,7 @@ Keeps a running total for each lowercase ASCII letter. Use this example to see h
 
 ## [word_count](word_count/)
 
-Splits each frame into words and counts each word across frames. Use `Pipeline.to` with a `StatelessComputation` to send several values from a single input to a keyed stage. Run the same program locally, split it across two processes with `WorkerConfig` or enable single-worker checkpointing and recovery with `Fitzroy.replay_source` and `Fitzroy.build_recoverable_application`. The worker codec for `WordTotal` reuses the word buffer, and `WordCounts` implements `StateCodec` for `WordState`.
+Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words and send them to a keyed counter. Run the same program locally, split it across two processes with `WorkerConfig` or run with checkpoints on one or two workers. Pass a `PeerConfig` to `Fitzroy.build_recoverable_application` to coordinate recovery across two workers. The worker codec for `WordTotal` reuses the word buffer, and `WordCounts` implements `StateCodec` for `WordState`.
 
 ## [replay_sender](replay_sender/)
 

@@ -1,0 +1,521 @@
+use files = "files"
+use net = "net"
+use proc = "process"
+use pt = "pony_test"
+use time = "time"
+
+primitive \nodoc\ _CoordLaunchTests
+  fun apply(test: pt.PonyTest) =>
+    let empty = _Round(0, 2, [], [], "")
+    let seed = _Round(0, 1, ["a"], [1], "a, 1\n")
+    let again = _Round(1, 1, ["a"], [2], "a, 2\n")
+    let first =
+      _Round(
+        0,
+        2,
+        ["A a"; ""; "b a"],
+        [2; 3],
+        "a, 1\na, 2\nb, 1\na, 3\n"
+        where pause' = 2)
+    let more = _Round(3, 1, ["a b"], [4], "a, 4\nb, 2\n" where pause' = 4)
+    let last = _Round(4, 1, [], [], "")
+    test(_TestPair("restart", [empty; first; more; last]))
+    let locks = _Round(0, 1, ["a"], [1], "a, 1\n" where fault' = "locks")
+    test(_TestPair("locks", [locks; again]))
+    let large =
+      _Round(0, 2, [_keys(); "!?"; "a"], [2; 3], _counts(1) + "a, 1\n")
+    let buffered =
+      _Round(
+        3,
+        4,
+        [_keys(); "b"; "c"; "d"; "a"],
+        [7; 8],
+        _counts(2) + "b, 1\nc, 1\nd, 1\na, 2\n")
+    test(_TestPair("buffered", [large; buffered]))
+    for fault in
+      ["mismatch"; "refused"; "peer-refused"; "bind"; "epoch"].values()
+    do
+      let setup = _Round(0, 1, [], [], "" where fault' = fault)
+      test(_TestPair(fault, [setup; seed]))
+    end
+    for fault in ["damage-source"; "damage-sink"].values() do
+      let damage = _Round(1, 1, [], [], "" where fault' = fault)
+      test(_TestPair(fault, [seed; damage]))
+    end
+    for fault in ["source-pending"; "sink-pending"; "sink-current"].values() do
+      let blocked = _Round(0, 1, ["a"], [], "a, 1\n" where fault' = fault)
+      // Only a failed promotion on the sink follows the commit point.
+      let retry = if fault == "sink-current" then again else seed end
+      test(_TestPair(fault, [blocked; retry]))
+    end
+    let lost = _Round(1, 1, [], [], "" where fault' = "unavailable")
+    test(_TestPair("unavailable", [seed; lost; again]))
+    let failed =
+      _Round(
+        0,
+        1,
+        ["a"; "x".repeat_str(257)],
+        [1],
+        "a, 1\n"
+        where pause' = 1, fault' = "iterator")
+    test(_TestPair("iterator", [failed; again]))
+
+  fun _keys(): String =>
+    let keys = recover iso String end
+    var i: USize = 0
+    while i < 65 do
+      keys.append("key" + i.string() + " ")
+      i = i + 1
+    end
+    consume keys
+
+  fun _counts(count: USize): String =>
+    let output = recover iso String end
+    var i: USize = 0
+    while i < 65 do
+      output.append("key" + i.string() + ", " + count.string() + "\n")
+      i = i + 1
+    end
+    consume output
+
+class \nodoc\ val _Round
+  let base: U64
+  let every: U64
+  let frames: Array[String] val
+  let acks: Array[U64] val
+  let output: String
+  let pause: U64
+  let fault: String
+
+  new val create(
+    base': U64,
+    every': U64,
+    frames': Array[String] val,
+    acks': Array[U64] val,
+    output': String,
+    pause': U64 = 0,
+    fault': String = "")
+  =>
+    base = base'
+    every = every'
+    frames = frames'
+    acks = acks'
+    output = output'
+    pause = pause'
+    fault = fault'
+
+  fun clean(): Bool => (fault == "") or (fault == "locks")
+
+  fun startup(): Bool =>
+    match fault
+    | "bind" | "mismatch" | "refused" | "damage-source" | "damage-sink"
+    | "peer-refused" | "epoch" => true
+    else false
+    end
+
+  fun error_for(listener: Bool): String =>
+    let lost = "peer / connection lost"
+    match fault
+    | "epoch" =>
+      if listener then "checkpoint / storage / invalid epoch.pending file"
+      else lost
+      end
+    | "bind" => "peer / listen failed"
+    | "peer-refused" => "peer / connection failed"
+    | "mismatch" => "peer / job mismatch"
+    | "refused" =>
+      if listener then "setup / sink connection failed" else lost end
+    | "damage-source" | "damage-sink" =>
+      "checkpoint / read / invalid checkpoint image"
+    | "source-pending" | "sink-pending" =>
+      if listener == (fault == "sink-pending") then
+        "checkpoint / storage / invalid pending file"
+      else lost
+      end
+    | "sink-current" =>
+      if listener then "checkpoint / storage / rename failed" else lost end
+    | "iterator" =>
+      if listener then "stage 1 / Split (256 bytes per word) / iterator failed"
+      else lost
+      end
+    | "unavailable" =>
+      if listener then lost else "input / sender cannot resume from 1" end
+    else ""
+    end
+
+class \nodoc\ iso _TestPair is pt.UnitTest
+  let _case: String
+  let _rounds: Array[_Round] val
+
+  new iso create(case': String, rounds: Array[_Round] val) =>
+    _case = case'
+    _rounds = rounds
+
+  fun name(): String => "integration/coord/" + _case
+
+  fun apply(h: pt.TestHelper) ? =>
+    let auth = files.FileAuth(h.env.root)
+    let source = _RecDir.make(auth, "fitz-coord-source-")?
+    let sink =
+      try _RecDir.make(auth, "fitz-coord-sink-")?
+      else
+        source.remove()
+        error
+      end
+    h.long_test(time.Nanos.from_seconds(45))
+    h.dispose_when_done(_PairRunner(h, source, sink, _rounds, _rounds(0)?))
+
+actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
+  let _h: pt.TestHelper
+  let _source: files.FilePath
+  let _sink: files.FilePath
+  let _rounds: Array[_Round] val
+  var _index: USize = 0
+  var _round: _Round
+  var _receiver: _MultiReceiver
+  var _port: U16 = 0
+  var _peer_port: U16 = 0
+  var _input: U16 = 0
+  var _listener: (proc.ProcessMonitor | None) = None
+  var _connector: (proc.ProcessMonitor | None) = None
+  var _contender: (proc.ProcessMonitor | None) = None
+  var _client: (_TestReplayClient | None) = None
+  var _resumed: Bool = false
+  var _client_done: Bool = false
+  var _sink_done: Bool = false
+  var _acks: USize = 0
+  var _sent: USize = 0
+  embed _output: String ref = String
+  var _obstruction: (files.FilePath | None) = None
+  var _saved_epoch: String = ""
+  var _stopping: Bool = false
+  var _finished: Bool = false
+
+  new create(
+    h: pt.TestHelper,
+    source: files.FilePath,
+    sink: files.FilePath,
+    rounds: Array[_Round] val,
+    first: _Round)
+  =>
+    _h = h
+    _source = source
+    _sink = sink
+    _rounds = rounds
+    _round = first
+    _receiver = _MultiReceiver(this, net.TCPListenAuth(h.env.root))
+
+  be sink_listened(port: U16) =>
+    if _stopping then return end
+    _port = port
+    if (_round.fault == "refused") or (_round.fault == "peer-refused") then
+      _receiver.verify_unused()
+      return
+    end
+    if _round.fault.at("damage-") then
+      try
+        _saved_epoch = _epoch()?
+        if not _CorruptDigest(_damaged_dir()) then error end
+      else
+        _fail("cannot damage checkpoint")
+        return
+      end
+    end
+    _launch(1)
+
+  fun _damaged_dir(): files.FilePath =>
+    if _round.fault == "damage-source" then _source else _sink end
+
+  fun _epoch(): String ? =>
+    let dir = _damaged_dir()
+    let f = files.File.open(files.FilePath.from(dir, "epoch", dir.caps)?)
+    try
+      if f.size() == 0 then error end
+      String.from_array(f.read(f.size()))
+    else error
+    then f.dispose()
+    end
+
+  fun ref _launch(id: USize) =>
+    let listener = (id == 1) or (id == 3)
+    let role = if listener then "listen" else "connect" end
+    let dir = if listener then _sink else _source end
+    let port =
+      if _round.fault == "bind" then _port
+      elseif listener then U16(0)
+      else _peer_port
+      end
+    let interval =
+      if (not listener) and (_round.fault == "mismatch") then "2"
+      else _round.every.string()
+      end
+    let args: Array[String] val =
+      [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
+        port.string() ]
+    let program =
+      if (_round.fault == "locks") and (id <= 2) then "tests"
+      else "word_count"
+      end
+    match \exhaustive\
+      _RecSpawn(_h.env, program, args, this, id where peer = listener)
+    | let p: proc.ProcessMonitor =>
+      match id
+      | 1 => _listener = p
+      | 2 => _connector = p
+      else _contender = p
+      end
+    | let err: proc.ProcessError => _fail("spawn failed " + err.string())
+    end
+
+  be proc_listening(id: USize, port: U16) =>
+    if _stopping then return end
+    if (id > 2) or (port == 0) then
+      _fail("unexpected listener")
+    elseif id == 1 then
+      _peer_port = port
+      if _round.fault == "epoch" then
+        try _block(_sink, "epoch.pending")?
+        else
+          _fail("cannot block listener epoch publication")
+          return
+        end
+      end
+      _launch(2)
+    elseif _round.startup() then
+      _fail("source opened before recovery")
+    else
+      _input = port
+      if _round.fault == "locks" then _launch(3) else _connect() end
+    end
+
+  fun ref _connect() =>
+    let auth = net.TCPConnectAuth(_h.env.root)
+    _client = _TestReplayClient(this, auth, _input, 2)
+
+  be client_resume(id: USize, pos: U64, stream_id: String) =>
+    if _stopping then return end
+    if _resumed or (pos != _round.base) or (stream_id != "ledger") then
+      _fail("unexpected RESUME " + pos.string() + " " + stream_id)
+      return
+    end
+    _resumed = true
+    try
+      match _round.fault
+      | "source-pending" => _block(_source, "pending")?
+      | "sink-pending" => _block(_sink, "pending")?
+      | "sink-current" => _block(_sink, "current")?
+      | "unavailable" =>
+        (_client as _TestReplayClient).send_msg(_RecMsg.unavailable(5))
+        return
+      end
+      _send()?
+    else _fail("cannot start replay")
+    end
+
+  fun ref _block(dir: files.FilePath, name: String) ? =>
+    let path = files.FilePath.from(dir, name, dir.caps)?
+    if path.exists() or (not path.mkdir()) then error end
+    _obstruction = path
+
+  fun ref _send() ? =>
+    let client = _client as _TestReplayClient
+    while _sent < _round.frames.size() do
+      let body = _round.frames(_sent)?
+      _sent = _sent + 1
+      let frame = _round.base + _sent.u64()
+      client.send_msg(_RecMsg.data(frame, body)?)
+      if frame == _round.pause then return end
+    end
+    if _round.clean() then
+      client.send_msg(_RecMsg.finish(_round.base + _sent.u64()))
+    end
+
+  be client_checkpointed(id: USize, pos: U64) =>
+    if _stopping then return end
+    try
+      if (not _resumed) or (_round.acks(_acks)? != pos) then error end
+      _acks = _acks + 1
+      if pos == _round.pause then _send()? end
+    else _fail("unexpected CHECKPOINTED " + pos.string())
+    end
+
+  be client_closed(id: USize) =>
+    if _stopping then return end
+    if (not _resumed) or (_acks != _round.acks.size()) then
+      _fail("replay closed before all expected replies")
+      return
+    end
+    _client_done = true
+    _advance()
+
+  be client_failed(id: USize, reason: String) => _fail(reason)
+  be sink_failed(reason: String) => _fail(reason)
+
+  be sink_received(id: USize, text: String) =>
+    if _stopping then return end
+    if (id != 1) or ((_output.size() + text.size()) > _round.output.size()) then
+      _fail("unexpected sink data " + text)
+      return
+    end
+    _output.append(text)
+
+  be sink_closed(id: USize) =>
+    if _stopping then return end
+    if (id != 1) or (_output != _round.output) or
+      (_round.startup() and (_round.fault != "epoch"))
+    then
+      _fail("unexpected output " + _output.clone())
+      return
+    end
+    _sink_done = true
+    _advance()
+
+  be sink_unused_ok() =>
+    if _stopping then return end
+    _sink_done = true
+    match _round.fault
+    | "refused" => _launch(1)
+    | "peer-refused" =>
+      _peer_port = _port
+      _launch(2)
+    else _advance()
+    end
+
+  be proc_done(
+    id: USize,
+    status: _Status,
+    out: String,
+    err: String,
+    overflow: Bool)
+  =>
+    match id
+    | 1 => _listener = None
+    | 2 => _connector = None
+    else _contender = None
+    end
+    if _stopping then
+      _finish(false)
+      return
+    end
+    if overflow or (not _expected(id, status, out, err)) then
+      _fail(
+        "child " + id.string() + " " + status.string() + " stdout " + out +
+          " stderr " + err)
+      return
+    end
+    match id
+    | 3 => _launch(4)
+    | 4 => _connect()
+    else _advance()
+    end
+
+  fun _expected(id: USize, status: _Status, out: String, err: String): Bool =>
+    let code =
+      match status
+      | let exit: proc.Exited => exit.exit_code()
+      else return false
+      end
+    if id > 2 then
+      return (code == 1) and (out == "") and
+        err.contains("checkpoint / storage / store locked")
+    end
+    let prefix: String =
+      if (id == 1) and (_peer_port != 0) then
+        "peer 127.0.0.1 " + _peer_port.string() + "\n"
+      elseif (id == 2) and (_input != 0) then
+        "listening 127.0.0.1 " + _input.string() + "\nready\n"
+      else ""
+      end
+    if _round.clean() then
+      let count = _round.base + _round.frames.size().u64()
+      (code == 0) and (err == "") and
+        (out == (prefix + "records " + count.string() + "\n"))
+    else
+      (code == 1) and (out == prefix) and
+        err.contains(_round.error_for(id == 1))
+    end
+
+  fun ref _advance() =>
+    if (_listener isnt None) or (_connector isnt None) or
+      (_contender isnt None)
+    then
+      return
+    end
+    if _round.startup() then
+      if (not _sink_done) and (_round.fault == "epoch") then return end
+      if not _sink_done then
+        _receiver.verify_unused()
+        return
+      end
+    elseif (not _client_done) or (not _sink_done) then
+      return
+    end
+    _receiver.shutdown()
+    try
+      match _obstruction = None
+      | let path: files.FilePath => if not path.remove() then error end
+      end
+      if _round.fault.at("damage-") and (_epoch()? != _saved_epoch) then
+        _fail("rejecting worker advanced its epoch")
+        return
+      end
+      if (_round.fault == "mismatch") or (_round.fault == "peer-refused") then
+        for dir in [_source; _sink].values() do
+          if files.FilePath.from(dir, "epoch", dir.caps)?.exists() then
+            _fail("failed handshake published an epoch")
+            return
+          end
+        end
+      end
+      _index = _index + 1
+      if _index == _rounds.size() then
+        _stopping = true
+        _finish(true)
+        return
+      end
+      _round = _rounds(_index)?
+      _peer_port = 0
+      _input = 0
+      _client = None
+      _resumed = false
+      _client_done = false
+      _sink_done = false
+      _acks = 0
+      _sent = 0
+      _output.clear()
+      _receiver = _MultiReceiver(this, net.TCPListenAuth(_h.env.root))
+    else _fail("failure checking directories between rounds")
+    end
+
+  fun ref _fail(reason: String) =>
+    if _stopping then return end
+    _h.fail("round " + (_index + 1).string() + " " + reason)
+    _stop()
+
+  fun ref _stop() =>
+    if _stopping then return end
+    _stopping = true
+    _receiver.shutdown()
+    match _client
+    | let client: _TestReplayClient => client.close_client()
+    end
+    for child in [_listener; _connector; _contender].values() do
+      match child
+      | let p: proc.ProcessMonitor => p.dispose()
+      end
+    end
+    _finish(false)
+
+  fun ref _finish(success: Bool) =>
+    if _finished or (_listener isnt None) or (_connector isnt None) or
+      (_contender isnt None)
+    then
+      return
+    end
+    _finished = true
+    let a = _source.remove()
+    let b = _sink.remove()
+    if not (a and b) then _h.fail("temporary directory cleanup failed") end
+    _h.complete(success and a and b)
+
+  be dispose() => _stop()

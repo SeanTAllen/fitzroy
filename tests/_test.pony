@@ -3,10 +3,16 @@ use files = "files"
 use pt = "pony_test"
 use proc = "process"
 use time = "time"
+use w = "../examples/word_count"
 
 actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
+      if (env.args.size() == 8) and (env.args(2)? == "checkpoint") then
+        let dir = files.FilePath(files.FileAuth(env.root), env.args(3)?)
+        w.Main(f.Main.make().observe_locks(env, dir))
+        return
+      end
       if env.args(1)? == "--fitzroy-storage-helper" then
         f.Main(env)
         return
@@ -92,7 +98,8 @@ actor \nodoc\ Main is pt.TestList
         where pause = 31))
     let words =
       "usage: word_count SINK_PORT " +
-        "[listen|connect PORT | checkpoint DIR EVERY_FRAMES STREAM_ID]\n"
+        "[listen|connect PORT | checkpoint DIR EVERY_FRAMES " +
+        "STREAM_ID [listen|connect PORT]]\n"
     let examples = ["passthrough"; "alphabet"; "short_frames"; "word_count"]
     for program in examples.values() do
       let usage: String val =
@@ -121,32 +128,32 @@ actor \nodoc\ Main is pt.TestList
         _TestStartup.with_args(
           "word_count",
           "ckpt-every-" + arg,
-          ["9001"; "checkpoint"; "/tmp"; arg; "s1"],
+          ["9001"; "checkpoint"; "."; arg; "s1"],
           words))
     end
     test(
       _TestStartup.with_args(
         "word_count",
         "ckpt-short",
-        ["9001"; "checkpoint"; "/tmp"; "10"],
+        ["9001"; "checkpoint"; "."; "10"],
         words))
     test(
       _TestStartup.with_args(
         "word_count",
         "ckpt-empty-id",
-        ["9001"; "checkpoint"; "/tmp"; "10"; ""],
+        ["9001"; "checkpoint"; "."; "10"; ""],
         words))
     test(
       _TestStartup.with_args(
         "word_count",
         "ckpt-extra",
-        ["9001"; "checkpoint"; "/tmp"; "10"; "s1"; "x"],
+        ["9001"; "checkpoint"; "."; "10"; "s1"; "x"],
         words))
     test(
       _TestStartup.with_args(
         "word_count",
         "ckpt-keyword",
-        ["9001"; "other"; "/tmp"; "10"; "s1"],
+        ["9001"; "other"; "."; "10"; "s1"],
         words))
     test(
       _TestStartup.with_args(
@@ -154,6 +161,13 @@ actor \nodoc\ Main is pt.TestList
         "ckpt-empty-dir",
         ["9001"; "checkpoint"; ""; "10"; "s1"],
         words))
+    _peer_cli(test, words)
+    test(
+      _TestStartup.with_args(
+        "typed",
+        "coord-no-codec",
+        ["coord-no-codec"; "1"; "."],
+        "Typed / Input / config / input / missing codec\n"))
     let sender_usage = "usage: replay_sender HOST PORT FILE STREAM_ID\n"
     test(
       _TestStartup.with_args("replay_sender", "missing", [], sender_usage))
@@ -217,6 +231,34 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageCrash("crash-after-publish", "restored 101 w0=22\n"))
     test(_TestStorageConcurrentLock)
     _RecoveryTests(test)
+    _CoordLaunchTests(test)
+
+  fun tag _peer_cli(test: pt.PonyTest, usage: String) =>
+    for role in ["listen"; "connect"].values() do
+      for port in ["080"; "65536"; "http"].values() do
+        test(
+          _TestStartup.with_args(
+            "word_count",
+            "ckpt-" + role + "-" + port,
+            ["1"; "checkpoint"; "."; "1"; "s"; role; port],
+            usage))
+      end
+    end
+    let bad: Array[(String, Array[String] val)] val =
+      [
+        ("zero", ["1"; "checkpoint"; "."; "1"; "s"; "connect"; "0"])
+        ("role", ["1"; "checkpoint"; "."; "1"; "s"; "other"; "1"])
+        ("missing", ["1"; "checkpoint"; "."; "1"; "s"; "listen"])
+        ("extra", ["1"; "checkpoint"; "."; "1"; "s"; "listen"; "0"; "x"])
+        ("dir", ["1"; "checkpoint"; ""; "1"; "s"; "listen"; "0"])
+        ("interval", ["1"; "checkpoint"; "."; "0"; "s"; "connect"; "1"])
+        ("stream", ["1"; "checkpoint"; "."; "1"; ""; "listen"; "0"])
+        ("mode", ["1"; "bad"; "."; "1"; "s"; "listen"; "0"])
+      ]
+    for (name', args) in bad.values() do
+      let label: String = "ckpt-peer-" + name'
+      test(_TestStartup.with_args("word_count", label, args, usage))
+    end
 
   fun tag _keyed(test: pt.PonyTest) =>
     let invalid = "Typed / Input / config / stage 1 / Sum / max_keys"

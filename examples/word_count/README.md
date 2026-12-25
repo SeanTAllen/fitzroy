@@ -68,6 +68,34 @@ The worker saves a checkpoint after every `1` completed frame (the fourth argume
 
 Checkpoints are unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. The replay connection uses plaintext TCP on loopback. Use a trusted host.
 
+## Recover with two workers
+
+Start the receiver again. Use a different private directory for each worker. In the second terminal, start the sink worker.
+
+```sh
+SINK_DIR=$(mktemp -d)
+build/release/word_count 9001 checkpoint "$SINK_DIR" 2 demo-stream listen 0
+```
+
+In the third terminal, replace `PEER_PORT` with the number from the `peer` line.
+
+```sh
+SOURCE_DIR=$(mktemp -d)
+build/release/word_count 9001 checkpoint "$SOURCE_DIR" 2 demo-stream connect PEER_PORT
+```
+
+Use the same sink port, checkpoint interval and stream ID in both commands. In the fourth terminal, replace `PORT` with the number from the source worker's `listening` line.
+
+```sh
+INPUT=$(mktemp)
+printf 'Blue,,blue\nRED\nblue\n' > "$INPUT"
+build/release/replay_sender 127.0.0.1 PORT "$INPUT" demo-stream
+```
+
+The receiver gets the three lines from the first example and then `blue, 3`. The workers checkpoint after frame two and again at the end of frame three. Both print `records 3` on success.
+
+Restart the receiver and both workers. Keep each directory with its original role. Use the new peer and input ports. Send the same file with the same stream ID. The source worker sends `RESUME(3, demo-stream)` for the three completed frames. The sender sends only `END(3)`. Both workers print `records 3` again. The receiver gets no more words.
+
 ## What counts as a word
 
 `Split` treats ASCII punctuation and whitespace as separators. It skips empty words and converts ASCII uppercase letters to lowercase. It preserves all other bytes, including NUL and bytes outside ASCII. A passage without ASCII separators forms one word. This rule does not implement Unicode word boundaries.
@@ -78,7 +106,7 @@ Each output contains the word bytes, a comma, a space, the decimal total and a l
 
 The worker accepts up to 1 MiB of text per frame, excluding the four-byte length header in plain mode or the MessagePack framing in checkpoint mode. Even with one-byte words and one-byte separators, a frame can produce at most 524,288 words.
 
-This example accepts up to 256 bytes per word and 1,000,000 distinct words per run. It copies each word into a compact string so one key cannot keep a whole frame in memory. The stage stores up to 256 MB of key bytes, plus the table, counters and allocation overhead.
+This example accepts up to 256 bytes per word and 1,000,000 distinct words, including words restored from a checkpoint. It copies each word into a compact string so one key cannot keep a whole frame in memory. The stage stores up to 256 MB of key bytes, plus the table, counters and allocation overhead.
 
 A word over the length limit, a new word beyond capacity or a count over the U64 maximum stops the run. The receiver can already have earlier results from the same frame.
 
@@ -90,4 +118,4 @@ The application registers `WordTotalWire` for `WordTotal`. Fitzroy supplies a co
 
 ## State codec
 
-The application attaches `WordCounts` to the keyed stage through the optional `state_codec` argument on `KeyedPipeline.to`. `WordCounts` encodes a read-only view of `WordState` as an eight-byte big-endian count and decodes exactly eight bytes into a fresh `WordState`. Recoverable runs call `WordCounts` to save and restore checkpoints. Plain local and two-worker runs do not call `WordCounts`.
+The application attaches `WordCounts` to the keyed stage through the optional `state_codec` argument on `KeyedPipeline.to`. `WordCounts` encodes a read-only view of `WordState` as an eight-byte big-endian count and decodes exactly eight bytes into a fresh `WordState`. Recoverable runs call `WordCounts` to save and restore checkpoints. Runs without checkpoints do not call `WordCounts`.
