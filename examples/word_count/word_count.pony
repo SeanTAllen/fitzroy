@@ -5,20 +5,63 @@ use buffered = "buffered"
 use f = "fitzroy"
 use files = "files"
 
+class val _PlainMode
+  let port: U16
+  let worker: (f.WorkerConfig | None)
+
+  new val create(port': U16, worker': (f.WorkerConfig | None)) =>
+    port = port'
+    worker = worker'
+
+class val _RecoverableMode
+  let port: U16
+  let checkpoint: f.CheckpointConfig
+  let stream_id: String
+
+  new val create(
+    port': U16,
+    checkpoint': f.CheckpointConfig,
+    stream_id': String)
+  =>
+    port = port'
+    checkpoint = checkpoint'
+    stream_id = stream_id'
+
+type _RunMode is (_PlainMode | _RecoverableMode)
+
 actor Main
   new create(env: Env) =>
+    match \exhaustive\ _parse(env)
+    | let mode: _PlainMode =>
+      let input = f.TCPSourceConfig[String].u32_be(_Decode, "127.0.0.1", 0)
+      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", mode.port)
+      let app =
+        _build[f.Plain](f.Fitzroy.source[String]("Input", input), output)
+      f.Fitzroy.build_application(env, "Word Count", app, mode.worker)
+    | let mode: _RecoverableMode =>
+      let input =
+        f.ReplaySourceConfig[String](_Decode, "127.0.0.1", 0, mode.stream_id)
+      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", mode.port)
+      let app =
+        _build[f.Replayable](
+          f.Fitzroy.replay_source[String]("Input", input), output)
+      f.Fitzroy.build_recoverable_application(
+        env, "Word Count", app, mode.checkpoint)
+    | None =>
+      env.err.print(
+        "usage: word_count SINK_PORT " +
+          "[listen|connect PORT | checkpoint DIR EVERY_FRAMES STREAM_ID]")
+      env.exitcode(1)
+    end
+
+  fun _parse(env: Env): (_RunMode | None) =>
     let revision = "word-count/1"
     try
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
-      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", port)
       match env.args.size()
-      | 2 =>
-        let input = f.TCPSourceConfig[String].u32_be(_Decode, "127.0.0.1", 0)
-        let app =
-          _build[f.Plain](f.Fitzroy.source[String]("Input", input), output)
-        f.Fitzroy.build_application(env, "Word Count", app)
+      | 2 => _PlainMode(port, None)
       | 4 =>
         let peer = env.args(3)?
         let number = peer.u16()?
@@ -30,10 +73,7 @@ actor Main
             f.WorkerConfig.connect(revision, number)
           else error
           end
-        let input = f.TCPSourceConfig[String].u32_be(_Decode, "127.0.0.1", 0)
-        let app =
-          _build[f.Plain](f.Fitzroy.source[String]("Input", input), output)
-        f.Fitzroy.build_application(env, "Word Count", app, worker)
+        _PlainMode(port, worker)
       | 6 =>
         if env.args(2)? != "checkpoint" then error end
         let dir_arg = env.args(3)?
@@ -49,20 +89,11 @@ actor Main
           | let cfg: f.CheckpointConfig => cfg
           | let _: f.CheckpointConfigError => error
           end
-        let input =
-          f.ReplaySourceConfig[String](_Decode, "127.0.0.1", 0, stream_id)
-        let app =
-          _build[f.Replayable](
-            f.Fitzroy.replay_source[String]("Input", input), output)
-        f.Fitzroy.build_recoverable_application(
-          env, "Word Count", app, checkpoint)
+        _RecoverableMode(port, checkpoint, stream_id)
       else error
       end
     else
-      env.err.print(
-        "usage: word_count SINK_PORT " +
-          "[listen|connect PORT | checkpoint DIR EVERY_FRAMES STREAM_ID]")
-      env.exitcode(1)
+      None
     end
 
   fun _build[R: f.SourceMode](
