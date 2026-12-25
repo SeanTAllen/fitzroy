@@ -10,12 +10,16 @@ type _ImageError is
   ( _ImageIOError | _ImageDigestError | _ImageInvalid | _ImageMismatch
     | _ImageOrderError )
 
-// FZCP, version, description length, description and number of
-// completed input frames.
-// One section per keyed stage follows in application order. The final
-// digest covers the header, section counts, lengths, keys and values.
+// FZCP, version, description length, description, and number of
+// completed input frames. One section per keyed stage follows in
+// application order. Images store keys and state unencrypted and end
+// with an unkeyed SHA-256 digest that detects corruption or truncation.
+// The digest does not authenticate against tampering. Protect
+// checkpoint storage against unauthorized writes.
 primitive _Image
   fun magic(): String => "FZCP\x01"
+  fun section_header_size(): USize => 8
+  fun entry_header_size(): USize => 8
 
   fun writer(
     output: _ImageOutput,

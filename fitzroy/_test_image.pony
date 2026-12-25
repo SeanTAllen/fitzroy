@@ -108,7 +108,8 @@ primitive \nodoc\ _ImageFixture
       match reader.section()
       | let problem: _ImageError => return problem
       end
-      match reader.entry()
+      (_, _, let err) = reader.entry()
+      match err
       | let problem: _ImageError => return problem
       end
     end
@@ -127,11 +128,13 @@ class \nodoc\ iso _TestImage is pt.UnitTest
       let r = _Image.reader(input, "v1", [1; 1]) as _ImageReader
       h.assert_eq[U64](101, r.position())
       h.assert_eq[U64](1, r.section() as U64)
-      (let key, let data) = r.entry() as (String, _Bytes)
+      (let key, let data, let e1) = r.entry()
+      h.assert_true(e1 is None)
       h.assert_eq[String]("\x00k", key)
       h.assert_array_eq[U8]("abc".array(), data)
       h.assert_eq[U64](1, r.section() as U64)
-      (let key2, let data2) = r.entry() as (String, _Bytes)
+      (let key2, let data2, let e2) = r.entry()
+      h.assert_true(e2 is None)
       h.assert_eq[String]("", key2)
       h.assert_eq[USize](0, data2.size())
       h.assert_true(r.finish() is None)
@@ -147,25 +150,32 @@ class \nodoc\ iso _TestImage is pt.UnitTest
         let right = value.trim(left.size()).array()
         let w = _Image.writer(out, "x", [2; 1], pos) as _ImageWriter
         check.assert_true(w.section(2) is None)
-        check.assert_true(w.entry(key, [left; ""; right]) is None)
+        (let n1, let w1) = w.entry(key, [left; ""; right])
+        check.assert_true(w1 is None)
+        check.assert_eq[USize](8 + key.size() + value.size(), n1)
         check.assert_is[ByteSeq](key, out.chunks(1)?)
         check.assert_is[ByteSeq](right, out.chunks(out.chunks.size() - 1)?)
-        check.assert_true(w.entry("b", [key]) is None)
+        (_, let w2) = w.entry("b", [key])
+        check.assert_true(w2 is None)
         check.assert_true(w.section(1) is None)
-        check.assert_true(w.entry(key, [value]) is None)
+        (_, let w3) = w.entry(key, [value])
+        check.assert_true(w3 is None)
         check.assert_true(w.finish() is None)
         let input = _ReadImage(out.data(), 1 + (n.usize() % 24))
         let r = _Image.reader(input, "x", [2; 1]) as _ImageReader
         check.assert_eq[U64](pos, r.position())
         check.assert_eq[U64](2, r.section() as U64)
-        (let k, let v) = r.entry() as (String, _Bytes)
+        (let k, let v, let r1) = r.entry()
+        check.assert_true(r1 is None)
         check.assert_eq[String](key, k)
         check.assert_array_eq[U8](value.array(), v)
-        (let k2, let v2) = r.entry() as (String, _Bytes)
+        (let k2, let v2, let r2) = r.entry()
+        check.assert_true(r2 is None)
         check.assert_eq[String]("b", k2)
         check.assert_array_eq[U8](key.array(), v2)
         check.assert_eq[U64](1, r.section() as U64)
-        (let k3, let v3) = r.entry() as (String, _Bytes)
+        (let k3, let v3, let r3) = r.entry()
+        check.assert_true(r3 is None)
         check.assert_eq[String](key, k3)
         check.assert_array_eq[U8](value.array(), v3)
         check.assert_true(r.finish() is None)
@@ -182,7 +192,9 @@ class \nodoc\ iso _TestImageLimits is pt.UnitTest
     let output = _CaptureImage
     let w = _Image.writer(output, "x", [1], U64.max_value()) as _ImageWriter
     h.assert_true(w.section(1) is None)
-    h.assert_true(w.entry(key, [value]) is None)
+    (let max_n, let max_e) = w.entry(key, [value])
+    h.assert_true(max_e is None)
+    h.assert_eq[USize](8 + max + max, max_n)
     h.assert_is[ByteSeq](key, output.chunks(1)?)
     h.assert_is[ByteSeq](value, output.chunks(2)?)
     h.assert_true(w.finish() is None)
@@ -190,7 +202,8 @@ class \nodoc\ iso _TestImageLimits is pt.UnitTest
     let r = _Image.reader(input, "x", [1]) as _ImageReader
     h.assert_eq[U64](U64.max_value(), r.position())
     h.assert_eq[U64](1, r.section() as U64)
-    (let k, let v) = r.entry() as (String, _Bytes)
+    (let k, let v, let re) = r.entry()
+    h.assert_true(re is None)
     h.assert_eq[String](key, k)
     h.assert_array_eq[U8](value.array(), v)
     h.assert_true(r.finish() is None)
@@ -212,12 +225,14 @@ class \nodoc\ iso _TestImageLimits is pt.UnitTest
     let capture = _CaptureImage
     let w = _Image.writer(capture, exact, [1], 1) as _ImageWriter
     h.assert_true(w.section(1) is None)
-    h.assert_true(w.entry("", chunks) is None)
+    (_, let we) = w.entry("", chunks)
+    h.assert_true(we is None)
     h.assert_true(w.finish() is None)
     let input = _ReadImage(capture.data())
     let r = _Image.reader(input, exact, [1]) as _ImageReader
     h.assert_eq[U64](1, r.section() as U64)
-    (_, let value) = r.entry() as (String, _Bytes)
+    (_, let value, let re) = r.entry()
+    h.assert_true(re is None)
     h.assert_eq[String]("v".repeat_str(64), String.from_array(value))
     h.assert_true(r.finish() is None)
     for description in [""; exact + "x"].values() do
@@ -233,7 +248,8 @@ class \nodoc\ iso _TestImageLimits is pt.UnitTest
     let output = _CaptureImage
     let w = _Image.writer(output, "x", [1], 1) as _ImageWriter
     h.assert_true(w.section(1) is None)
-    h.assert_true(w.entry(key, data) is _ImageInvalid)
+    (_, let err) = w.entry(key, data)
+    h.assert_true(err is _ImageInvalid)
     h.assert_true(w.finish() is _ImageInvalid)
     h.assert_eq[USize](2, output.writes)
 
@@ -334,7 +350,8 @@ class \nodoc\ iso _TestImageOrder is pt.UnitTest
     h.assert_true(done.section(0) is _ImageOrderError)
     h.assert_eq[USize](1, too_many.writes)
     let early = _Image.writer(_CaptureImage, "s", [1], 1) as _ImageWriter
-    h.assert_true(early.entry("", []) is _ImageOrderError)
+    (_, let early_err) = early.entry("", [])
+    h.assert_true(early_err is _ImageOrderError)
     h.assert_true(early.section(0) is _ImageOrderError)
     let short = _Image.writer(_CaptureImage, "s", [1], 1) as _ImageWriter
     h.assert_true(short.section(1) is None)
@@ -344,7 +361,8 @@ class \nodoc\ iso _TestImageOrder is pt.UnitTest
     h.assert_eq[U64](1, r.section() as U64)
     let reads = partial.reads
     h.assert_true(r.section() is _ImageOrderError)
-    h.assert_true(r.entry() is _ImageOrderError)
+    (_, _, let r_err) = r.entry()
+    h.assert_true(r_err is _ImageOrderError)
     h.assert_true(r.finish() is _ImageOrderError)
     h.assert_eq[USize](reads, partial.reads)
 

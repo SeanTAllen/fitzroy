@@ -1,33 +1,89 @@
 type _Action is (Array[ByteSeq] val | String | None)
 
+primitive _DriverBusy
+primitive _DriverStopped
+primitive _DriverPaused
+
+type _DriverPauseError is (_DriverBusy | _DriverStopped | _DriverPaused)
+
+class val _DriverPause
+  let position: U64
+
+  new val _create(position': U64) => position = position'
+
+class _CheckpointBinding
+  let spec: _CheckpointSpec
+  let slots: Array[_StateSlot]
+
+  new create(spec': _CheckpointSpec, slots': Array[_StateSlot]) =>
+    if slots'.size() != spec'.limits.size() then _Unreachable() end
+    var i: USize = 0
+    while i < slots'.size() do
+      try
+        if slots'(i)?.limit() != spec'.limits(i)? then _Unreachable() end
+      else
+        _Unreachable()
+      end
+      i = i + 1
+    end
+    spec = spec'
+    slots = slots'
+
 // Finish the innermost iterator before asking its parent for another
 // value. Each bound stage can occupy at most one slot on the stack.
 class _Driver
   let _head: _Step[Array[U8] val]
   embed _stack: Array[_Pending] = Array[_Pending]
-  var _records: U64 = 0
+  let _checkpoint: (_CheckpointBinding | None)
+  var _records: U64
+  var _completed: U64
   var _waiting: Bool = false
   var _stopped: Bool = false
+  var _sealed: Bool = false
+  var _pause: (_DriverPause | None) = None
 
-  new create(head: _Step[Array[U8] val]) => _head = head
+  new create(
+    head: _Step[Array[U8] val],
+    position: U64 = 0,
+    checkpoint: (_CheckpointBinding | None) = None)
+  =>
+    _head = head
+    _records = position
+    _completed = position
+    _checkpoint = checkpoint
 
   fun records(): U64 => _records
+  fun completed(): U64 => _completed
   fun pending(): Bool => _stack.size() > 0
-  fun blocked(): Bool => _waiting or _stopped
+  fun blocked(): Bool => _waiting or _stopped or (_pause isnt None)
+  fun idle(): Bool => (not blocked()) and (not pending())
+  fun paused(): Bool => (not _stopped) and (_pause isnt None)
+
+  fun is_paused(token: _DriverPause): Bool =>
+    (not _stopped) and (_pause is token)
 
   fun ref start(payload: Array[U8] val): _Action =>
     if blocked() or pending() then _Unreachable() end
+    _sealed = true
     try _records = _records +? 1
     else
+      _stopped = true
       return "input / record count overflow"
     end
-    _accept(_head(payload, _records))
+    let action = _accept(_head(payload, _records))
+    if (not _stopped) and (not _waiting) and (not pending()) then
+      _completed = _records
+    end
+    action
 
   fun ref resume(): _Action =>
     if blocked() then return None end
     try
       match \exhaustive\ _stack(_stack.size() - 1)?.pull()
-      | None => _stack.pop()?; None
+      | None =>
+        _stack.pop()?
+        if not pending() then _completed = _records end
+        None
       | let result: _Result => _accept(result)
       end
     else
@@ -52,10 +108,60 @@ class _Driver
   fun ref written(): Bool =>
     if (not _waiting) or _stopped then return false end
     _waiting = false
+    if not pending() then _completed = _records end
+    true
+
+  fun ref pause(): (_DriverPause | _DriverPauseError) =>
+    if _stopped then return _DriverStopped end
+    if _pause isnt None then return _DriverPaused end
+    if _waiting or pending() then return _DriverBusy end
+    _sealed = true
+    let token = _DriverPause._create(_completed)
+    _pause = token
+    token
+
+  fun ref unpause(token: _DriverPause): Bool =>
+    if _stopped or (_pause isnt token) then return false end
+    _pause = None
     true
 
   fun ref close(): (String | None) =>
     _stopped = true
+    _sealed = true
     if _waiting then "output / incomplete write"
     elseif pending() then "input / incomplete computation"
+    elseif _pause isnt None then "checkpoint / incomplete"
+    end
+
+  fun _checkpoint_binding(): (_CheckpointBinding box | None) => _checkpoint
+
+  fun ref _seal_restore() => _sealed = true
+
+  fun ref _load_slot(index: USize, key: String, data: _Bytes)
+    : (String | None)
+  =>
+    if _sealed or blocked() or pending() then
+      return "checkpoint / read / driver sealed"
+    end
+    match _checkpoint
+    | let binding: _CheckpointBinding =>
+      try
+        let slot = binding.slots(index)?
+        match \exhaustive\ slot.load(key, data)
+        | None => None
+        | let problem: _SlotLoadError => _CheckpointError.load(slot, problem)
+        end
+      else
+        _Unreachable()
+        "checkpoint / read / invalid stage index"
+      end
+    else
+      _Unreachable()
+      "checkpoint / read / missing checkpoint binding"
+    end
+
+  fun _slot_size(index: USize): USize ? =>
+    match _checkpoint
+    | let binding: _CheckpointBinding box => binding.slots(index)?.size()
+    else error
     end
