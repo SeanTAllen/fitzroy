@@ -5,35 +5,66 @@ interface ref _ImageInput
   fun ref read(len: USize): Array[U8] iso^
   fun errno(): files.FileErrNo
 
-// All entries and the position remain provisional until finish succeeds.
+// All entries, position, and v2 metadata remain provisional until finish
+// succeeds.
 class _ImageReader
   let _input: _ImageInput
   embed _cursor: _ImageCursor
   let _empty: _Bytes = []
+  var _meta: (_ImageMeta | None) = None
+  var _finished_digest: (_Bytes | None) = None
 
   new create(
     input: _ImageInput,
     limits: Array[USize] val,
-    digest: crypto.Digest)
+    digest': (crypto.Digest | None))
   =>
     _input = input
-    _cursor = _ImageCursor(limits, digest)
+    _cursor = _ImageCursor(limits, digest')
+
+  fun meta(): (_ImageMeta | None) => _meta
+  fun digest(): (_Bytes | None) => _finished_digest
+
+  fun ref _read_prefix(magic: String, description: String) ? =>
+    _cursor.header(description)?
+    if String.from_array(_take(magic.size())?) != magic then
+      _cursor.reject(_ImageInvalid)?
+    end
+    let size = _length(_take(4)?, 0)?
+    if (size == 0) or (size > _Limits.description()) then
+      _cursor.reject(_ImageInvalid)?
+    end
+    if String.from_array(_take(size)?) != description then
+      _cursor.reject(_ImageMismatch)?
+    end
 
   fun ref header(description: String): (_ImageError | None) =>
     try
-      _cursor.header(description)?
-      let magic = _Image.magic()
-      if String.from_array(_take(magic.size())?) != magic then
-        _cursor.reject(_ImageInvalid)?
-      end
-      let size = _length(_take(4)?, 0)?
-      if (size == 0) or (size > _Limits.description()) then
-        _cursor.reject(_ImageInvalid)?
-      end
-      if String.from_array(_take(size)?) != description then
-        _cursor.reject(_ImageMismatch)?
-      end
+      _read_prefix(_Image.magic(), description)?
       _cursor.start(_count()?)
+    else _cursor.failure()
+    end
+
+  fun ref header_v2(description: String, role: _CoordRole)
+    : (_ImageError | None)
+  =>
+    try
+      _read_prefix(_Image.magic_v2(), description)?
+      let trailer = _take(57)?
+      let pos = _u64(trailer, 0)?
+      let cp_id = _u64(trailer, 8)?
+      let commit_epoch = _u64(trailer, 16)?
+      let role_byte = trailer(24)?
+      let peer_digest = trailer.trim(25, 57)
+      if role_byte != _CoordRoleByte(role) then
+        _cursor.reject(_ImageInvalid)?
+      end
+      let parsed = _ImageMeta(cp_id, pos, commit_epoch, peer_digest)
+      if not parsed.valid_for(role) then
+        _cursor.reject(_ImageInvalid)?
+      end
+      _meta = parsed
+      _cursor.start(pos)
     else _cursor.failure()
     end
 
@@ -68,9 +99,8 @@ class _ImageReader
 
   fun ref finish(): (_ImageError | None) =>
     try
-      let digest = _cursor.finish()?
-      if String.from_array(_read(digest.size())?) != String.from_array(digest)
-      then
+      let computed = _cursor.finish()?
+      if not _DigestBytes.equal(_read(computed.size())?, computed) then
         _cursor.reject(_ImageInvalid)?
       end
       let extra = _input.read(1)
@@ -82,6 +112,8 @@ class _ImageReader
         _cursor.reject(_ImageInvalid)?
       else _cursor.reject(_ImageIOError)?
       end
+      _finished_digest = computed
+      None
     else _cursor.failure()
     end
 
@@ -89,9 +121,12 @@ class _ImageReader
     let raw = bytes.read_u32(offset)?
     (ifdef littleendian then raw.bswap() else raw end).usize()
 
-  fun ref _count(): U64 ? =>
-    let raw = _take(8)?.read_u64(0)?
+  fun _u64(bytes: _Bytes, offset: USize): U64 ? =>
+    let raw = bytes.read_u64(offset)?
     ifdef littleendian then raw.bswap() else raw end
+
+  fun ref _count(): U64 ? =>
+    _u64(_take(8)?, 0)?
 
   fun ref _take(size: USize): _Bytes ? =>
     let bytes = _read(size)?

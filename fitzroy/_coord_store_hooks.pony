@@ -1,0 +1,10 @@
+interface ref _CoordStoreHooks
+  fun ref after_write(): (String | None)
+  fun ref after_sync(): (String | None)
+  fun ref after_rename(): (String | None)
+  fun ref after_publish(): (String | None)
+  fun ref after_epoch_write(): (String | None)
+  fun ref before_rollforward_rename(): (String | None)
+  fun ref after_rollforward_rename(): (String | None)
+  fun ref after_commit_rename(): (String | None)
+  fun ref after_discard_prepared(): (String | None)

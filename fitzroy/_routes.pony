@@ -30,8 +30,22 @@ class val _Routes
   fun val sender(index: USize): _Driver ? =>
     _Driver(_launch.before(_Cut(this, index)?)?)
 
-  fun val receiver(index: USize): _Inbound ? =>
-    _launch.after(_Cut(this, index)?)?
+  fun val before(
+    index: USize,
+    slots: (Array[_StateSlot] | None) = None,
+    epoch: (U64 | None) = None)
+    : _Head ?
+  =>
+    _launch.before(_Cut(this, index)?, slots, epoch)?
+
+  fun val receiver(
+    index: USize,
+    slots: (Array[_StateSlot] | None) = None,
+    base_frame: U64 = 0,
+    expected_epoch: (U64 | None) = None)
+    : _Inbound ?
+  =>
+    _launch.after(_Cut(this, index)?, slots, base_frame, expected_epoch)?
 
 class val _Cut
   let edge: _Edge
