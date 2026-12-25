@@ -1,0 +1,1148 @@
+use files = "files"
+
+use @pony_os_clear_errno[None]()
+use @pony_os_errno[I32]()
+use @memcpy[Pointer[U8]](dst: Pointer[U8] tag, src: Pointer[U8] tag, n: USize)
+use @ponyint_o_rdonly[I32]() if posix
+use @ponyint_o_rdwr[I32]() if posix
+use @ponyint_o_creat[I32]() if posix
+use @ponyint_o_directory[I32]() if posix
+use @ponyint_o_cloexec[I32]() if posix
+use @open[I32](pathname: Pointer[U8] tag, flags: I32, ...) if posix
+use @openat[I32](fd: I32, path: Pointer[U8] tag, flags: I32, ...) if posix
+use @renameat[I32](
+  fd: I32, from: Pointer[U8] tag, tofd: I32, to: Pointer[U8] tag) if posix
+use @unlinkat[I32](fd: I32, target: Pointer[U8] tag, flags: I32) if posix
+use @read[ISize](fd: I32, buf: Pointer[U8] tag, count: USize) if posix
+use @write[ISize](fd: I32, buf: Pointer[U8] tag, count: USize) if posix
+use @fsync[I32](fd: I32) if posix
+use @flock[I32](fd: I32, operation: I32) if posix
+use @fchmod[I32](fd: I32, mode: U32) if posix
+use @close[I32](fd: I32) if posix
+
+primitive _StoreLocked
+primitive _NoCheckpoint
+primitive _StatMissing
+primitive _StatError
+
+class _OwnedFD
+  var _fd: I32
+
+  new _create(fd': I32) =>
+    _fd = fd'
+
+  fun fd(): I32 => _fd
+
+  fun ref close_checked(): Bool =>
+    ifdef posix then
+      if _fd == -1 then return false end
+      let raw = _fd
+      _fd = -1
+      @close(raw) == 0
+    else false
+    end
+
+  fun ref dispose() =>
+    ifdef posix then
+      if _fd != -1 then
+        let raw = _fd
+        _fd = -1
+        @close(raw)
+      end
+    end
+
+  fun _final() =>
+    ifdef posix then
+      if _fd != -1 then @close(_fd) end
+    end
+
+primitive _StorageUtil
+  fun is_regular(info: files.FileInfo box): Bool =>
+    info.file and (not info.symlink)
+
+  fun same_inode(a: files.FileInfo box, b: files.FileInfo box): Bool =>
+    (a.device == b.device) and (a.inode == b.inode)
+
+  fun is_enoent(): Bool =>
+    @pony_os_errno() == 2
+
+  fun is_eintr(): Bool =>
+    @pony_os_errno() == 4
+
+  fun private_mode(): U32 =>
+    0x180
+
+  fun stat_at(
+    dir: files.Directory box,
+    name: String)
+    : (files.FileInfo | _StatMissing | _StatError)
+  =>
+    @pony_os_clear_errno()
+    try dir.infoat(name)?
+    else
+      if is_enoent() then _StatMissing else _StatError end
+    end
+
+  fun has_caps(caps: files.FileCaps box): Bool =>
+    caps(files.FileLookup) and
+      caps(files.FileRead) and
+      caps(files.FileWrite) and
+      caps(files.FileCreate) and
+      caps(files.FileRemove) and
+      caps(files.FileRename) and
+      caps(files.FileStat) and
+      caps(files.FileSync) and
+      caps(files.FileChmod)
+
+  fun o_nofollow(): I32 =>
+    ifdef linux then
+      ifdef x86 then I32(0x20000)
+      elseif arm then I32(0x8000)
+      else compile_error "unsupported linux architecture for O_NOFOLLOW"
+      end
+    elseif bsd or osx then
+      I32(0x0100)
+    else
+      I32(0)
+    end
+
+  fun o_excl(): I32 =>
+    ifdef linux then I32(0x80)
+    elseif bsd or osx then I32(0x0800)
+    else I32(0)
+    end
+
+  fun o_nonblock(): I32 =>
+    ifdef linux then I32(0x800)
+    elseif bsd or osx then I32(0x0004)
+    else I32(0)
+    end
+
+  fun is_symlink_errno(err: I32): Bool =>
+    ifdef linux then
+      err == 40 // ELOOP
+    elseif bsd or osx then
+      // ELOOP (62) on BSD and macOS; FreeBSD and DragonFlyBSD also return
+      // EMLINK (31).
+      (err == 62) or (err == 31)
+    else
+      false
+    end
+
+  fun ewouldblock(): I32 =>
+    ifdef linux then I32(11)
+    elseif bsd or osx then I32(35)
+    else I32(0)
+    end
+
+  fun fchmod_private(fd: I32): Bool =>
+    ifdef posix then
+      var r: I32 = -1
+      repeat
+        r = @fchmod(fd, private_mode())
+      until (r == 0) or (not is_eintr()) end
+      r == 0
+    else false
+    end
+
+  fun open_dir_fd(path: files.FilePath): (_OwnedFD | String) =>
+    if (not path.caps(files.FileLookup)) or (not path.caps(files.FileRead)) then
+      return "checkpoint / storage / missing file capabilities"
+    end
+    ifdef posix then
+      let flags =
+        @ponyint_o_rdonly() or @ponyint_o_directory() or
+          @ponyint_o_cloexec() or o_nofollow()
+      var fd: I32 = -1
+      repeat
+        fd = @open(path.path.cstring(), flags)
+      until (fd >= 0) or (not is_eintr()) end
+      if fd < 0 then
+        return "checkpoint / storage / invalid checkpoint directory"
+      end
+      _OwnedFD._create(fd)
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+  fun sync_fd(
+    handle: _OwnedFD box,
+    caps: files.FileCaps box,
+    err_msg: String)
+    : (String | None)
+  =>
+    ifdef posix then
+      let fd = handle.fd()
+      if (not caps(files.FileSync)) or (fd < 0) then
+        return err_msg
+      end
+      var r: I32 = -1
+      repeat
+        r = @fsync(fd)
+      until (r == 0) or (not is_eintr()) end
+      if r != 0 then return err_msg end
+      None
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+  fun sync_directory(
+    dir_fd: _OwnedFD box,
+    caps: files.FileCaps box)
+    : (String | None)
+  =>
+    sync_fd(dir_fd, caps, "checkpoint / storage / directory sync failed")
+
+  fun remove_regular(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box,
+    name: String)
+    : (Bool | String)
+  =>
+    let caps = dir.path.caps
+    if (not caps(files.FileLookup)) or (not caps(files.FileStat)) or
+      (not caps(files.FileRemove)) or (dir_fd.fd() < 0)
+    then
+      return "checkpoint / storage / remove failed"
+    end
+    match \exhaustive\ stat_at(dir, name)
+    | let info: files.FileInfo =>
+      if not is_regular(info) then
+        return "checkpoint / storage / invalid " + name + " file"
+      end
+    | _StatMissing => return false
+    | _StatError => return "checkpoint / storage / stat failed"
+    end
+    ifdef posix then
+      if @unlinkat(dir_fd.fd(), name.cstring(), I32(0)) != 0 then
+        if is_enoent() then return false end
+        return "checkpoint / storage / remove failed"
+      end
+      true
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+  fun open_private_create(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box,
+    name: String)
+    : (_OwnedFD | String)
+  =>
+    if (not has_caps(dir.path.caps)) or (dir_fd.fd() < 0) then
+      return "checkpoint / storage / missing file capabilities"
+    end
+    ifdef posix then
+      let flags =
+        @ponyint_o_rdwr() or @ponyint_o_creat() or o_excl() or
+          @ponyint_o_cloexec() or o_nofollow()
+      var fd: I32 = -1
+      repeat
+        fd = @openat(dir_fd.fd(), name.cstring(), flags, private_mode())
+      until (fd >= 0) or (not is_eintr()) end
+      if fd < 0 then
+        return "checkpoint / storage / create failed"
+      end
+      if not fchmod_private(fd) then
+        @close(fd)
+        @unlinkat(dir_fd.fd(), name.cstring(), I32(0))
+        return "checkpoint / storage / mode failed"
+      end
+      _OwnedFD._create(fd)
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+  fun open_readonly(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box,
+    name: String)
+    : (_OwnedFD | String)
+  =>
+    let caps = dir.path.caps
+    if (not caps(files.FileLookup)) or (not caps(files.FileRead)) or
+      (dir_fd.fd() < 0)
+    then
+      return "checkpoint / storage / missing file capabilities"
+    end
+    ifdef posix then
+      let flags =
+        @ponyint_o_rdonly() or @ponyint_o_cloexec() or o_nofollow() or
+          o_nonblock()
+      var fd: I32 = -1
+      repeat
+        fd = @openat(dir_fd.fd(), name.cstring(), flags)
+      until (fd >= 0) or (not is_eintr()) end
+      if fd < 0 then
+        if is_symlink_errno(@pony_os_errno()) then
+          return "checkpoint / storage / invalid checkpoint file"
+        end
+        return "checkpoint / storage / open failed"
+      end
+      _OwnedFD._create(fd)
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+  fun rename_at(
+    dir_fd: _OwnedFD box,
+    caps: files.FileCaps box,
+    from: String,
+    to: String)
+    : (String | None)
+  =>
+    if (not caps(files.FileLookup)) or (not caps(files.FileRename)) or
+      (not caps(files.FileCreate)) or (dir_fd.fd() < 0)
+    then
+      return "checkpoint / storage / rename failed"
+    end
+    ifdef posix then
+      if @renameat(dir_fd.fd(), from.cstring(), dir_fd.fd(), to.cstring()) != 0
+      then
+        return "checkpoint / storage / rename failed"
+      end
+      None
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+primitive _FileLocks
+  fun acquire(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box)
+    : (_OwnedFD | _StoreLocked | String)
+  =>
+    if (not _StorageUtil.has_caps(dir.path.caps)) or (dir_fd.fd() < 0) then
+      return "checkpoint / storage / missing file capabilities"
+    end
+    ifdef posix then
+      match \exhaustive\ _StorageUtil.stat_at(dir, "lock")
+      | let existing: files.FileInfo =>
+        if not _StorageUtil.is_regular(existing) then
+          return "checkpoint / storage / invalid lock file"
+        end
+      | _StatMissing => None
+      | _StatError => return "checkpoint / storage / lock stat failed"
+      end
+      let flags =
+        @ponyint_o_rdwr() or @ponyint_o_creat() or @ponyint_o_cloexec() or
+          _StorageUtil.o_nofollow() or _StorageUtil.o_nonblock()
+      var fd: I32 = -1
+      repeat
+        fd =
+          @openat(
+            dir_fd.fd(), "lock".cstring(), flags, _StorageUtil.private_mode())
+      until (fd >= 0) or (not _StorageUtil.is_eintr()) end
+      if fd < 0 then
+        if _StorageUtil.is_symlink_errno(@pony_os_errno()) then
+          return "checkpoint / storage / invalid lock file"
+        end
+        return "checkpoint / storage / lock open failed"
+      end
+      // LOCK_EX (2) | LOCK_NB (4) = 6 on Linux, BSD, and macOS.
+      var locked: I32 = -1
+      repeat
+        locked = @flock(fd, I32(6))
+      until (locked == 0) or (not _StorageUtil.is_eintr()) end
+      if locked != 0 then
+        let err = @pony_os_errno()
+        @close(fd)
+        if err == _StorageUtil.ewouldblock() then return _StoreLocked end
+        return "checkpoint / storage / lock failed"
+      end
+      match \exhaustive\ _StorageUtil.stat_at(dir, "lock")
+      | let info: files.FileInfo =>
+        if not _StorageUtil.is_regular(info) then
+          @close(fd)
+          return "checkpoint / storage / invalid lock file"
+        end
+      | _StatMissing | _StatError =>
+        @close(fd)
+        return "checkpoint / storage / lock stat failed"
+      end
+      // Run after locking so a contending open does not change the mode.
+      if not _StorageUtil.fchmod_private(fd) then
+        @close(fd)
+        return "checkpoint / storage / lock mode failed"
+      end
+      _OwnedFD._create(fd)
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+class _FileImageOutput is _ImageOutput
+  let _fd: _OwnedFD
+  let _caps: files.FileCaps val
+  let _cap: USize = 65_536
+  embed _buf: Array[U8] = Array[U8](65_536)
+  var _failed: Bool = false
+  var _closed: Bool = false
+
+  new create(fd: _OwnedFD, caps: files.FileCaps val) =>
+    _fd = fd
+    _caps = caps
+
+  fun ref writev(data: Array[ByteSeq] val): Bool =>
+    if _failed or _closed or (not _caps(files.FileWrite)) then
+      _failed = true
+      return false
+    end
+    var i: USize = 0
+    while i < data.size() do
+      try
+        let chunk = data(i)?
+        let n = chunk.size()
+        if n > 0 then
+          if n <= (_cap - _buf.size()) then
+            _copy_into_buf(chunk)
+          else
+            if (_buf.size() > 0) and (not _flush_buf()) then return false end
+            if n >= _cap then
+              if not _write_bytes(chunk) then return false end
+            else
+              _copy_into_buf(chunk)
+            end
+          end
+        end
+      else
+        _Unreachable()
+      end
+      i = i + 1
+    end
+    true
+
+  fun ref flush(): (String | None) =>
+    if _failed or _closed then
+      return "checkpoint / storage / write failed"
+    end
+    if (_buf.size() > 0) and (not _flush_buf()) then
+      return "checkpoint / storage / write failed"
+    end
+    None
+
+  fun ref sync_and_close(): (String | None) =>
+    if _failed or _closed then
+      return "checkpoint / storage / sync failed"
+    end
+    if (_buf.size() > 0) and (not _flush_buf()) then
+      dispose()
+      return "checkpoint / storage / write failed"
+    end
+    match
+      _StorageUtil.sync_fd(_fd, _caps, "checkpoint / storage / sync failed")
+    | let err: String =>
+      _failed = true
+      dispose()
+      return err
+    end
+    _closed = true
+    _buf.clear()
+    if not _fd.close_checked() then
+      _failed = true
+      return "checkpoint / storage / close failed"
+    end
+    None
+
+  fun ref dispose() =>
+    if not _closed then
+      _closed = true
+      _buf.clear()
+      _fd.dispose()
+    end
+
+  fun ref _copy_into_buf(chunk: ByteSeq) =>
+    let n = chunk.size()
+    let cur = _buf.size()
+    let src =
+      match \exhaustive\ chunk
+      | let s: String => s.cpointer()
+      | let a: Array[U8] val => a.cpointer()
+      end
+    @memcpy(_buf.cpointer(cur), src, n)
+    _buf.undefined(cur + n)
+
+  fun ref _flush_buf(): Bool =>
+    let ok = _write_bytes(_buf)
+    _buf.clear()
+    ok
+
+  fun ref _write_bytes(data: (String box | Array[U8] box)): Bool =>
+    var off: USize = 0
+    let len = data.size()
+    while off < len do
+      let rem = len - off
+      let ptr =
+        match \exhaustive\ data
+        | let s: String box => s.cpointer(off)
+        | let a: Array[U8] box => a.cpointer(off)
+        end
+      let n = _write_once(ptr, rem)
+      if (n <= 0) or (n.usize() > rem) then
+        _failed = true
+        return false
+      end
+      off = off + n.usize()
+    end
+    true
+
+  fun _write_once(ptr: Pointer[U8] tag, count: USize): ISize =>
+    ifdef posix then
+      let fd = _fd.fd()
+      if fd < 0 then return -1 end
+      var n: ISize = -1
+      repeat
+        n = @write(fd, ptr, count)
+      until (n >= 0) or (not _StorageUtil.is_eintr()) end
+      n
+    else -1
+    end
+
+class _FileImageInput is _ImageInput
+  let _fd: _OwnedFD
+  let _fill_size: USize = 65_536
+  embed _buf: Array[U8] = Array[U8](65_536)
+  var _offset: USize = 0
+  var _errno: files.FileErrNo = files.FileOK
+  var _closed: Bool = false
+
+  new create(fd: _OwnedFD) =>
+    _fd = fd
+
+  fun errno(): files.FileErrNo => _errno
+
+  fun ref read(len: USize): Array[U8] iso^ =>
+    if _closed or (len == 0) or (_errno isnt files.FileOK) then
+      if _errno is files.FileOK then _errno = files.FileError end
+      return recover iso Array[U8] end
+    end
+    if _offset < _buf.size() then
+      let avail = _buf.size() - _offset
+      if len <= avail then
+        let out = recover iso Array[U8](len) end
+        @memcpy(out.cpointer(), _buf.cpointer(_offset), len)
+        out.undefined(len)
+        _offset = _offset + len
+        if _offset == _buf.size() then
+          _buf.clear()
+          _offset = 0
+        end
+        return consume out
+      end
+      return _drain_and_read(len, avail)
+    end
+    if len >= _fill_size then
+      let out = recover iso Array[U8](len) end
+      let n = _read_once(out.cpointer(), len)
+      if (n < 0) or (n.usize() > len) then
+        _errno = files.FileError
+        return recover iso Array[U8] end
+      end
+      if n == 0 then
+        _errno = files.FileEOF
+        return recover iso Array[U8] end
+      end
+      let got = n.usize()
+      out.undefined(got)
+      return consume out
+    end
+    let n = _read_once(_buf.cpointer(), _fill_size)
+    if (n < 0) or (n.usize() > _fill_size) then
+      _errno = files.FileError
+      return recover iso Array[U8] end
+    end
+    if n == 0 then
+      _errno = files.FileEOF
+      return recover iso Array[U8] end
+    end
+    let filled = n.usize()
+    _buf.undefined(filled)
+    let take = len.min(filled)
+    let out = recover iso Array[U8](take) end
+    @memcpy(out.cpointer(), _buf.cpointer(), take)
+    out.undefined(take)
+    if take == filled then
+      _buf.clear()
+      _offset = 0
+    else
+      _offset = take
+    end
+    consume out
+
+  fun ref _drain_and_read(len: USize, avail: USize): Array[U8] iso^ =>
+    let out = recover iso Array[U8](len) end
+    @memcpy(out.cpointer(), _buf.cpointer(_offset), avail)
+    out.undefined(avail)
+    _buf.clear()
+    _offset = 0
+    let rem = len - avail
+    if rem >= _fill_size then
+      let n = _read_once(out.cpointer(avail), rem)
+      if (n < 0) or (n.usize() > rem) then
+        _errno = files.FileError
+        return recover iso Array[U8] end
+      end
+      if n == 0 then return consume out end
+      out.undefined(avail + n.usize())
+      return consume out
+    end
+    let n = _read_once(_buf.cpointer(), _fill_size)
+    if (n < 0) or (n.usize() > _fill_size) then
+      _errno = files.FileError
+      return recover iso Array[U8] end
+    end
+    if n == 0 then return consume out end
+    let filled = n.usize()
+    _buf.undefined(filled)
+    let take = rem.min(filled)
+    @memcpy(out.cpointer(avail), _buf.cpointer(), take)
+    out.undefined(avail + take)
+    if take == filled then
+      _buf.clear()
+      _offset = 0
+    else
+      _offset = take
+    end
+    consume out
+
+  fun _read_once(dst: Pointer[U8] tag, count: USize): ISize =>
+    ifdef posix then
+      let fd = _fd.fd()
+      if fd < 0 then return -1 end
+      var n: ISize = -1
+      repeat
+        n = @read(fd, dst, count)
+      until (n >= 0) or (not _StorageUtil.is_eintr()) end
+      n
+    else -1
+    end
+
+  fun ref dispose() =>
+    if not _closed then
+      _closed = true
+      _buf.clear()
+      _offset = 0
+      _fd.dispose()
+    end
+
+primitive _Storage
+  fun open(path: files.FilePath): (_CheckpointStore | _StoreLocked | String) =>
+    if not _StorageUtil.has_caps(path.caps) then
+      return "checkpoint / storage / missing file capabilities"
+    end
+    let pinfo =
+      try
+        let found = files.FileInfo(path)?
+        if (not found.directory) or found.symlink then
+          return "checkpoint / storage / invalid checkpoint directory"
+        end
+        found
+      else
+        return "checkpoint / storage / invalid checkpoint directory"
+      end
+    let dir_fd =
+      match \exhaustive\ _StorageUtil.open_dir_fd(path)
+      | let opened: _OwnedFD => opened
+      | let err: String => return err
+      end
+    let dir =
+      try files.Directory(path)?
+      else
+        dir_fd.dispose()
+        return "checkpoint / storage / directory open failed"
+      end
+    let same_dir =
+      try
+        let dinfo = dir.info()?
+        dinfo.directory and (not dinfo.symlink) and
+          _StorageUtil.same_inode(pinfo, dinfo)
+      else false
+      end
+    if not same_dir then
+      dir.dispose()
+      dir_fd.dispose()
+      return "checkpoint / storage / invalid checkpoint directory"
+    end
+    let lock =
+      match \exhaustive\ _FileLocks.acquire(dir, dir_fd)
+      | let acquired: _OwnedFD => acquired
+      | _StoreLocked =>
+        dir.dispose()
+        dir_fd.dispose()
+        return _StoreLocked
+      | let err: String =>
+        dir.dispose()
+        dir_fd.dispose()
+        return err
+      end
+    match \exhaustive\ _StorageUtil.remove_regular(dir, dir_fd, "pending")
+    | true =>
+      match _StorageUtil.sync_directory(dir_fd, dir.path.caps)
+      | let err: String =>
+        lock.dispose()
+        dir.dispose()
+        dir_fd.dispose()
+        return err
+      end
+    | false => None
+    | let err: String =>
+      lock.dispose()
+      dir.dispose()
+      dir_fd.dispose()
+      return err
+    end
+    match \exhaustive\ _StorageUtil.stat_at(dir, "current")
+    | let current: files.FileInfo =>
+      if not _StorageUtil.is_regular(current) then
+        lock.dispose()
+        dir.dispose()
+        dir_fd.dispose()
+        return "checkpoint / storage / invalid checkpoint file"
+      end
+    | _StatMissing => None
+    | _StatError =>
+      lock.dispose()
+      dir.dispose()
+      dir_fd.dispose()
+      return "checkpoint / storage / stat failed"
+    end
+    _CheckpointStore._create(dir, dir_fd, lock)
+
+class _CheckpointStore
+  let _dir: files.Directory
+  let _dir_fd: _OwnedFD
+  let _lock: _OwnedFD
+  var _active: (_StoreSnapshot | _StoreRestore | None) = None
+  var _closed: Bool = false
+
+  new _create(dir: files.Directory, dir_fd: _OwnedFD, lock: _OwnedFD) =>
+    _dir = dir
+    _dir_fd = dir_fd
+    _lock = lock
+
+  fun has_checkpoint(): (Bool | String) =>
+    if _closed then return "checkpoint / storage / store closed" end
+    if _active isnt None then return "checkpoint / storage / store busy" end
+    match \exhaustive\ _StorageUtil.stat_at(_dir, "current")
+    | let info: files.FileInfo =>
+      if not _StorageUtil.is_regular(info) then
+        return "checkpoint / storage / invalid checkpoint file"
+      end
+      true
+    | _StatMissing => false
+    | _StatError => "checkpoint / storage / stat failed"
+    end
+
+  fun ref snapshot(
+    driver: _Driver,
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144,
+    ops: (_StoreOps | None) = None)
+    : (_StoreSnapshot | _DriverBusy | String)
+  =>
+    if _closed then return "checkpoint / storage / store closed" end
+    if _active isnt None then return "checkpoint / storage / store busy" end
+    let prepared =
+      match \exhaustive\
+        _Checkpoint._prepare_snapshot(driver, max_entries, max_bytes)
+      | let p: _PreparedSnapshot => p
+      | _DriverBusy => return _DriverBusy
+      | let err: String => return err
+      end
+    match _StorageUtil.remove_regular(_dir, _dir_fd, "pending")
+    | let err: String =>
+      prepared.cancel()
+      return err
+    end
+    let fd =
+      match \exhaustive\
+        _StorageUtil.open_private_create(_dir, _dir_fd, "pending")
+      | let opened: _OwnedFD => opened
+      | let err: String =>
+        prepared.cancel()
+        return err
+      end
+    let output = _FileImageOutput(fd, _dir.path.caps)
+    let snap =
+      match \exhaustive\ prepared._start(output where auto_unpause = false)
+      | let started: _Snapshot => started
+      | let err: String =>
+        output.dispose()
+        _remove_pending()
+        return err
+      end
+    let op = _StoreSnapshot._create(this, snap, output, ops)
+    _active = op
+    op
+
+  fun ref restore(
+    spec: _CheckpointSpec,
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144)
+    : (_StoreRestore | _NoCheckpoint | String)
+  =>
+    if _closed then return "checkpoint / storage / store closed" end
+    if _active isnt None then return "checkpoint / storage / store busy" end
+    if (max_entries == 0) or (max_bytes == 0) then
+      return "checkpoint / read / invalid budget"
+    end
+    match \exhaustive\ _StorageUtil.stat_at(_dir, "current")
+    | let info: files.FileInfo =>
+      if not _StorageUtil.is_regular(info) then
+        return "checkpoint / storage / invalid checkpoint file"
+      end
+    | _StatMissing => return _NoCheckpoint
+    | _StatError => return "checkpoint / storage / stat failed"
+    end
+    let fd =
+      match \exhaustive\ _StorageUtil.open_readonly(_dir, _dir_fd, "current")
+      | let opened: _OwnedFD => opened
+      | let err: String => return err
+      end
+    match \exhaustive\ _StorageUtil.stat_at(_dir, "current")
+    | let info: files.FileInfo =>
+      if not _StorageUtil.is_regular(info) then
+        fd.dispose()
+        return "checkpoint / storage / invalid checkpoint file"
+      end
+    | _StatMissing | _StatError =>
+      fd.dispose()
+      return "checkpoint / storage / invalid checkpoint file"
+    end
+    let input = _FileImageInput(fd)
+    let rest =
+      match \exhaustive\
+        _Checkpoint.restore(spec, input, max_entries, max_bytes)
+      | let started: _Restore => started
+      | let err: String =>
+        input.dispose()
+        return err
+      end
+    let op = _StoreRestore._create(this, rest, input)
+    _active = op
+    op
+
+  fun ref dispose() =>
+    if _closed then return end
+    // Abort before closing so an unrenamed snapshot can remove "pending"
+    // while the directory and lock remain open.
+    match \exhaustive\ _active
+    | let s: _StoreSnapshot => s.abort()
+    | let r: _StoreRestore => r.abort()
+    | None => None
+    end
+    _closed = true
+    _lock.dispose()
+    _dir_fd.dispose()
+    _dir.dispose()
+
+  fun ref _rename_pending(): (String | None) =>
+    if _closed then return "checkpoint / storage / store closed" end
+    _StorageUtil.rename_at(_dir_fd, _dir.path.caps, "pending", "current")
+
+  fun ref _remove_pending() =>
+    if not _closed then
+      _StorageUtil.remove_regular(_dir, _dir_fd, "pending")
+    end
+
+  fun ref _sync_dir(): (String | None) =>
+    if _closed then return "checkpoint / storage / store closed" end
+    _StorageUtil.sync_directory(_dir_fd, _dir.path.caps)
+
+  fun ref _clear_active(op: (_StoreSnapshot | _StoreRestore)) =>
+    match (_active, op)
+    | (let a: _StoreSnapshot, let b: _StoreSnapshot) =>
+      if a is b then _active = None end
+    | (let a: _StoreRestore, let b: _StoreRestore) =>
+      if a is b then _active = None end
+    end
+
+class _StoreSnapshotWorking
+  let store: _CheckpointStore
+  let snap: _Snapshot
+  let output: _FileImageOutput
+  let ops: (_StoreOps | None)
+
+  new create(
+    store': _CheckpointStore,
+    snap': _Snapshot,
+    output': _FileImageOutput,
+    ops': (_StoreOps | None))
+  =>
+    store = store'
+    snap = snap'
+    output = output'
+    ops = ops'
+
+class _StoreSnapshotPublishing
+  let store: _CheckpointStore
+  let snap: _Snapshot
+  let output: _FileImageOutput
+  let ops: (_StoreOps | None)
+  var renamed: Bool = false
+
+  new create(
+    store': _CheckpointStore,
+    snap': _Snapshot,
+    output': _FileImageOutput,
+    ops': (_StoreOps | None))
+  =>
+    store = store'
+    snap = snap'
+    output = output'
+    ops = ops'
+
+primitive _StoreSnapshotDone
+primitive _StoreSnapshotAborted
+
+class val _StoreSnapshotFailed
+  let reason: String
+
+  new val create(reason': String) => reason = reason'
+
+type _StoreSnapshotState is
+  ( _StoreSnapshotWorking
+  | _StoreSnapshotPublishing
+  | _StoreSnapshotDone
+  | _StoreSnapshotAborted
+  | _StoreSnapshotFailed )
+
+class _StoreSnapshot
+  let _position: U64
+  var _state: _StoreSnapshotState
+
+  new _create(
+    store: _CheckpointStore,
+    snap: _Snapshot,
+    output: _FileImageOutput,
+    ops: (_StoreOps | None))
+  =>
+    _position = snap.position()
+    _state = _StoreSnapshotWorking(store, snap, output, ops)
+
+  fun position(): U64 => _position
+
+  fun ref step(): (_StepProgress | _StepDone | String) =>
+    let work =
+      match \exhaustive\ _state
+      | let active: _StoreSnapshotWorking => active
+      | let _: _StoreSnapshotPublishing =>
+        return "checkpoint / write / snapshot publish in progress"
+      | _StoreSnapshotDone =>
+        return "checkpoint / write / snapshot already finished"
+      | _StoreSnapshotAborted => return "checkpoint / write / snapshot aborted"
+      | let failed: _StoreSnapshotFailed => return failed.reason
+      end
+    match \exhaustive\ work.snap.step()
+    | _StepProgress => _StepProgress
+    | let err: String =>
+      work.snap.abort()
+      work.output.dispose()
+      work.store._remove_pending()
+      work.store._clear_active(this)
+      _state = _StoreSnapshotFailed(err)
+      err
+    | _StepDone =>
+      let pub =
+        _StoreSnapshotPublishing(work.store, work.snap, work.output, work.ops)
+      _state = pub
+      _publish(pub)
+    end
+
+  fun ref abort() =>
+    match \exhaustive\ _state
+    | let work: _StoreSnapshotWorking =>
+      _state = _StoreSnapshotAborted
+      work.snap.abort()
+      work.output.dispose()
+      work.store._remove_pending()
+      work.store._clear_active(this)
+    | let pub: _StoreSnapshotPublishing =>
+      _state = _StoreSnapshotAborted
+      pub.snap.abort()
+      pub.output.dispose()
+      if not pub.renamed then pub.store._remove_pending() end
+      pub.store._clear_active(this)
+    | _StoreSnapshotDone
+    | _StoreSnapshotAborted
+    | let _: _StoreSnapshotFailed => None
+    end
+
+  fun ref _publish(pub: _StoreSnapshotPublishing): (_StepDone | String) =>
+    match pub.output.flush()
+    | let err: String => return _fail_pre_rename(pub, err)
+    end
+    match pub.ops
+    | let hooks: _StoreOps =>
+      match hooks.after_write()
+      | let err: String => return _fail_pre_rename(pub, err)
+      end
+      match _check_publishing(pub)
+      | let err: String => return err
+      end
+      match pub.snap._check_finished_paused()
+      | let err: String => return _fail_pre_rename(pub, err)
+      end
+    end
+    match pub.output.sync_and_close()
+    | let err: String => return _fail_pre_rename(pub, err)
+    end
+    match pub.ops
+    | let hooks: _StoreOps =>
+      match hooks.after_sync()
+      | let err: String => return _fail_pre_rename(pub, err)
+      end
+      match _check_publishing(pub)
+      | let err: String => return err
+      end
+    end
+    match pub.snap._check_finished_paused()
+    | let err: String => return _fail_pre_rename(pub, err)
+    end
+    match pub.store._rename_pending()
+    | let err: String => return _fail_pre_rename(pub, err)
+    end
+    pub.renamed = true
+    match pub.ops
+    | let hooks: _StoreOps =>
+      match hooks.after_rename()
+      | let err: String => return _fail_post_rename(pub, err)
+      end
+      match _check_publishing(pub)
+      | let err: String => return err
+      end
+    end
+    match pub.store._sync_dir()
+    | let err: String => return _fail_post_rename(pub, err)
+    end
+    pub.store._clear_active(this)
+    match pub.snap._release_pause()
+    | let err: String =>
+      _state = _StoreSnapshotFailed(err)
+      return err
+    end
+    match pub.ops
+    | let hooks: _StoreOps =>
+      match hooks.after_publish()
+      | let err: String => return _fail_post_rename(pub, err)
+      end
+      match _check_publishing(pub)
+      | let err: String => return err
+      end
+    end
+    _state = _StoreSnapshotDone
+    _StepDone
+
+  fun _check_publishing(pub: _StoreSnapshotPublishing box): (String | None) =>
+    match \exhaustive\ _state
+    | let current: _StoreSnapshotPublishing box =>
+      if current is pub then return None end
+      _Unreachable()
+      "checkpoint / write / invalid snapshot state"
+    | let _: _StoreSnapshotWorking box =>
+      _Unreachable()
+      "checkpoint / write / invalid snapshot state"
+    | _StoreSnapshotDone => "checkpoint / write / snapshot already finished"
+    | _StoreSnapshotAborted => "checkpoint / write / snapshot aborted"
+    | let failed: _StoreSnapshotFailed => failed.reason
+    end
+
+  fun ref _fail_pre_rename(
+    pub: _StoreSnapshotPublishing,
+    reason: String)
+    : String
+  =>
+    match _check_publishing(pub)
+    | let err: String => return err
+    end
+    pub.snap.abort()
+    pub.output.dispose()
+    pub.store._remove_pending()
+    pub.store._clear_active(this)
+    _state = _StoreSnapshotFailed(reason)
+    reason
+
+  fun ref _fail_post_rename(
+    pub: _StoreSnapshotPublishing,
+    reason: String)
+    : String
+  =>
+    match _check_publishing(pub)
+    | let err: String => return err
+    end
+    pub.snap.abort()
+    pub.store._clear_active(this)
+    _state = _StoreSnapshotFailed(reason)
+    reason
+
+class _StoreRestoreLoading
+  let store: _CheckpointStore
+  let restore: _Restore
+  let input: _FileImageInput
+
+  new create(
+    store': _CheckpointStore,
+    restore': _Restore,
+    input': _FileImageInput)
+  =>
+    store = store'
+    restore = restore'
+    input = input'
+
+primitive _StoreRestoreDone
+primitive _StoreRestoreAborted
+
+class val _StoreRestoreFailed
+  let reason: String
+
+  new val create(reason': String) => reason = reason'
+
+type _StoreRestoreState is
+  ( _StoreRestoreLoading
+  | _StoreRestoreDone
+  | _StoreRestoreAborted
+  | _StoreRestoreFailed )
+
+class _StoreRestore
+  var _state: _StoreRestoreState
+
+  new _create(
+    store: _CheckpointStore,
+    restore: _Restore,
+    input: _FileImageInput)
+  =>
+    _state = _StoreRestoreLoading(store, restore, input)
+
+  fun ref step(): (_StepProgress | _Driver iso^ | String) =>
+    let work =
+      match \exhaustive\ _state
+      | let active: _StoreRestoreLoading => active
+      | _StoreRestoreDone =>
+        return "checkpoint / read / restore already finished"
+      | _StoreRestoreAborted => return "checkpoint / read / restore aborted"
+      | let failed: _StoreRestoreFailed => return failed.reason
+      end
+    match \exhaustive\ work.restore.step()
+    | _StepProgress => _StepProgress
+    | let driver: _Driver iso =>
+      work.input.dispose()
+      work.store._clear_active(this)
+      _state = _StoreRestoreDone
+      consume driver
+    | let err: String =>
+      work.input.dispose()
+      work.store._clear_active(this)
+      _state = _StoreRestoreFailed(err)
+      err
+    end
+
+  fun ref abort() =>
+    match \exhaustive\ _state
+    | let work: _StoreRestoreLoading =>
+      _state = _StoreRestoreAborted
+      work.restore.abort()
+      work.input.dispose()
+      work.store._clear_active(this)
+    | _StoreRestoreDone
+    | _StoreRestoreAborted
+    | let _: _StoreRestoreFailed => None
+    end
