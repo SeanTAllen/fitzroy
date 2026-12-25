@@ -71,7 +71,7 @@ typecheck: $(BUILD_DIR)/typed
 
 lint:
 	corral run -- sh -c 'PONYPATH="$$PWD$${PONYPATH:+:$$PONYPATH}" exec pony-lint "$$@"' \
-	  sh fitzroy tests tests/typed tests/fixture $(EXAMPLES)
+	  sh fitzroy $(wildcard tests/*.pony) tests/typed tests/fixture $(EXAMPLES)
 
 clean:
 	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests \
