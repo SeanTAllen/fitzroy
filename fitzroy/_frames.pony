@@ -33,6 +33,8 @@ class _Frames
     // A header can consume every buffered byte while its body is pending.
     (_pending == 0) and (_input.size() == 0)
 
+  fun ref buffered(): USize => _input.size()
+
   fun ref next(): (Array[U8] val | _Oversized | _InvalidHeader | None) =>
     if _pending == 0 then
       let length: USize =

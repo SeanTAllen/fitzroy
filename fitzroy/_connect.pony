@@ -2,15 +2,16 @@ use net = "net"
 use time = "time"
 
 actor _Connect is
-  (net.TCPConnectionActor & net.ClientLifecycleEventReceiver & _Writer & _Peer)
+  (net.TCPConnectionActor & net.ClientLifecycleEventReceiver & _Writer
+    & _Peer[_Message])
   let _run: _Run
-  embed _link: _Link
+  embed _link: _Link[_Control, _Message]
   embed _requests: _Requests = _Requests
   var _source: (_Written | None) = None
 
   new create(run: _Run, auth: net.TCPConnectAuth, job: _Job, port: U16) =>
     _run = run
-    _link = _Link(job, this)
+    _link = _Link[_Control, _Message](_V1LinkCodec(job), this)
     _link.socket =
       net.TCPConnection.client(auth, "127.0.0.1", port.string(), "", this, this)
 
@@ -32,6 +33,7 @@ actor _Connect is
   fun ref _on_unthrottled() => _link.flush(this)
 
   fun readable(): Bool => _requests.readable()
+  fun defer_drain(): Bool => false
 
   fun ref received(message: _Message, bytes: _Bytes) ? =>
     _apply(_requests.received(message)?)?

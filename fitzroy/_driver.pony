@@ -91,6 +91,11 @@ class _Driver
   fun original_frame(): U64 =>
     if _inbound isnt None then _completed_frame else _completed end
 
+  fun ref advance_floor(pos: U64) =>
+    match _inbound
+    | let recv: _Inbound => recv.advance_floor(pos)
+    end
+
   fun pending(): Bool => _stack.size() > 0
   fun blocked(): Bool => _waiting or _stopped or (_pause isnt None)
   fun idle(): Bool => (not blocked()) and (not pending())

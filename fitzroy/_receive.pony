@@ -2,10 +2,11 @@ use net = "net"
 use time = "time"
 
 actor _Receive is
-  (net.TCPConnectionActor & net.ServerLifecycleEventReceiver & _Peer)
+  (net.TCPConnectionActor & net.ServerLifecycleEventReceiver & _Peer[_Message])
   let _owner: _Accept
   let _auth: net.TCPConnectAuth
-  embed _link: _Link
+  let _job: _Job
+  embed _link: _Link[_Control, _Message]
   embed _replies: _Replies
   var _head: (_Inbound iso | None)
   var _sink: (_Sink | None) = None
@@ -20,8 +21,9 @@ actor _Receive is
   =>
     _owner = owner
     _auth = net.TCPConnectAuth(root)
+    _job = job
     _head = consume head
-    _link = _Link(job, this)
+    _link = _Link[_Control, _Message](_V1LinkCodec(job), this)
     _replies = _Replies(job.routes.one_per_frame(job.routes.preferred()))
     let auth = net.TCPServerAuth(net.TCPListenAuth(root))
     _link.socket = net.TCPConnection.server(auth, fd, this, this)
@@ -48,6 +50,7 @@ actor _Receive is
   fun ref _on_unthrottled() => _link.flush(this)
 
   fun readable(): Bool => _replies.readable()
+  fun defer_drain(): Bool => _replies.defer_drain()
 
   fun ref received(message: _Message, bytes: _Bytes) ? =>
     match \exhaustive\ _replies.received(message)?
@@ -99,14 +102,14 @@ actor _Receive is
         | let value: _Inbound iso => consume value
         else error
         end
-      let sink = _Sink(this, _auth, _link.job.endpoints)
+      let sink = _Sink(this, _auth, _job.endpoints)
       _sink = sink
       _suffix = _Suffix(this, consume head, sink)
     | _Ready => _link.signal(_Ready)?
     | _Started => _owner.started()
     | _End => (_sink as _Sink).drain(_replies.count)
     | _Busy => _link.signal((_Busy, seq))?
-    | _ReplaceBusy => _link.replace_heartbeat(seq)?
+    | _ReplaceBusy => _link.replace_heartbeat((_Credit, seq))?
     | _ScheduleCredit => _next((_Credit, seq))
     | _Credit => _link.signal((_Credit, seq))?
     | _ScheduleDrained => _next((_Drained, seq, _replies.count))

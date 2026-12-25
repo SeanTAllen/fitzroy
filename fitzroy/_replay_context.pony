@@ -1,3 +1,5 @@
+primitive _ReplayWaitDownstream
+
 interface ref _ReplayContext
   fun ref set_phase(next: _ReplayPhase)
   fun ref mute()
@@ -26,8 +28,16 @@ interface ref _ReplayContext
   fun ref driver_resume(): _Action
   fun ref driver_written(): Bool
   fun ref driver_close(): (String | None)
-  fun ref start_checkpoint(): (_DriverBusy | String | None)
-  fun ref step_checkpoint(): (_StepProgress | U64 | String)
+
+  fun ref start_checkpoint()
+    : (_ReplayWaitDownstream | _DriverBusy | String | None)
+
+  fun ref start_local_commit(cp_id: U64, digest: _Bytes): (String | None)
+
+  fun ref step_checkpoint()
+    : (_StepProgress | U64 | _ReplayWaitDownstream | String)
+
+  fun ref finish_downstream_commit(cp_id: U64): (U64 | String)
   fun ref dispose_session()
   fun ref write_sink(output: Array[ByteSeq] val)
   fun ref schedule_resume()

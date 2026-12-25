@@ -90,7 +90,7 @@ class \nodoc\ iso _TestHeartbeat is pt.UnitTest
     let blocked = _Refused(link)
     h.assert_true(link.output.offer(busy, blocked))
     let original = link.write_timer.current as time.Timer tag
-    link.replace_heartbeat(42)?
+    link.replace_heartbeat((_Credit, U64(42)))?
     h.assert_true(link.output.flush(blocked))
     h.assert_array_eq[U8](
       _Join(_Signals.encode((_Credit, U64(42)), job)?), blocked.last)
@@ -146,10 +146,10 @@ class \nodoc\ _InlineCredit is _Sender
   fun ref cancel() => None
 
 class \nodoc\ _Refused is _Sender
-  let _link: _Link
+  let _link: _Link[_Control, _Message]
   var last: _Bytes = []
 
-  new create(link: _Link) => _link = link
+  new create(link: _Link[_Control, _Message]) => _link = link
 
   fun ref send(data: Array[ByteSeq] val): net.SendResult =>
     last = _Join(data)
@@ -163,7 +163,7 @@ class \nodoc\ iso _TestClock is pt.UnitTest
 
   fun apply(h: pt.TestHelper) ? =>
     let job = _CodecApp[String]("x")._job("A", "1") as _Job
-    let link = _Link(job, _WatchStub)
+    let link = _Link[_Control, _Message](_V1LinkCodec(job), _WatchStub)
     let first = link.wait.start(link, 30)
     let second = link.wait.start(link, 30)
     h.assert_false(link.wait.take(first))
@@ -333,15 +333,17 @@ class \nodoc\ iso _TestPeerEvents is pt.UnitTest
     h.assert_true(r.received((_Confirm, U64(0), U64(0)))? is _ClosePeer)
     h.assert_true(r.confirmed())
 
-class \nodoc\ _ReadPeer is _Peer
-  embed link: _Link
+class \nodoc\ _ReadPeer is _Peer[_Message]
+  embed link: _Link[_Control, _Message]
   var failure: (String | None) = None
   var seen: USize = 0
   var listening: Bool = true
 
-  new create(job: _Job) => link = _Link(job, _WatchStub)
+  new create(job: _Job) =>
+    link = _Link[_Control, _Message](_V1LinkCodec(job), _WatchStub)
 
   fun readable(): Bool => listening
+  fun defer_drain(): Bool => false
   fun ref sent() => None
 
   fun ref received(message: _Message, bytes: _Bytes) =>

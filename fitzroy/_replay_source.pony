@@ -129,11 +129,23 @@ actor _ReplaySource is
   fun ref driver_written(): Bool => _session.driver_written()
   fun ref driver_close(): (String | None) => _session.driver_close()
 
-  fun ref start_checkpoint(): (_DriverBusy | String | None) =>
+  fun ref start_checkpoint()
+    : (_ReplayWaitDownstream | _DriverBusy | String | None)
+  =>
     _session.start_checkpoint()
 
-  fun ref step_checkpoint(): (_StepProgress | U64 | String) =>
+  fun ref start_local_commit(cp_id: U64, digest: _Bytes): (String | None) =>
+    _Unreachable()
+    "checkpoint / write / not coordinated"
+
+  fun ref step_checkpoint()
+    : (_StepProgress | U64 | _ReplayWaitDownstream | String)
+  =>
     _session.step_checkpoint()
+
+  fun ref finish_downstream_commit(cp_id: U64): (U64 | String) =>
+    _Unreachable()
+    "checkpoint / write / not coordinated"
 
   fun ref dispose_session() => _session.dispose()
   fun ref write_sink(output: Array[ByteSeq] val) => _sink.write(output, this)

@@ -1,3 +1,4 @@
+use m = "msgpack"
 use pt = "pony_test"
 
 class \nodoc\ iso _TestControl is pt.UnitTest
@@ -44,6 +45,21 @@ class \nodoc\ iso _TestControl is pt.UnitTest
     for chunk in record.values() do frames.append(chunk) end
     let data = frames.next() as _Bytes
     h.assert_true(_Signals.decode(data, job)? is _Data)
+    let reader = m.ZeroCopyReader
+    h.assert_true(_Signals.decode(data, job, reader)? is _Data)
+    h.assert_eq[USize](0, reader.size())
+    try
+      _Signals.decode([], job, reader)?
+      h.fail("empty v1 frame accepted")
+    end
+    try
+      _Signals.decode([0x93; 1; 5; 0], job, reader)?
+      h.fail("invalid v1 frame accepted")
+    end
+    h.assert_eq[USize](0, reader.size())
+    h.assert_true(
+      _Signals.decode([0x92; 1; 3], job, reader)? is _Ready)
+    h.assert_eq[USize](0, reader.size())
     let payload = _Record(data, 1, 0, false)?.body
     h.assert_eq[String]("a", String.from_array(payload))
     for (_, bytes) in cases.values() do
