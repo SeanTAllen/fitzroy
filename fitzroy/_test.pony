@@ -2,7 +2,15 @@ use net = "net"
 use pt = "pony_test"
 
 actor \nodoc\ Main is pt.TestList
-  new create(env: Env) => pt.PonyTest(env, this)
+  new create(env: Env) =>
+    try
+      if env.args(1)? == "--fitzroy-storage-helper" then
+        _StorageHelper.run(env)
+        return
+      end
+    end
+    pt.PonyTest(env, this)
+
   new make() => None
 
   fun tag tests(test: pt.PonyTest) =>
@@ -48,6 +56,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestCheckpointCallbacks)
     test(_TestCheckpointRoundtrip)
     test(_TestCheckpointFailures)
+    test(_TestStorageRoundtrip)
+    test(_TestStorageFailures)
     test(_TestSingleResult)
     test(_TestExpansion)
     test(_TestCredit)

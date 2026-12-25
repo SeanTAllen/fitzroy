@@ -5,7 +5,15 @@ use proc = "process"
 use time = "time"
 
 actor \nodoc\ Main is pt.TestList
-  new create(env: Env) => pt.PonyTest(env, this)
+  new create(env: Env) =>
+    try
+      if env.args(1)? == "--fitzroy-storage-helper" then
+        f.Main(env)
+        return
+      end
+    end
+    pt.PonyTest(env, this)
+
   new make() => None
 
   fun tag tests(test: pt.PonyTest) =>
@@ -140,6 +148,11 @@ actor \nodoc\ Main is pt.TestList
     test(_TestWorker("stderr-overflow", _Overflow))
     test(_TestWorker("hang", _RunTimeout))
     test(_TestWorker("silent", _StartupTimeout))
+    test(_TestStorageCrash("crash-after-write", "restored 100 w0=21\n"))
+    test(_TestStorageCrash("crash-after-sync", "restored 100 w0=21\n"))
+    test(_TestStorageCrash("crash-after-rename", "restored 101 w0=22\n"))
+    test(_TestStorageCrash("crash-after-publish", "restored 101 w0=22\n"))
+    test(_TestStorageConcurrentLock)
 
   fun tag _keyed(test: pt.PonyTest) =>
     let invalid = "Typed / Input / config / stage 1 / Sum / max_keys"

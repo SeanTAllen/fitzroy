@@ -157,6 +157,81 @@ class _SnapshotStage
     entries = entries'
     count = count'
 
+class _PreparedReady
+  let driver: _Driver
+  let pause: _DriverPause
+  let spec: _CheckpointSpec
+  let stages: Array[_SnapshotStage]
+  let max_entries: USize
+  let max_bytes: USize
+
+  new create(
+    driver': _Driver,
+    pause': _DriverPause,
+    spec': _CheckpointSpec,
+    stages': Array[_SnapshotStage],
+    max_entries': USize,
+    max_bytes': USize)
+  =>
+    driver = driver'
+    pause = pause'
+    spec = spec'
+    stages = stages'
+    max_entries = max_entries'
+    max_bytes = max_bytes'
+
+primitive _PreparedStarted
+primitive _PreparedCancelled
+
+type _PreparedState is (_PreparedReady | _PreparedStarted | _PreparedCancelled)
+
+class _PreparedSnapshot
+  var _state: _PreparedState
+
+  new _create(ready: _PreparedReady) =>
+    _state = ready
+
+  fun ref cancel() =>
+    match \exhaustive\ _state
+    | let ready: _PreparedReady =>
+      _state = _PreparedCancelled
+      ready.driver.unpause(ready.pause)
+    | _PreparedStarted | _PreparedCancelled => None
+    end
+
+  fun ref _start(
+    output: _ImageOutput,
+    auto_unpause: Bool = true)
+    : (_Snapshot | String)
+  =>
+    let ready =
+      match \exhaustive\ _state
+      | let active: _PreparedReady => active
+      | _PreparedStarted =>
+        return "checkpoint / write / snapshot already started"
+      | _PreparedCancelled =>
+        return "checkpoint / write / snapshot cancelled"
+      end
+    _state = _PreparedStarted
+    let spec = ready.spec
+    let pause = ready.pause
+    if not ready.driver.is_paused(pause) then
+      return "checkpoint / write / driver not paused"
+    end
+    match \exhaustive\
+      _Image.writer(output, spec.description, spec.limits, pause.position)
+    | let writer: _ImageWriter =>
+      _Snapshot._create(
+        pause.position,
+        _SnapshotWorking(ready.driver, pause, ready.stages, writer),
+        ready.max_entries,
+        ready.max_bytes,
+        auto_unpause)
+    | let problem: _ImageError =>
+      ready.driver.unpause(pause)
+      _CheckpointError.image("checkpoint / write", problem)
+    end
+
 class _SnapshotWorking
   let driver: _Driver
   let pause: _DriverPause
@@ -177,6 +252,14 @@ class _SnapshotWorking
     stages = stages'
     writer = writer'
 
+class _SnapshotFinishedPaused
+  let driver: _Driver
+  let pause: _DriverPause
+
+  new create(driver': _Driver, pause': _DriverPause) =>
+    driver = driver'
+    pause = pause'
+
 primitive _SnapshotDone
 primitive _SnapshotAborted
 
@@ -186,7 +269,11 @@ class val _SnapshotFailed
   new val create(reason': String) => reason = reason'
 
 type _SnapshotState is
-  (_SnapshotWorking | _SnapshotDone | _SnapshotAborted | _SnapshotFailed)
+  ( _SnapshotWorking
+  | _SnapshotFinishedPaused
+  | _SnapshotDone
+  | _SnapshotAborted
+  | _SnapshotFailed )
 
 class _RestoreLoading
   var _driver: (_Driver iso | None)
@@ -275,6 +362,19 @@ primitive _Checkpoint
     max_bytes: USize = 262_144)
     : (_Snapshot | _DriverBusy | String)
   =>
+    match \exhaustive\ _prepare_snapshot(driver, max_entries, max_bytes)
+    | let prepared: _PreparedSnapshot =>
+      prepared._start(output)
+    | _DriverBusy => _DriverBusy
+    | let err: String => err
+    end
+
+  fun _prepare_snapshot(
+    driver: _Driver,
+    max_entries: USize,
+    max_bytes: USize)
+    : (_PreparedSnapshot | _DriverBusy | String)
+  =>
     if (max_entries == 0) or (max_bytes == 0) then
       return "checkpoint / write / invalid budget"
     end
@@ -324,18 +424,8 @@ primitive _Checkpoint
       end
       i = i + 1
     end
-    match \exhaustive\
-      _Image.writer(output, spec.description, spec.limits, pause.position)
-    | let writer: _ImageWriter =>
-      _Snapshot._create(
-        pause.position,
-        _SnapshotWorking(driver, pause, stages, writer),
-        max_entries,
-        max_bytes)
-    | let problem: _ImageError =>
-      driver.unpause(pause)
-      _CheckpointError.image("checkpoint / write", problem)
-    end
+    _PreparedSnapshot._create(
+      _PreparedReady(driver, pause, spec, stages, max_entries, max_bytes))
 
   fun restore(
     spec: _CheckpointSpec,
@@ -363,18 +453,21 @@ class _Snapshot
   let _position: U64
   let _max_entries: USize
   let _max_bytes: USize
+  let _auto_unpause: Bool
   var _state: _SnapshotState
 
   new _create(
     position': U64,
     working: _SnapshotWorking,
     max_entries: USize,
-    max_bytes: USize)
+    max_bytes: USize,
+    auto_unpause: Bool = true)
   =>
     _position = position'
     _state = working
     _max_entries = max_entries
     _max_bytes = max_bytes
+    _auto_unpause = auto_unpause
 
   fun position(): U64 => _position
 
@@ -382,6 +475,8 @@ class _Snapshot
     let work =
       match \exhaustive\ _state
       | let active: _SnapshotWorking => active
+      | let _: _SnapshotFinishedPaused =>
+        return "checkpoint / write / snapshot already finished"
       | _SnapshotDone =>
         return "checkpoint / write / snapshot already finished"
       | _SnapshotAborted => return "checkpoint / write / snapshot aborted"
@@ -481,17 +576,57 @@ class _Snapshot
     | let problem: _ImageError =>
       return _fail(work, _CheckpointError.image("checkpoint / write", problem))
     end
-    if not work.driver.unpause(work.pause) then
-      return _fail(work, "checkpoint / write / driver not paused")
+    if _auto_unpause then
+      if not work.driver.unpause(work.pause) then
+        return _fail(work, "checkpoint / write / driver not paused")
+      end
+      _state = _SnapshotDone
+    else
+      if not work.driver.is_paused(work.pause) then
+        return _fail(work, "checkpoint / write / driver not paused")
+      end
+      _state = _SnapshotFinishedPaused(work.driver, work.pause)
     end
-    _state = _SnapshotDone
     _StepDone
 
+  fun _check_finished_paused(): (String | None) =>
+    match \exhaustive\ _state
+    | let paused: _SnapshotFinishedPaused box =>
+      if paused.driver.is_paused(paused.pause) then None
+      else "checkpoint / write / driver not paused"
+      end
+    | let _: _SnapshotWorking box
+    | _SnapshotDone
+    | _SnapshotAborted
+    | let _: _SnapshotFailed => "checkpoint / write / driver not paused"
+    end
+
+  fun ref _release_pause(): (String | None) =>
+    match \exhaustive\ _state
+    | let paused: _SnapshotFinishedPaused =>
+      if paused.driver.unpause(paused.pause) then
+        _state = _SnapshotDone
+        None
+      else
+        let err = "checkpoint / write / driver not paused"
+        _state = _SnapshotFailed(err)
+        err
+      end
+    | let _: _SnapshotWorking
+    | _SnapshotDone
+    | _SnapshotAborted
+    | let _: _SnapshotFailed => "checkpoint / write / driver not paused"
+    end
+
   fun ref abort() =>
-    match _state
+    match \exhaustive\ _state
     | let work: _SnapshotWorking =>
       _state = _SnapshotAborted
       work.driver.unpause(work.pause)
+    | let paused: _SnapshotFinishedPaused =>
+      _state = _SnapshotAborted
+      paused.driver.unpause(paused.pause)
+    | _SnapshotDone | _SnapshotAborted | let _: _SnapshotFailed => None
     end
 
   fun ref _fail(work: _SnapshotWorking, reason: String): String =>
@@ -587,8 +722,9 @@ class _Restore
     end
 
   fun ref abort() =>
-    match _state
+    match \exhaustive\ _state
     | let _: _RestoreLoading => _state = _RestoreAborted
+    | _RestoreDone | _RestoreAborted | let _: _RestoreFailed => None
     end
 
   fun ref _fail(reason: String): String =>
