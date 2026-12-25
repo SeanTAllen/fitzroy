@@ -1,0 +1,596 @@
+use buffered = "buffered"
+use m = "msgpack"
+
+class val _StatelessStage
+  let position: USize
+  let name: String
+  let limit: USize
+
+  new val create(position': USize, name': String, limit': USize) =>
+    position = position'
+    name = name'
+    limit = limit'
+
+class val _KeyedStage
+  let position: USize
+  let name: String
+  let limit: USize
+  let schema: String
+
+  new val create(
+    position': USize,
+    name': String,
+    limit': USize,
+    schema': String)
+  =>
+    position = position'
+    name = name'
+    limit = limit'
+    schema = schema'
+
+type _CheckpointStage is (_StatelessStage | _KeyedStage)
+
+// Omit endpoints, worker placement, and transfer codecs so checkpoints
+// stay portable across restarts.
+primitive _CheckpointDescribe
+  fun apply(
+    name: String,
+    revision: String,
+    source: String,
+    framing: _Framing,
+    stages: Array[_CheckpointStage] box)
+    : String ?
+  =>
+    let out: buffered.Writer = buffered.Writer
+    m.MessagePackEncoder.array(out, 6)
+    m.MessagePackEncoder.uint(out, 1) // Checkpoint description version.
+    _bin(out, name)?
+    _bin(out, revision)?
+    _bin(out, source)?
+    m.MessagePackEncoder.array(out, 2)
+    match \exhaustive\ framing
+    | None =>
+      m.MessagePackEncoder.uint(out, 0)
+      m.MessagePackEncoder.uint(out, 4)
+    | (let size: USize, _) =>
+      m.MessagePackEncoder.uint(out, 1)
+      m.MessagePackEncoder.uint(out, size.u64())
+    end
+    if stages.size() > _Limits.description() then error end
+    m.MessagePackEncoder.array(out, stages.size().u32())
+    for stage in stages.values() do
+      if out.size() > _Limits.description() then error end
+      match \exhaustive\ stage
+      | let s: _StatelessStage =>
+        m.MessagePackEncoder.array(out, 4)
+        m.MessagePackEncoder.uint(out, 1)
+        m.MessagePackEncoder.uint(out, s.position.u64())
+        _bin(out, s.name)?
+        m.MessagePackEncoder.uint(out, s.limit.u64())
+      | let k: _KeyedStage =>
+        m.MessagePackEncoder.array(out, 5)
+        m.MessagePackEncoder.uint(out, 2)
+        m.MessagePackEncoder.uint(out, k.position.u64())
+        _bin(out, k.name)?
+        m.MessagePackEncoder.uint(out, k.limit.u64())
+        _bin(out, k.schema)?
+      end
+    end
+    if out.size() > _Limits.description() then error end
+    let bytes = recover trn String(out.size()) end
+    for chunk in out.done().values() do bytes.append(chunk) end
+    consume bytes
+
+  fun _bin(out: buffered.Writer, bytes: String) ? =>
+    if out.size() > _Limits.description() then error end
+    if bytes.size() > (_Limits.description() - out.size()) then error end
+    m.MessagePackEncoder.bin(out, bytes)?
+
+class val _CheckpointSpec
+  let description: String
+  let limits: Array[USize] val
+  let _launch: _Launch
+
+  new val create(
+    name: String,
+    revision: String,
+    source: String,
+    framing: _Framing,
+    stages: Array[_CheckpointStage] val,
+    launch: _Launch)
+    ?
+  =>
+    description = _CheckpointDescribe(name, revision, source, framing, stages)?
+    let built = recover trn Array[USize] end
+    for stage in stages.values() do
+      match \exhaustive\ stage
+      | let keyed: _KeyedStage => built.push(keyed.limit)
+      | let _: _StatelessStage => None
+      end
+    end
+    limits = consume built
+    _launch = launch
+
+  fun val bind(): _Driver iso^ =>
+    let driver = _bind_at(0)
+    driver._seal_restore()
+    consume driver
+
+  fun val _bind_at(position: U64): _Driver iso^ =>
+    let spec: _CheckpointSpec = this
+    let launch = _launch
+    let expected = limits.size()
+    recover iso
+      let slots = Array[_StateSlot](expected)
+      let head = launch.bind_checkpoint(slots)
+      _Driver(head, position, _CheckpointBinding(spec, slots))
+    end
+
+primitive _StepProgress
+primitive _StepDone
+
+primitive _StepBudget
+  fun exhausted(
+    progressed: Bool,
+    entries: USize,
+    bytes: USize,
+    max_entries: USize,
+    max_bytes: USize)
+    : Bool
+  =>
+    progressed and ((entries >= max_entries) or (bytes >= max_bytes))
+
+  fun add(done: USize, amount: USize, limit: USize): USize =>
+    if (done >= limit) or (amount >= (limit - done)) then
+      limit
+    else
+      done + amount
+    end
+
+class _SnapshotStage
+  let slot: _StateSlot box
+  let entries: _SlotEntries
+  let count: USize
+
+  new create(slot': _StateSlot box, entries': _SlotEntries, count': USize) =>
+    slot = slot'
+    entries = entries'
+    count = count'
+
+class _SnapshotWorking
+  let driver: _Driver
+  let pause: _DriverPause
+  let stages: Array[_SnapshotStage]
+  let writer: _ImageWriter
+  var stage: USize = 0
+  var opened: Bool = false
+  var remaining: USize = 0
+
+  new create(
+    driver': _Driver,
+    pause': _DriverPause,
+    stages': Array[_SnapshotStage],
+    writer': _ImageWriter)
+  =>
+    driver = driver'
+    pause = pause'
+    stages = stages'
+    writer = writer'
+
+primitive _SnapshotDone
+primitive _SnapshotAborted
+
+class val _SnapshotFailed
+  let reason: String
+
+  new val create(reason': String) => reason = reason'
+
+type _SnapshotState is
+  (_SnapshotWorking | _SnapshotDone | _SnapshotAborted | _SnapshotFailed)
+
+class _RestoreLoading
+  var _driver: (_Driver iso | None)
+  let reader: _ImageReader
+  let stage_count: USize
+  var stage: USize = 0
+  var remaining: U64 = 0
+
+  new create(driver': _Driver iso, reader': _ImageReader, count: USize) =>
+    _driver = consume driver'
+    reader = reader'
+    stage_count = count
+
+  fun ref load(index: USize, key: String, data: _Bytes): (String | None) =>
+    match (_driver = None)
+    | let d: _Driver iso =>
+      let err = d._load_slot(index, key, data)
+      _driver = consume d
+      err
+    else
+      _Unreachable()
+      "checkpoint / read / missing driver"
+    end
+
+  fun ref take_driver(): _Driver iso^ ? =>
+    match (_driver = None)
+    | let d: _Driver iso =>
+      d._seal_restore()
+      consume d
+    else error
+    end
+
+primitive _RestoreDone
+primitive _RestoreAborted
+
+class val _RestoreFailed
+  let reason: String
+
+  new val create(reason': String) => reason = reason'
+
+type _RestoreState is
+  (_RestoreLoading | _RestoreDone | _RestoreAborted | _RestoreFailed)
+
+primitive _CheckpointError
+  fun stage(phase: String, slot: _StateSlot box, detail: String): String =>
+    phase + " / " + _StageLabel(slot.position(), slot.name()) + detail
+
+  fun image(phase: String, problem: _ImageError): String =>
+    match \exhaustive\ problem
+    | _ImageIOError => phase + " / IO failed"
+    | _ImageDigestError => phase + " / digest failed"
+    | _ImageInvalid => phase + " / invalid checkpoint image"
+    | _ImageMismatch => phase + " / incompatible checkpoint description"
+    | _ImageOrderError => phase + " / invalid checkpoint sequence"
+    end
+
+  fun entry(slot: _StateSlot box, problem: _SlotEntryError): String =>
+    let detail =
+      match \exhaustive\ problem
+      | _SlotKeyTooLarge => "key too large"
+      | _SlotEncodeFailed => "state encode failed"
+      | _SlotTooManyBuffers => "too many state buffers"
+      | _SlotValueTooLarge => "state value too large"
+      | _SlotOrderError => "state modified during snapshot"
+      end
+    stage("checkpoint / write", slot, detail)
+
+  fun load(slot: _StateSlot box, problem: _SlotLoadError): String =>
+    let detail =
+      match \exhaustive\ problem
+      | _SlotMissingCodec => "missing state codec"
+      | _SlotOrderError => "state loaded after processing"
+      | _SlotKeyTooLarge => "key too large"
+      | _SlotValueTooLarge => "state value too large"
+      | _SlotDuplicateKey => "duplicate key"
+      | _SlotKeyLimit => "key limit " + slot.limit().string()
+      | _SlotDecodeFailed => "state decode failed"
+      end
+    stage("checkpoint / read", slot, detail)
+
+primitive _Checkpoint
+  fun snapshot(
+    driver: _Driver,
+    output: _ImageOutput,
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144)
+    : (_Snapshot | _DriverBusy | String)
+  =>
+    if (max_entries == 0) or (max_bytes == 0) then
+      return "checkpoint / write / invalid budget"
+    end
+    let binding =
+      match driver._checkpoint_binding()
+      | let found: _CheckpointBinding box => found
+      else return "checkpoint / write / missing checkpoint binding"
+      end
+    let spec = binding.spec
+    let slots = binding.slots
+    let pause =
+      match \exhaustive\ driver.pause()
+      | let token: _DriverPause => token
+      | _DriverBusy => return _DriverBusy
+      | _DriverStopped => return "checkpoint / write / driver stopped"
+      | _DriverPaused => return "checkpoint / write / driver already paused"
+      end
+    let stages = Array[_SnapshotStage](slots.size())
+    var i: USize = 0
+    while i < slots.size() do
+      try
+        let slot: _StateSlot box = slots(i)?
+        // Open each stage iterator now so step fails if state changes before
+        // finish.
+        let entries =
+          match \exhaustive\ slot.entries()
+          | let it: _SlotEntries => it
+          | _SlotMissingCodec =>
+            driver.unpause(pause)
+            return _CheckpointError.stage(
+              "checkpoint / write", slot, "missing state codec")
+          end
+        let count = slot.size()
+        if (pause.position == 0) and (count > 0) then
+          driver.unpause(pause)
+          return _CheckpointError.stage(
+            "checkpoint / write", slot, "nonempty state at position 0")
+        end
+        if count > spec.limits(i)? then
+          driver.unpause(pause)
+          return _CheckpointError.stage(
+            "checkpoint / write", slot, "key limit " + slot.limit().string())
+        end
+        stages.push(_SnapshotStage(slot, entries, count))
+      else
+        _Unreachable()
+      end
+      i = i + 1
+    end
+    match \exhaustive\
+      _Image.writer(output, spec.description, spec.limits, pause.position)
+    | let writer: _ImageWriter =>
+      _Snapshot._create(
+        pause.position,
+        _SnapshotWorking(driver, pause, stages, writer),
+        max_entries,
+        max_bytes)
+    | let problem: _ImageError =>
+      driver.unpause(pause)
+      _CheckpointError.image("checkpoint / write", problem)
+    end
+
+  fun restore(
+    spec: _CheckpointSpec,
+    input: _ImageInput,
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144)
+    : (_Restore | String)
+  =>
+    if (max_entries == 0) or (max_bytes == 0) then
+      return "checkpoint / read / invalid budget"
+    end
+    let reader =
+      match \exhaustive\ _Image.reader(input, spec.description, spec.limits)
+      | let stream: _ImageReader => stream
+      | let problem: _ImageError =>
+        return _CheckpointError.image("checkpoint / read", problem)
+      end
+    let driver = spec._bind_at(reader.position())
+    _Restore._create(
+      _RestoreLoading(consume driver, reader, spec.limits.size()),
+      max_entries,
+      max_bytes)
+
+class _Snapshot
+  let _position: U64
+  let _max_entries: USize
+  let _max_bytes: USize
+  var _state: _SnapshotState
+
+  new _create(
+    position': U64,
+    working: _SnapshotWorking,
+    max_entries: USize,
+    max_bytes: USize)
+  =>
+    _position = position'
+    _state = working
+    _max_entries = max_entries
+    _max_bytes = max_bytes
+
+  fun position(): U64 => _position
+
+  fun ref step(): (_StepProgress | _StepDone | String) =>
+    let work =
+      match \exhaustive\ _state
+      | let active: _SnapshotWorking => active
+      | _SnapshotDone =>
+        return "checkpoint / write / snapshot already finished"
+      | _SnapshotAborted => return "checkpoint / write / snapshot aborted"
+      | let failed: _SnapshotFailed => return failed.reason
+      end
+    if not work.driver.is_paused(work.pause) then
+      return _fail(work, "checkpoint / write / driver not paused")
+    end
+    var progressed: Bool = false
+    var entries_done: USize = 0
+    var bytes_done: USize = 0
+    while work.stage < work.stages.size() do
+      if _StepBudget.exhausted(
+        progressed, entries_done, bytes_done, _max_entries, _max_bytes)
+      then
+        return _StepProgress
+      end
+      let current =
+        try work.stages(work.stage)?
+        else
+          _Unreachable()
+          return _fail(work, "checkpoint / write / invalid stage index")
+        end
+      if not work.opened then
+        match work.writer.section(current.count.u64())
+        | let problem: _ImageError =>
+          return _fail(
+            work, _CheckpointError.image("checkpoint / write", problem))
+        end
+        work.opened = true
+        work.remaining = current.count
+        progressed = true
+        bytes_done =
+          _StepBudget.add(bytes_done, _Image.section_header_size(), _max_bytes)
+      end
+      while work.remaining > 0 do
+        if _StepBudget.exhausted(
+          progressed, entries_done, bytes_done, _max_entries, _max_bytes)
+        then
+          return _StepProgress
+        end
+        (let key, let chunks, let status) = current.entries.next()
+        match \exhaustive\ status
+        | None =>
+          (let framed_bytes, let err) = work.writer.entry(key, chunks)
+          match err
+          | let problem: _ImageError =>
+            return _fail(
+              work, _CheckpointError.image("checkpoint / write", problem))
+          end
+          work.remaining = work.remaining - 1
+          progressed = true
+          entries_done = entries_done + 1
+          bytes_done = _StepBudget.add(bytes_done, framed_bytes, _max_bytes)
+        | _SlotEnd =>
+          return _fail(
+            work, _CheckpointError.entry(current.slot, _SlotOrderError))
+        | let problem: _SlotEntryError =>
+          return _fail(work, _CheckpointError.entry(current.slot, problem))
+        end
+      end
+      (_, _, let end_status) = current.entries.next()
+      match \exhaustive\ end_status
+      | _SlotEnd => None
+      | None =>
+        return _fail(
+          work, _CheckpointError.entry(current.slot, _SlotOrderError))
+      | let problem: _SlotEntryError =>
+        return _fail(work, _CheckpointError.entry(current.slot, problem))
+      end
+      work.opened = false
+      work.stage = work.stage + 1
+    end
+    // Re-verify all stages before writing the final digest.
+    var check: USize = 0
+    while check < work.stages.size() do
+      try
+        let stage = work.stages(check)?
+        (_, _, let status) = stage.entries.next()
+        match \exhaustive\ status
+        | _SlotEnd => None
+        | None =>
+          return _fail(
+            work, _CheckpointError.entry(stage.slot, _SlotOrderError))
+        | let problem: _SlotEntryError =>
+          return _fail(work, _CheckpointError.entry(stage.slot, problem))
+        end
+      else
+        _Unreachable()
+      end
+      check = check + 1
+    end
+    if not work.driver.is_paused(work.pause) then
+      return _fail(work, "checkpoint / write / driver not paused")
+    end
+    match work.writer.finish()
+    | let problem: _ImageError =>
+      return _fail(work, _CheckpointError.image("checkpoint / write", problem))
+    end
+    if not work.driver.unpause(work.pause) then
+      return _fail(work, "checkpoint / write / driver not paused")
+    end
+    _state = _SnapshotDone
+    _StepDone
+
+  fun ref abort() =>
+    match _state
+    | let work: _SnapshotWorking =>
+      _state = _SnapshotAborted
+      work.driver.unpause(work.pause)
+    end
+
+  fun ref _fail(work: _SnapshotWorking, reason: String): String =>
+    _state = _SnapshotFailed(reason)
+    work.driver.unpause(work.pause)
+    reason
+
+// Streaming restore calls StateCodec.decode on unverified bytes before
+// the trailing SHA-256 and EOF check. Restored state stays private until
+// finish succeeds. Decode or load can fail on corrupted body bytes before
+// finish runs.
+class _Restore
+  let _max_entries: USize
+  let _max_bytes: USize
+  var _state: _RestoreState
+
+  new _create(
+    loading: _RestoreLoading,
+    max_entries: USize,
+    max_bytes: USize)
+  =>
+    _state = loading
+    _max_entries = max_entries
+    _max_bytes = max_bytes
+
+  fun ref step(): (_StepProgress | _Driver iso^ | String) =>
+    let work =
+      match \exhaustive\ _state
+      | let active: _RestoreLoading => active
+      | _RestoreDone => return "checkpoint / read / restore already finished"
+      | _RestoreAborted => return "checkpoint / read / restore aborted"
+      | let failed: _RestoreFailed => return failed.reason
+      end
+    var progressed: Bool = false
+    var entries_done: USize = 0
+    var bytes_done: USize = 0
+    while work.stage < work.stage_count do
+      if _StepBudget.exhausted(
+        progressed, entries_done, bytes_done, _max_entries, _max_bytes)
+      then
+        return _StepProgress
+      end
+      if work.remaining == 0 then
+        match \exhaustive\ work.reader.section()
+        | let count: U64 =>
+          progressed = true
+          bytes_done =
+            _StepBudget.add(
+              bytes_done, _Image.section_header_size(), _max_bytes)
+          if count == 0 then
+            work.stage = work.stage + 1
+            continue
+          end
+          work.remaining = count
+        | let problem: _ImageError =>
+          return _fail(_CheckpointError.image("checkpoint / read", problem))
+        end
+      end
+      while work.remaining > 0 do
+        if _StepBudget.exhausted(
+          progressed, entries_done, bytes_done, _max_entries, _max_bytes)
+        then
+          return _StepProgress
+        end
+        (let key, let data, let err) = work.reader.entry()
+        match err
+        | let problem: _ImageError =>
+          return _fail(_CheckpointError.image("checkpoint / read", problem))
+        end
+        match work.load(work.stage, key, data)
+        | let reason: String => return _fail(reason)
+        end
+        work.remaining = work.remaining - 1
+        progressed = true
+        entries_done = entries_done + 1
+        let entry_bytes: USize =
+          _Image.entry_header_size() + key.size() + data.size()
+        bytes_done = _StepBudget.add(bytes_done, entry_bytes, _max_bytes)
+      end
+      work.stage = work.stage + 1
+    end
+    match work.reader.finish()
+    | let problem: _ImageError =>
+      return _fail(_CheckpointError.image("checkpoint / read", problem))
+    end
+    try
+      let restored = work.take_driver()?
+      _state = _RestoreDone
+      consume restored
+    else
+      _Unreachable()
+      _fail("checkpoint / read / missing driver")
+    end
+
+  fun ref abort() =>
+    match _state
+    | let _: _RestoreLoading => _state = _RestoreAborted
+    end
+
+  fun ref _fail(reason: String): String =>
+    _state = _RestoreFailed(reason)
+    reason

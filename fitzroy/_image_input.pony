@@ -9,6 +9,7 @@ interface ref _ImageInput
 class _ImageReader
   let _input: _ImageInput
   embed _cursor: _ImageCursor
+  let _empty: _Bytes = []
 
   new create(
     input: _ImageInput,
@@ -47,17 +48,22 @@ class _ImageReader
     else _cursor.failure()
     end
 
-  fun ref entry(): ((String, _Bytes) | _ImageError) =>
+  // Returns a flat 3-tuple to avoid per-entry tuple boxing. Check the
+  // third element before reading key or value bytes.
+  fun ref entry(): (String, _Bytes, (_ImageError | None)) =>
     try
       _cursor.entry()?
-      let sizes = _take(8)?
+      let sizes = _take(_Image.entry_header_size())?
       let key = _length(sizes, 0)?
       let value = _length(sizes, 4)?
       if (key > _Limits.bytes()) or (value > _Limits.bytes()) then
         _cursor.reject(_ImageInvalid)?
       end
-      (String.from_array(_take(key)?), _take(value)?)
-    else _cursor.failure()
+      let key_bytes = _take(key)?
+      let val_bytes = _take(value)?
+      (String.from_array(key_bytes), val_bytes, None)
+    else
+      ("", _empty, _cursor.failure())
     end
 
   fun ref finish(): (_ImageError | None) =>
@@ -93,7 +99,7 @@ class _ImageReader
     bytes
 
   fun ref _read(size: USize): _Bytes ? =>
-    if size == 0 then return [] end
+    if size == 0 then return _empty end
     let first = _part(size)?
     if first.size() == size then return consume first end
     first.reserve(size)

@@ -38,8 +38,10 @@ class _ImageWriter
     else _cursor.failure()
     end
 
+  // Return a flat 2-tuple to avoid per-entry USize boxing. Check the
+  // second element before using the byte count.
   fun ref entry(key: String, chunks: Array[ByteSeq] val)
-    : (_ImageError | None)
+    : (USize, (_ImageError | None))
   =>
     try
       _cursor.entry()?
@@ -55,15 +57,24 @@ class _ImageWriter
       // Writer.write copies short chunks. Attach them after the lengths.
       let record = _writer.done()
       if key.size() > 0 then record.push(key) end
-      for chunk in chunks.values() do
+      var i: USize = 0
+      while i < chunks.size() do
+        let chunk = chunks(i)?
         if chunk.size() > 0 then record.push(chunk) end
+        i = i + 1
       end
       _write(consume record)?
-    else _cursor.failure()
+      (_Image.entry_header_size() + key.size() + size, None)
+    else
+      (0, _cursor.failure())
     end
 
   fun ref _write(chunks: Array[ByteSeq] val) ? =>
-    for chunk in chunks.values() do _cursor.append(chunk)? end
+    var i: USize = 0
+    while i < chunks.size() do
+      _cursor.append(chunks(i)?)?
+      i = i + 1
+    end
     if not _output.writev(chunks) then _cursor.reject(_ImageIOError)? end
 
   fun ref finish(): (_ImageError | None) =>

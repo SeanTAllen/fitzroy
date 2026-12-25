@@ -6,6 +6,7 @@ interface val _Path[A: Any val]
   fun issue(): (String | None)
   fun position(): USize
   fun describe(coverage: _Coverage): (String | None)
+  fun checkpoint(stages: Array[_CheckpointStage]): (String | None)
 
   // Passing slots appends keyed slots in pipeline order, enforces the
   // 1 MiB key limit, and clones each newly stored key.
@@ -32,6 +33,8 @@ class val _Start[A: Any val] is _Path[A]
   fun describe(coverage: _Coverage): (String | None) =>
     coverage.raw(_Body)
     if not coverage.add[A](0, _Decoded) then "input / missing codec" end
+
+  fun checkpoint(stages: Array[_CheckpointStage]): (String | None) => None
 
   fun val bind(
     dest: _Step[A],
@@ -101,6 +104,23 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     then
       _StageLabel(_position, stage.name) + "missing codec"
     end
+
+  fun checkpoint(stages: Array[_CheckpointStage]): (String | None) =>
+    match _path.checkpoint(stages)
+    | let reason: String => return reason
+    end
+    let stage_name = _computation.name()
+    let codec =
+      match _state_codec
+      | let found: StateCodec[S] => found
+      else return _StageLabel(_position, stage_name) + "missing state codec"
+      end
+    let schema = codec.schema()
+    if schema.size() == 0 then
+      return _StageLabel(_position, stage_name) + "empty state codec schema"
+    end
+    stages.push(_KeyedStage(_position, stage_name, _max, schema))
+    None
 
   fun val bind(
     dest: _Step[B],
@@ -176,6 +196,13 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
     if not coverage.add[B](_position, stage) then
       _StageLabel(_position, stage.name) + "missing codec"
     end
+
+  fun checkpoint(stages: Array[_CheckpointStage]): (String | None) =>
+    match _path.checkpoint(stages)
+    | let reason: String => return reason
+    end
+    stages.push(_StatelessStage(_position, _computation.name(), _max))
+    None
 
   fun val bind(
     dest: _Step[B],

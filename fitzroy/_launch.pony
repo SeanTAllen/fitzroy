@@ -8,6 +8,11 @@ interface val _Launch
   fun endpoints(): (_Endpoints | String)
   fun edges(codecs: _Registrations): (Array[_Edge] | String)
 
+  fun val checkpoint_spec(name: String, revision: String)
+    : (_CheckpointSpec | String)
+
+  fun val bind_checkpoint(slots: Array[_StateSlot]): _Head
+
 class val _Direct[A: Any val] is _Launch
   let _name: String
   let _input: _Path[A]
@@ -67,6 +72,38 @@ class val _Direct[A: Any val] is _Launch
     end
 
   fun label(name: String): String => name + " / " + _name
+
+  fun val checkpoint_spec(name: String, revision: String)
+    : (_CheckpointSpec | String)
+  =>
+    if revision.size() == 0 then return "empty application revision" end
+    match _input.issue()
+    | let reason: String => return reason
+    end
+    let framing =
+      try _input.framing()?
+      else return "header size must be 1 to " + _Limits.bytes().string()
+      end
+    let input = _input
+    let collected: (Array[_CheckpointStage] val | String) =
+      recover val
+        let s = Array[_CheckpointStage]
+        match input.checkpoint(s)
+        | let reason: String => reason
+        else s
+        end
+      end
+    let stages =
+      match \exhaustive\ collected
+      | let list: Array[_CheckpointStage] val => list
+      | let reason: String => return reason
+      end
+    try _CheckpointSpec(name, revision, _name, framing, stages, this)?
+    else "checkpoint description too large"
+    end
+
+  fun val bind_checkpoint(slots: Array[_StateSlot]): _Head =>
+    _input.bind(_Write[A](_output._encode_with()) where slots = slots)
 
   fun apply(env: Env, name: String) =>
     let prefix = label(name)

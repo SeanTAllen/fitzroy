@@ -143,12 +143,13 @@ class _KeyedEntries[S: Any ref] is _SlotEntries
     : (String, Array[ByteSeq] val, (_SlotEntryError | _SlotEnd | None))
   =>
     match _terminal
-    | let done: (_SlotEntryError | _SlotEnd) => return ("", _empty, done)
+    | let err: _SlotEntryError => return ("", _empty, err)
     end
     if _revision.value != _expected then
       _terminal = _SlotOrderError
       return ("", _empty, _SlotOrderError)
     end
+    if _terminal is _SlotEnd then return ("", _empty, _SlotEnd) end
     let i =
       try
         if _started then
@@ -228,12 +229,15 @@ primitive _Measure
     end
     var remaining = _Limits.bytes()
     var empty: USize = 0
-    for chunk in chunks.values() do
-      if chunk.size() > remaining then
+    var i: USize = 0
+    while i < chunks.size() do
+      let chunk_size = try chunks(i)?.size() else _Unreachable(); 0 end
+      if chunk_size > remaining then
         return (0, 0, _MeasureRecordTooLarge)
       end
-      remaining = remaining - chunk.size()
-      if chunk.size() == 0 then empty = empty + 1 end
+      remaining = remaining - chunk_size
+      if chunk_size == 0 then empty = empty + 1 end
+      i = i + 1
     end
     (_Limits.bytes() - remaining, empty, None)
 

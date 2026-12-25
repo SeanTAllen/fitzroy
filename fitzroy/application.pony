@@ -47,3 +47,8 @@ class val Application
       end
     | let reason: String => reason
     end
+
+  fun _checkpoint_spec(name: String, revision: String)
+    : (_CheckpointSpec | String)
+  =>
+    _start.checkpoint_spec(name, revision)
