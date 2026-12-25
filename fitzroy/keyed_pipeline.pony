@@ -13,12 +13,16 @@ class val KeyedPipeline[A: Any val]
 
   fun to[B: Any val, S: Any ref](
     computation: StateComputation[A, B, S],
-    max_keys: USize)
+    max_keys: USize,
+    state_codec: (StateCodec[S] | None) = None)
     : Pipeline[B]
   =>
     """
     Add a stage with room for max_keys distinct keys. Zero prevents
     startup. At capacity, an existing key still works. A new key stops
-    the run before the stage creates state for it.
+    the run before the stage creates state for it. Supply state_codec
+    to encode and restore this stage's state for checkpoints. Fitzroy
+    does not call state_codec in runs without checkpoints.
     """
-    Pipeline[B]._from(_name, _Via[A, B, S](_path, _key, computation, max_keys))
+    Pipeline[B]._from(
+      _name, _Via[A, B, S](_path, _key, computation, max_keys, state_codec))

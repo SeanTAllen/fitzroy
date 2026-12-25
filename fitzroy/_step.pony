@@ -25,15 +25,26 @@ class _Read[A: Any val] is _Step[Array[U8] val]
   fun ref apply(input: Array[U8] val, frame: U64): _Result =>
     try _dest(_handler.decode(input)?, frame) else "input / decode failed" end
 
-class _Keyed[A: Any val, B: Any val, S: Any ref] is (_Step[A] & _ByKey[A])
+class _SlotRevision
+  var value: U64 = 0
+
+class _Keyed[A: Any val, B: Any val, S: Any ref]
+  is (_Step[A] & _ByKey[A] & _StateSlot)
   let _stage: _Via[A, B, S]
   let _dest: _Step[B]
   embed _states: c.Map[String, S] = c.Map[String, S]
-  let _distributed: Bool
+  embed _revision: _SlotRevision = _SlotRevision
+  let _bounded_keys: Bool
   let _label: (String | None)
+  var _processed: Bool = false
 
-  new create(stage: _Via[A, B, S], dest: _Step[B], cut: (_Cut | None)) =>
-    _distributed = cut isnt None
+  new create(
+    stage: _Via[A, B, S],
+    dest: _Step[B],
+    cut: (_Cut | None),
+    bounded: Bool = false)
+  =>
+    _bounded_keys = (cut isnt None) or bounded
     _label = _BoundLabel(stage.position(), cut)
     _stage = stage
     _dest = dest
@@ -41,31 +52,149 @@ class _Keyed[A: Any val, B: Any val, S: Any ref] is (_Step[A] & _ByKey[A])
   fun ref apply(input: A, frame: U64): _Result =>
     selected(input, _stage.key(input), frame)
 
-  fun _name(): String =>
+  fun _prefix(): String =>
     match _label
     | let label: String => label
     else _stage.label()
     end
 
   fun ref selected(input: A, key: String, frame: U64): _Result =>
-    if _distributed and (key.size() > _Limits.bytes()) then
-      return _name() + "key too large"
+    _processed = true
+    if _bounded_keys and (key.size() > _Limits.bytes()) then
+      return _prefix() + "key too large"
     end
     let computation = _stage.computation()
     let state =
       try _states(key)?
       else
         if _states.size() >= _stage.limit() then
-          return _name() + "key limit " + _stage.limit().string()
+          return _prefix() + "key limit " + _stage.limit().string()
         end
         // A short key can keep the entire receive buffer alive.
-        let stored: String val = if _distributed then key.clone() else key end
+        let stored: String val = if _bounded_keys then key.clone() else key end
         _states.insert(stored, computation.initial_state())
       end
+    _revision.value = _revision.value + 1
     try _dest(computation(input, state)?, frame)
     else
-      _name() + "computation failed"
+      _prefix() + "computation failed"
     end
+
+  fun position(): USize => _stage.position()
+  fun name(): String => _stage.computation().name()
+  fun limit(): USize => _stage.limit()
+  fun size(): USize => _states.size()
+
+  fun schema(): (String | _SlotSchemaError) =>
+    match _stage.state_codec()
+    | let codec: StateCodec[S] =>
+      let id = codec.schema()
+      if id.size() == 0 then _SlotEmptySchema else id end
+    else _SlotMissingCodec
+    end
+
+  fun entries(): (_SlotEntries | _SlotMissingCodec) =>
+    match _stage.state_codec()
+    | let codec: StateCodec[S] => _KeyedEntries[S](_states, codec, _revision)
+    else _SlotMissingCodec
+    end
+
+  fun ref load(key: String, data: _Bytes): (_SlotLoadError | None) =>
+    let codec =
+      match _stage.state_codec()
+      | let found: StateCodec[S] => found
+      else return _SlotMissingCodec
+      end
+    if _processed then return _SlotOrderError end
+    if key.size() > _Limits.bytes() then return _SlotKeyTooLarge end
+    if data.size() > _Limits.bytes() then return _SlotValueTooLarge end
+    if _states.contains(key) then return _SlotDuplicateKey end
+    if _states.size() >= _stage.limit() then return _SlotKeyLimit end
+    let state =
+      try codec.decode(data)?
+      else return _SlotDecodeFailed
+      end
+    _states.insert(key, state)
+    _revision.value = _revision.value + 1
+    None
+
+class _KeyedEntries[S: Any ref] is _SlotEntries
+  let _states: c.Map[String, S] box
+  let _codec: StateCodec[S]
+  let _revision: _SlotRevision box
+  let _expected: U64
+  embed _writer: buffered.Writer = buffered.Writer
+  let _empty: Array[ByteSeq] val = []
+  var _started: Bool = false
+  var _index: USize = 0
+  var _terminal: (_SlotEntryError | _SlotEnd | None) = None
+
+  new create(
+    states: c.Map[String, S] box,
+    codec: StateCodec[S],
+    revision: _SlotRevision box)
+  =>
+    _states = states
+    _codec = codec
+    _revision = revision
+    _expected = revision.value
+
+  fun ref next()
+    : (String, Array[ByteSeq] val, (_SlotEntryError | _SlotEnd | None))
+  =>
+    match _terminal
+    | let done: (_SlotEntryError | _SlotEnd) => return ("", _empty, done)
+    end
+    if _revision.value != _expected then
+      _terminal = _SlotOrderError
+      return ("", _empty, _SlotOrderError)
+    end
+    let i =
+      try
+        if _started then
+          _states.next_index(_index)?
+        else
+          _states.next_index()?
+        end
+      else
+        _terminal = _SlotEnd
+        return ("", _empty, _SlotEnd)
+      end
+    _started = true
+    _index = i
+    try
+      (let key, let state) = _states.index(i)?
+      _encode_entry(key, state)
+    else
+      _Unreachable()
+      ("", _empty, _SlotEnd)
+    end
+
+  fun ref _encode_entry(key: String, state: box->S)
+    : (String, Array[ByteSeq] val, (_SlotEntryError | _SlotEnd | None))
+  =>
+    if key.size() > _Limits.bytes() then
+      _terminal = _SlotKeyTooLarge
+      return ("", _empty, _SlotKeyTooLarge)
+    end
+    let chunks =
+      try _codec.encode(state, _writer)?
+      else
+        _terminal = _SlotEncodeFailed
+        return ("", _empty, _SlotEncodeFailed)
+      end
+    if _writer.size() > 0 then _writer.done() end
+    (_, _, let problem) = _Measure.check(chunks)
+    match \exhaustive\ problem
+    | None => None
+    | _MeasureTooManyBuffers =>
+      _terminal = _SlotTooManyBuffers
+      return ("", _empty, _SlotTooManyBuffers)
+    | _MeasureRecordTooLarge =>
+      _terminal = _SlotValueTooLarge
+      return ("", _empty, _SlotValueTooLarge)
+    end
+    (key, chunks, None)
 
 class _Write[A: Any val] is _Step[A]
   let _encoder: TCPSinkEncoder[A]
@@ -86,23 +215,39 @@ class _Write[A: Any val] is _Step[A]
     end
     consume output
 
+primitive _MeasureTooManyBuffers
+primitive _MeasureRecordTooLarge
+type _MeasureError is (_MeasureTooManyBuffers | _MeasureRecordTooLarge)
+
 primitive _Measure
-  fun apply(chunks: Array[ByteSeq] val, phase: String)
-    : (USize, USize, (String | None))
+  fun check(chunks: Array[ByteSeq] val)
+    : (USize, USize, (_MeasureError | None))
   =>
     if chunks.size() > _Limits.buffers() then
-      return (0, 0, phase + " / too many buffers")
+      return (0, 0, _MeasureTooManyBuffers)
     end
     var remaining = _Limits.bytes()
     var empty: USize = 0
     for chunk in chunks.values() do
       if chunk.size() > remaining then
-        return (0, 0, phase + " / record too large")
+        return (0, 0, _MeasureRecordTooLarge)
       end
       remaining = remaining - chunk.size()
       if chunk.size() == 0 then empty = empty + 1 end
     end
     (_Limits.bytes() - remaining, empty, None)
+
+  fun apply(chunks: Array[ByteSeq] val, phase: String)
+    : (USize, USize, (String | None))
+  =>
+    (let size, let empty, let problem) = check(chunks)
+    let failure: (String | None) =
+      match \exhaustive\ problem
+      | None => None
+      | _MeasureTooManyBuffers => phase + " / too many buffers"
+      | _MeasureRecordTooLarge => phase + " / record too large"
+      end
+    (size, empty, failure)
 
 class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
   let _stage: _Split[A, B]
@@ -127,10 +272,10 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
       _values = _stage.computation()(input)?
       this
     else
-      _name() + "computation failed"
+      _prefix() + "computation failed"
     end
 
-  fun _name(): String =>
+  fun _prefix(): String =>
     match _label
     | let label: String => label
     else _stage.label()
@@ -144,12 +289,12 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
         return None
       end
       if _emitted >= _stage.limit() then
-        return _name() + "output limit " + _stage.limit().string()
+        return _prefix() + "output limit " + _stage.limit().string()
       end
       _emitted = _emitted + 1
       try _dest(values.next()?, _frame)
       else
-        _name() + "iterator failed"
+        _prefix() + "iterator failed"
       end
     else
       _Unreachable()

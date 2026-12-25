@@ -6,7 +6,15 @@ interface val _Path[A: Any val]
   fun issue(): (String | None)
   fun position(): USize
   fun describe(coverage: _Coverage): (String | None)
-  fun val bind(dest: _Step[A], cut: (_Cut | None) = None): _Head
+
+  // Passing slots appends keyed slots in pipeline order, enforces the
+  // 1 MiB key limit, and clones each newly stored key.
+  fun val bind(
+    dest: _Step[A],
+    cut: (_Cut | None) = None,
+    slots: (Array[_StateSlot] | None) = None)
+    : _Head
+
   fun val before(cut: _Cut): _Head ?
   fun val after(cut: _Cut, dest: _Step[A]): _Inbound ?
 
@@ -25,7 +33,11 @@ class val _Start[A: Any val] is _Path[A]
     coverage.raw(_Body)
     if not coverage.add[A](0, _Decoded) then "input / missing codec" end
 
-  fun val bind(dest: _Step[A], cut: (_Cut | None) = None): _Head =>
+  fun val bind(
+    dest: _Step[A],
+    cut: (_Cut | None) = None,
+    slots: (Array[_StateSlot] | None) = None)
+    : _Head =>
     _Read[A](_input._decode_with(), dest)
 
   fun val before(cut: _Cut): _Head ? =>
@@ -47,18 +59,21 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   let _key: KeyExtractor[A]
   let _computation: StateComputation[A, B, S]
   let _max: USize
+  let _state_codec: (StateCodec[S] | None)
   let _position: USize
 
   new val create(
     path: _Path[A],
     key': KeyExtractor[A],
     computation': StateComputation[A, B, S],
-    max_keys: USize)
+    max_keys: USize,
+    state_codec': (StateCodec[S] | None) = None)
   =>
     _path = path
     _key = key'
     _computation = computation'
     _max = max_keys
+    _state_codec = state_codec'
     _position = path.position() + 1
 
   fun address(): String => _path.address()
@@ -87,8 +102,18 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
       _StageLabel(_position, stage.name) + "missing codec"
     end
 
-  fun val bind(dest: _Step[B], cut: (_Cut | None) = None): _Head =>
-    _path.bind(_Keyed[A, B, S](this, dest, cut), cut)
+  fun val bind(
+    dest: _Step[B],
+    cut: (_Cut | None) = None,
+    slots: (Array[_StateSlot] | None) = None)
+    : _Head
+  =>
+    let keyed = _Keyed[A, B, S](this, dest, cut, slots isnt None)
+    let head = _path.bind(keyed, cut, slots)
+    match slots
+    | let list: Array[_StateSlot] => list.push(keyed)
+    end
+    head
 
   fun val before(cut: _Cut): _Head ? =>
     if cut.edge.position != _position then return _path.before(cut)? end
@@ -110,6 +135,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun key(input: A): String => _key(input)
   fun limit(): USize => _max
   fun computation(): StateComputation[A, B, S] => _computation
+  fun state_codec(): (StateCodec[S] | None) => _state_codec
 
 class val _Split[A: Any val, B: Any val] is _Path[B]
   let _path: _Path[A]
@@ -151,8 +177,13 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
       _StageLabel(_position, stage.name) + "missing codec"
     end
 
-  fun val bind(dest: _Step[B], cut: (_Cut | None) = None): _Head =>
-    _path.bind(_Expand[A, B](this, dest, cut), cut)
+  fun val bind(
+    dest: _Step[B],
+    cut: (_Cut | None) = None,
+    slots: (Array[_StateSlot] | None) = None)
+    : _Head
+  =>
+    _path.bind(_Expand[A, B](this, dest, cut), cut, slots)
 
   fun val before(cut: _Cut): _Head ? =>
     if cut.edge.position != _position then return _path.before(cut)? end

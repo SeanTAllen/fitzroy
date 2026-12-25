@@ -85,9 +85,20 @@ let app = totals.to_sink(output)
 
 Fitzroy compares the bytes of the key strings. Each stage calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A new run starts with empty tables, even when you reuse an application. Fitzroy retries a blocked write with the same encoded buffers.
 
-Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries. It does not limit the size of a key or its state. A string slice can keep its entire backing buffer alive.
+Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries and does not limit the size of in-memory state. In local runs without checkpoints, Fitzroy also does not limit key size or clone newly stored keys, so a string slice can keep its entire backing buffer alive.
 
 A computation error also stops the run. Fitzroy reports the stage number and name. Stage numbers start at 1 after the source. Fitzroy does not roll back earlier updates.
+
+Pass an optional [StateCodec](fitzroy/state_codec.pony) as `state_codec` on `KeyedPipeline.to` to encode and restore a stage's mutable state for checkpoints. In [Word Count](examples/word_count/word_count.pony), `WordCounts` encodes a read-only `WordState box` as eight big-endian bytes and decodes eight bytes into a fresh mutable counter.
+
+```pony
+let totals = words.key_by(_ByWord).to(
+  AddCount where max_keys = 1_000_000, state_codec = WordCounts)
+```
+
+Checkpoints are not enabled yet. Fitzroy does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
+
+If you declare a structural interface for `KeyedPipeline.to`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`.
 
 ### Two workers
 

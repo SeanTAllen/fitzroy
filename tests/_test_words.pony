@@ -1,9 +1,11 @@
+use buffered = "buffered"
 use pt = "pony_test"
 use w = "../examples/word_count"
 
 primitive \nodoc\ _WordTests
   fun apply(test: pt.PonyTest) =>
     test(_TestWords)
+    test(_TestWordCounts)
     let program = "word_count"
     test(_TestPassthrough("words-eof", "", "", 0 where program = program))
     let invalid = "Typed / Input / config / stage 2 / Once / max_outputs"
@@ -171,4 +173,52 @@ class \nodoc\ iso _TestWords is pt.UnitTest
     try
       w.AddCount("x", state)?
       h.fail("count wrapped")
+    end
+
+class \nodoc\ iso _TestWordCounts is pt.UnitTest
+  fun name(): String => "word-count/state-codec"
+
+  fun apply(h: pt.TestHelper) ? =>
+    h.assert_eq[String]("word-state/1", w.WordCounts.schema())
+    let ordered: Array[U8] val = [1; 2; 3; 4; 5; 6; 7; 8]
+    let known = w.WordCounts.decode(ordered)?
+    h.assert_eq[U64](0x0102030405060708, known.count)
+    h.assert_array_eq[U8](
+      ordered, _WireBytes(w.WordCounts.encode(known, buffered.Writer)))
+
+    for n in [as U64: 0; 1; U64.max_value() - 1; U64.max_value()].values() do
+      _WordCountRoundtrip(h, n)?
+    end
+    h.for_all[U64](recover pt.Generators.u64() end)(
+      {(n, check) ? => _WordCountRoundtrip(check, n)? })?
+
+    for bad_len in [as USize: 0; 1; 7; 9; 16].values() do
+      let bad: Array[U8] val = recover val Array[U8].init(0, bad_len) end
+      try
+        w.WordCounts.decode(bad)?
+        h.fail("accepted " + bad_len.string() + "-byte word state")
+      end
+    end
+
+primitive \nodoc\ _WordCountRoundtrip
+  fun apply(h: (pt.TestHelper | pt.PropertyHelper), n: U64) ? =>
+    let orig = w.AddCount.initial_state()
+    orig.count = n
+    let bytes = _WireBytes(w.WordCounts.encode(orig, buffered.Writer))
+    h.assert_eq[USize](8, bytes.size())
+    let first = w.WordCounts.decode(bytes)?
+    let second = w.WordCounts.decode(bytes)?
+    h.assert_eq[U64](n, first.count)
+    h.assert_eq[U64](n, second.count)
+    if n == U64.max_value() then
+      try
+        w.AddCount("blue", first)?
+        h.fail("decoded counter wrapped")
+      end
+      h.assert_eq[U64](n, second.count)
+    else
+      let total = w.AddCount("blue", first)?
+      h.assert_eq[U64](n + 1, total.count)
+      h.assert_eq[U64](n + 1, first.count)
+      h.assert_eq[U64](n, second.count)
     end

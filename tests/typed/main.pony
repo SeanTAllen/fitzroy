@@ -33,7 +33,9 @@ actor \nodoc\ Main
       let output = f.TCPSinkConfig[U32](_Length, sink, port)
       let pipeline = f.Fitzroy.source[U32]("Input", input)
       let max: USize = if arg == "zero-keys" then 0 else 3 end
-      let sums = pipeline.key_by(_BySize).to[U32, _Sum](_Add, max)
+      let sums =
+        pipeline.key_by(_BySize).to[U32, _Sum](
+          _Add, max where state_codec = _UnexpectedState(env.err))
       let limit: USize = if arg == "zero-outputs" then 0 else 1 end
       let app = sums.to[U32](_Once, limit).to_sink(output)
       match arg
@@ -69,7 +71,7 @@ actor \nodoc\ Main
     let output = f.TCPSinkConfig[U32](_PairOutput, "127.0.0.1", sink)
     let app = f.Fitzroy.source[U32]("Input", input)
       .key_by(reader)
-      .to[U32, _Sum](counter, 3)
+      .to[U32, _Sum](counter, 3 where state_codec = _UnexpectedState(env.err))
       .to[U32](_Expand, USize.max_value())
       .to_sink(output)
       .with_codec[U32](counter)
@@ -181,6 +183,23 @@ class \nodoc\ val _Unexpected
   fun decode(data: Array[U8] val): U32 =>
     _err.print("local decoding")
     0
+
+class \nodoc\ val _UnexpectedState
+  let _err: OutStream
+
+  new val create(err: OutStream) => _err = err
+
+  fun schema(): String =>
+    _err.print("unexpected state schema")
+    "unused"
+
+  fun encode(state: _Sum box, writer: buffered.Writer): Array[ByteSeq] val =>
+    _err.print("unexpected state encoding")
+    []
+
+  fun decode(data: Array[U8] val): _Sum =>
+    _err.print("unexpected state decoding")
+    _Sum
 
 // A total of five starts a long expansion. After the first result the
 // listener keeps pulling values without waiting for another sink write.
