@@ -3,6 +3,9 @@ use pt = "pony_test"
 
 // Force the widest encodings independently of the MessagePack encoder.
 primitive \nodoc\ _WideRecovery
+  fun prefix(n: USize): _Bytes =>
+    _Join(buffered.Writer .> u32_be(n.u32()).done())
+
   fun header(n: U32, kind: U64, session: U64): buffered.Writer =>
     let out: buffered.Writer = buffered.Writer
     out.u8(0xdd)
@@ -103,20 +106,15 @@ class \nodoc\ iso _TestReceiverLimits is pt.UnitTest
     h.assert_eq[USize](limit, bytes.size())
     h.assert_error({()? => _ReceiverInput(bytes, limit - 1)? })
     let frames = _Frames(limit)
-    frames.append(_prefix(limit))
+    frames.append(_WideRecovery.prefix(limit))
     h.assert_true(frames.next() is None)
     h.assert_false(frames.empty())
     frames.append(bytes)
     let body = frames.next() as _Bytes
     h.assert_true(frames.empty())
-    frames.append(_prefix(limit + 1))
+    frames.append(_WideRecovery.prefix(limit + 1))
     h.assert_true(frames.next() is _Oversized)
     body
-
-  fun _prefix(n: USize): _Bytes =>
-    let out: buffered.Writer = buffered.Writer
-    out.u32_be(n.u32())
-    _Join(out.done())
 
   fun _bad_names(h: pt.TestHelper, id: _Bytes, lineage: _Bytes) =>
     let f = _LedgerFixture
