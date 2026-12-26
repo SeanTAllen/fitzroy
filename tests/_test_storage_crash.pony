@@ -213,7 +213,19 @@ actor \nodoc\ _CrashSequence is _StepSink
     _dir = dir
     _mode = mode
     _expected = expected
-    _launch("seed", "seed")
+    if _mode.at("receiver-") then
+      try
+        if not files.FilePath.from(_dir, "data", _dir.caps)?.mkdir() then
+          error
+        end
+        _launch("init", _mode)
+      else
+        _h.fail("failed to create receiver directory")
+        _finish(false)
+      end
+    else
+      _launch("seed", "seed")
+    end
 
   fun ref _launch(step_tag: String, mode: String) =>
     match \exhaustive\
@@ -241,6 +253,25 @@ actor \nodoc\ _CrashSequence is _StepSink
     end
     if _done then return end
     match tag_name
+    | "init" | "retry" =>
+      let point =
+        if tag_name == "init" then _mode.substring(9) else "remove" end
+      if not _ExpectExit.killed(_h, point, status, out, err, overflow, "") then
+        _finish(false)
+        return
+      end
+      try
+        _InitRemnants(_dir, point)?
+      else
+        _h.fail("unexpected files after SIGKILL at " + point)
+        _finish(false)
+        return
+      end
+      if point == "rename" then
+        _launch("retry", "receiver-retry")
+      else
+        _launch("verify", "receiver-verify")
+      end
     | "seed" =>
       if not _ExpectExit(
         _h, tag_name, status, out, err, overflow, "seeded 100\n")
@@ -444,4 +475,39 @@ actor \nodoc\ _ConcurrentLockSequence is _StepSink
     if (not active) and (not _cleaned) then
       _cleaned = true
       _dir.remove()
+    end
+
+primitive \nodoc\ _InitRemnants
+  fun apply(root: files.FilePath, point: String) ? =>
+    let mark = files.FilePath.from(root, "at-" + point, root.caps)?
+    if not files.FileInfo(mark)?.directory then error end
+    let path = files.FilePath.from(root, "data", root.caps)?
+    let d = files.Directory(path)?
+    try
+      let expected: Array[String] val =
+        match point
+        | "marker" => ["receiver.init"]
+        | "lock" => ["receiver.init"; "receiver.lock"]
+        | "create" | "write" | "sync" | "close" =>
+          ["receiver.init"; "receiver.lock"; "receiver.tmp"]
+        | "rename" | "publish" =>
+          ["receiver.init"; "receiver.lock"; "receiver"]
+        | "remove" | "confirm" => ["receiver.lock"; "receiver"]
+        else error
+        end
+      if d.entries()?.size() != expected.size() then error end
+      for name in expected.values() do
+        let info = d.infoat(name)?
+        if (not info.file) or info.symlink then error end
+        let size: USize =
+          if (name == "receiver") or
+            ((name == "receiver.tmp") and (point != "create"))
+          then 54
+          else 0
+          end
+        if info.size != size then error end
+      end
+    else error
+    then
+      d.dispose()
     end

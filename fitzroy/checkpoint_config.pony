@@ -44,6 +44,13 @@ class val CheckpointConfig
   FileLookup, FileRead, FileWrite, FileCreate, FileRemove, FileRename,
   FileStat, FileSync, and FileChmod.
 
+  The filesystem must support non-blocking exclusive flock on directories
+  and regular files. For recovery after a crash during lock creation,
+  the process umask must permit owner read and write access.
+  Keep receiver files out of the checkpoint directory.
+  Fitzroy reserves receiver, receiver.init, receiver.lock and receiver.tmp
+  for the receiver.
+
   Fitzroy saves a checkpoint after every every_frames completed input frames.
   On each checkpoint, Fitzroy serializes all keyed state and syncs both the
   checkpoint file and directory while input processing pauses. On a clean
@@ -72,8 +79,10 @@ primitive MakeCheckpointConfig
   Construct a validated CheckpointConfig. MakeCheckpointConfig checks that
   revision is nonempty and every_frames is positive. At launch,
   Fitzroy.build_recoverable_application verifies that the directory exists, is
-  not a symlink, and grants the required file capabilities. It then acquires an
-  exclusive lock in that directory.
+  not a symlink, and grants the required file capabilities.
+  Fitzroy locks the directory and checks for receiver files. If it finds
+  none, it acquires the worker's file lock before releasing the directory
+  lock.
   """
   fun apply(
     directory: files.FilePath,

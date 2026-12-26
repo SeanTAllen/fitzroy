@@ -81,6 +81,18 @@ primitive \nodoc\ _CheckManifest
     let s = _RestoreLedger(b, fence, head, next) as _LedgerState
     let bytes = _LedgerManifestFile.encode(s) as _Bytes
     let read = _LedgerManifestFile.decode(bytes) as _LedgerState
+    check(h, b, fence, head, next, read)?
+    bytes
+
+  fun check(
+    h: (pt.TestHelper | pt.PropertyHelper),
+    b: _LedgerBinding,
+    fence: U64,
+    head: (_LedgerReceipt | None),
+    next: _LedgerNext,
+    read: _LedgerState)
+    ?
+  =>
     h.assert_true(b.matches(read.binding))
     h.assert_eq[U64](fence, read.fence)
     match \exhaustive\ head
@@ -97,7 +109,6 @@ primitive \nodoc\ _CheckManifest
       let aborted = read.next as _LedgerAborted
       _LedgerFixture.check(h, a.receipt, aborted.receipt)
     end
-    bytes
 
 class \nodoc\ iso _TestManifestStates is pt.UnitTest
   fun name(): String => "ledger/manifest/states"
