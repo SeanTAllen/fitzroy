@@ -4,7 +4,14 @@ primitive \nodoc\ _LedgerHelper
   fun run(env: Env, root: files.FilePath, mode: String) ? =>
     let f = _ReceiverFixture
     let dir = f.path(root, "data")?
-    if mode.at("receiver-resolve-") then
+    if mode.at("receiver-live-check-") then
+      _LiveRestart(root, dir, mode.substring(20))?.verify()?
+      env.out.print("committed")
+      return
+    elseif mode.at("receiver-live-") then
+      _LiveRestart(root, dir, mode.substring(14))?.crash()?
+      error
+    elseif mode.at("receiver-resolve-") then
       _ResolutionRestart(root, dir, mode.substring(17))?.crash()?
       error
     elseif mode.at("receiver-repeat-") then

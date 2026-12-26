@@ -1,5 +1,19 @@
 use files = "files"
 
+primitive _CheckDestination
+  fun apply(d: _LedgerDirectory, name: String, point: String, step: String)
+    : (String | None)
+  =>
+    let dest =
+      if d.io.fail(point) then _StatError
+      else _StorageUtil.stat_at(d.dir, name)
+      end
+    match \exhaustive\ dest
+    | _StatMissing => None
+    | _StatError => step + "stat failed"
+    | let _: files.FileInfo => step + "destination exists"
+    end
+
 primitive _PublishLedgerHead
   fun apply(
     d: _LedgerDirectory,
@@ -25,7 +39,8 @@ primitive _PublishLedgerHead
       None
     end
     match _LedgerManifestIO.install(d, next, "head-")
-    | let err: String => err
+    | let err: String =>
+      err + " (publish head for checkpoint " + receipt.cp_id.string() + ")"
     else next
     end
 
@@ -35,14 +50,8 @@ primitive _PublishLedgerHead
     let step: String = "receiver / promote / " + r.cp_id.string() + " / "
     // renameat can replace an existing file. The receiver holds the writer
     // lock across both the absence check and the rename.
-    let dest =
-      if d.io.fail("promotion-stat") then _StatError
-      else _StorageUtil.stat_at(d.dir, name)
-      end
-    match \exhaustive\ dest
-    | _StatMissing => None
-    | _StatError => return step + "stat failed"
-    | let _: files.FileInfo => return step + "destination exists"
+    match _CheckDestination(d, name, "promotion-stat", step)
+    | let err: String => return err
     end
     let failure: String = step + "rename failed"
     let result =
@@ -53,7 +62,9 @@ primitive _PublishLedgerHead
     | let _: String => return failure
     end
     d.io.after("promote")
-    _LedgerManifestIO.sync(d, "promoted")
+    match _LedgerManifestIO.sync(d, "promoted")
+    | let _: String => step + "directory sync failed"
+    end
 
 primitive _PublishAbort
   fun apply(

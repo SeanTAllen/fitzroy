@@ -261,6 +261,22 @@ actor \nodoc\ Main is pt.TestList
     do
       test(_TestStorageCrash("receiver-resolve-" + point, "resolved\n"))
     end
+    for phase in ["prepare-"; "head-"].values() do
+      for op in
+        ["create"; "write"; "sync"; "close"; "rename"; "publish"].values()
+      do
+        let mode: String = "receiver-live-" + phase + op
+        test(_TestStorageCrash(mode, "committed\n"))
+      end
+    end
+    for point in
+      [ "attempt-create"; "attempt-header"; "attempt-record-1"
+        "attempt-record-2"; "attempt-trailer"; "attempt-flush"; "attempt-sync"
+        "attempt-close"; "attempt-publish"; "decision"; "promote"; "promoted" ]
+        .values()
+    do
+      test(_TestStorageCrash("receiver-live-" + point, "committed\n"))
+    end
     _RecoveryTests(test)
     _CoordLaunchTests(test)
     _CoordCrashTests(test)

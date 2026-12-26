@@ -72,10 +72,10 @@ primitive _LedgerManifestIO
     match _StorageUtil.remove_regular(d.dir, d.fd, tmp)
     | let _: String => return "receiver / storage / cleanup failed"
     end
-    if io.fail("create") then return _write_error() end
+    if io.fail("create") then return _create_error() end
     let fd =
       match \exhaustive\ _StorageUtil.open_private_create(d.dir, d.fd, tmp)
-      | let _: String => return _write_error()
+      | let _: String => return _create_error()
       | let file: _OwnedFD => file
       end
     io.after("create")
@@ -100,10 +100,11 @@ primitive _LedgerManifestIO
     : (String | None)
   =>
     let output = _FileImageOutput(fd, caps where cap = bytes.size().min(65_536))
-    if io.fail("write") or (not output.writev([bytes])) or
-      io.fail("flush") or (output.flush() isnt None)
-    then
-      return _write_error()
+    if io.fail("write") or (not output.writev([bytes])) then
+      return "receiver / storage / manifest write failed"
+    end
+    if io.fail("flush") or (output.flush() isnt None) then
+      return "receiver / storage / manifest flush failed"
     end
     io.after("write")
     let err_msg = "receiver / storage / file sync failed"
@@ -134,5 +135,5 @@ primitive _LedgerManifestIO
 
   fun _read_error(): String => "receiver / storage / manifest read failed"
   fun _close_error(): String => "receiver / storage / manifest close failed"
-  fun _write_error(): String => "receiver / storage / manifest write failed"
+  fun _create_error(): String => "receiver / storage / manifest create failed"
   fun _invalid(): String => "receiver / storage / invalid manifest"

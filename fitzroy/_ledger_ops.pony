@@ -12,6 +12,11 @@ class _LedgerIO is _LockObserver
     _ops = ops
     _prefix = prefix
 
+  fun ref attempt_writer(fd: _OwnedFD): (_RawWriter | None) =>
+    match _ops
+    | let test: _AttemptObserver => test.attempt_writer(fd)
+    end
+
   fun _name(point: String): String =>
     if _prefix.size() == 0 then point else _prefix + point end
 
