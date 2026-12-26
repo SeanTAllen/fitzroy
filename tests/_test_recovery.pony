@@ -2094,27 +2094,31 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
     _cleanup_dir()
 
 primitive \nodoc\ _CorruptDigest
-  fun apply(dir: files.FilePath): Bool =>
+  fun apply(dir: files.FilePath, name: String = "current"): Bool =>
     try
-      let cur = files.FilePath.from(dir, "current", dir.caps)?
+      let cur = files.FilePath.from(dir, name, dir.caps)?
       let f = files.File(cur)
       if f.errno() isnt files.FileOK then return false end
       let size = f.size()
-      if size < 32 then
+      if (f.errno() isnt files.FileOK) or (size < 32) then
         f.dispose()
         return false
       end
-      f.seek_start(size - 1)
-      let last = f.read(1)
-      if last.size() != 1 then
-        f.dispose()
-        return false
+      try
+        f.seek_start(size - 1)
+        let last = f.read(1)
+        if (f.errno() isnt files.FileOK) or (last.size() != 1) then error end
+        let flipped: U8 = last(0)? xor 0xff
+        f.seek_start(size - 1)
+        if (f.errno() isnt files.FileOK) or
+          (not f.write(recover val [flipped] end))
+        then
+          error
+        end
+        f.sync()
+        f.errno() is files.FileOK
+      else false
+      then f.dispose()
       end
-      let flipped: U8 = last(0)? xor 0xff
-      f.seek_start(size - 1)
-      let ok = f.write(recover val [flipped] end)
-      f.sync()
-      f.dispose()
-      ok
     else false
     end

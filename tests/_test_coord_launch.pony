@@ -86,6 +86,7 @@ class \nodoc\ val _Round
   let output: String
   let pause: U64
   let fault: String
+  let trial: (_CrashStep | None)
 
   new val create(
     base': U64,
@@ -94,7 +95,8 @@ class \nodoc\ val _Round
     acks': Array[U64] val,
     output': String,
     pause': U64 = 0,
-    fault': String = "")
+    fault': String = "",
+    trial': (_CrashStep | None) = None)
   =>
     base = base'
     every = every'
@@ -103,10 +105,35 @@ class \nodoc\ val _Round
     output = output'
     pause = pause'
     fault = fault'
+    trial = trial'
 
-  fun clean(): Bool => (fault == "") or (fault == "locks")
+  fun clean(): Bool =>
+    match trial
+    | let step: _CrashStep => step.clean()
+    else (fault == "") or (fault == "locks")
+    end
+
+  fun send_end(): Bool =>
+    match trial
+    | let step: _CrashStep => step.ending or step.clean()
+    else clean()
+    end
+
+  fun accepts_output(bytes: String box): Bool =>
+    if (trial isnt None) and (not clean()) then output.at(bytes)
+    else output == bytes
+    end
+
+  fun opens_sink(): Bool =>
+    match trial
+    | let step: _CrashStep => step.opens_sink()
+    else (not startup()) or (fault == "epoch")
+    end
 
   fun startup(): Bool =>
+    match trial
+    | let step: _CrashStep => return step.startup()
+    end
     match fault
     | "bind" | "mismatch" | "refused" | "damage-source" | "damage-sink"
     | "peer-refused" | "epoch" => true
@@ -186,6 +213,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
   var _acks: USize = 0
   var _sent: USize = 0
   embed _output: String ref = String
+  embed _history: _CrashHistory = _CrashHistory
   var _obstruction: (files.FilePath | None) = None
   var _saved_epoch: String = ""
   var _stopping: Bool = false
@@ -208,6 +236,16 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
   be sink_listened(port: U16) =>
     if _stopping then return end
     _port = port
+    match _round.trial
+    | let step: _CrashStep =>
+      try _history.prepare(step, _source, _sink)?
+      else
+        _fail("cannot prepare worker directories")
+        return
+      end
+      _launch(step.first())
+      return
+    end
     if (_round.fault == "refused") or (_round.fault == "peer-refused") then
       _receiver.verify_unused()
       return
@@ -228,13 +266,9 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
 
   fun _epoch(): String ? =>
     let dir = _damaged_dir()
-    let f = files.File.open(files.FilePath.from(dir, "epoch", dir.caps)?)
-    try
-      if f.size() == 0 then error end
-      String.from_array(f.read(f.size()))
-    else error
-    then f.dispose()
-    end
+    let bytes = _FixtureFile.read(dir, "epoch")?
+    if bytes == "" then error end
+    bytes
 
   fun ref _launch(id: USize) =>
     let listener = (id == 1) or (id == 3)
@@ -250,10 +284,18 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       else _round.every.string()
       end
     let args: Array[String] val =
-      [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
-        port.string() ]
+      match _round.trial
+      | let step: _CrashStep =>
+        step.args(dir, role, port, _port, interval)
+      else
+        [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
+          port.string() ]
+      end
     let program =
-      if (_round.fault == "locks") and (id <= 2) then "tests"
+      if (_round.trial isnt None) or
+        ((_round.fault == "locks") and (id <= 2))
+      then
+        "tests"
       else "word_count"
       end
     match \exhaustive\
@@ -269,6 +311,11 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
 
   be proc_listening(id: USize, port: U16) =>
     if _stopping then return end
+    match _round.trial
+    | let step: _CrashStep if step.solo != 0 =>
+      _fail("rejected worker opened a port")
+      return
+    end
     if (id > 2) or (port == 0) then
       _fail("unexpected listener")
     elseif id == 1 then
@@ -326,7 +373,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       client.send_msg(_RecMsg.data(frame, body)?)
       if frame == _round.pause then return end
     end
-    if _round.clean() then
+    if _round.send_end() then
       client.send_msg(_RecMsg.finish(_round.base + _sent.u64()))
     end
 
@@ -361,8 +408,8 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
 
   be sink_closed(id: USize) =>
     if _stopping then return end
-    if (id != 1) or (_output != _round.output) or
-      (_round.startup() and (_round.fault != "epoch"))
+    if (id != 1) or (not _round.accepts_output(_output)) or
+      (not _round.opens_sink())
     then
       _fail("unexpected output " + _output.clone())
       return
@@ -410,6 +457,11 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     end
 
   fun _expected(id: USize, status: _Status, out: String, err: String): Bool =>
+    let prefix = _prefix(id)
+    match _round.trial
+    | let step: _CrashStep if not step.clean() =>
+      return step.expected(id, status, out, err, prefix)
+    end
     let code =
       match status
       | let exit: proc.Exited => exit.exit_code()
@@ -419,13 +471,6 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       return (code == 1) and (out == "") and
         err.contains("checkpoint / storage / store locked")
     end
-    let prefix: String =
-      if (id == 1) and (_peer_port != 0) then
-        "peer 127.0.0.1 " + _peer_port.string() + "\n"
-      elseif (id == 2) and (_input != 0) then
-        "listening 127.0.0.1 " + _input.string() + "\nready\n"
-      else ""
-      end
     if _round.clean() then
       let count = _round.base + _round.frames.size().u64()
       (code == 0) and (err == "") and
@@ -435,6 +480,14 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
         err.contains(_round.error_for(id == 1))
     end
 
+  fun _prefix(id: USize): String =>
+    if (id == 1) and (_peer_port != 0) then
+      "peer 127.0.0.1 " + _peer_port.string() + "\n"
+    elseif (id == 2) and (_input != 0) then
+      "listening 127.0.0.1 " + _input.string() + "\nready\n"
+    else ""
+    end
+
   fun ref _advance() =>
     if (_listener isnt None) or (_connector isnt None) or
       (_contender isnt None)
@@ -442,7 +495,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       return
     end
     if _round.startup() then
-      if (not _sink_done) and (_round.fault == "epoch") then return end
+      if (not _sink_done) and _round.opens_sink() then return end
       if not _sink_done then
         _receiver.verify_unused()
         return
@@ -452,6 +505,14 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     end
     _receiver.shutdown()
     try
+      match _round.trial
+      | let step: _CrashStep =>
+        match _history.check_pair(step, _source, _sink, _sent == 0)?
+        | let problem: String =>
+          _fail(problem)
+          return
+        end
+      end
       match _obstruction = None
       | let path: files.FilePath => if not path.remove() then error end
       end

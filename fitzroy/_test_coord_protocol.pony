@@ -3721,6 +3721,8 @@ class \nodoc\ _NthEpochFailHook is _CoordStoreHooks
 
   new create(fail_at: USize) => _fail_at = fail_at
 
+  fun ref before_ack() => None
+  fun ref before_sink() => None
   fun ref after_write(): (String | None) => None
   fun ref after_sync(): (String | None) => None
   fun ref after_rename(): (String | None) => None

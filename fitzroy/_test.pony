@@ -5,6 +5,10 @@ use pt = "pony_test"
 actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
+      if env.args(1)? == "--fitzroy-coord-helper" then
+        _CoordHelper.run(env)
+        return
+      end
       if env.args(1)? == "--fitzroy-storage-helper" then
         _StorageHelper.run(env)
         return
@@ -17,6 +21,19 @@ actor \nodoc\ Main is pt.TestList
   fun tag observe_locks(env: Env, dir: files.FilePath): Env =>
     let probe = _LockProbe(env, dir)
     Env(env.root, env.input, probe, env.err, env.args, env.vars, env.exitcode)
+
+  fun tag coord_epoch(cut: USize, listener: Bool, bytes: String)
+    : (String, U64, U64) ?
+  =>
+    let s = _CoordInspect.spec(cut, listener)?
+    let rec =
+      _EpochFile.decode(bytes.array(), s.role, s.spec_digest) as _EpochRecord
+    (String.from_array(rec.cluster_id), rec.epoch, rec.min_peer_epoch)
+
+  fun tag coord_image(cut: USize, listener: Bool, bytes: String)
+    : ((U64, U64, U64), String, String) ?
+  =>
+    _CoordInspect.image(_CoordInspect.spec(cut, listener)?, bytes.array())?
 
   fun tag tests(test: pt.PonyTest) =>
     test(_TestFrames)

@@ -13,7 +13,9 @@ actor \nodoc\ Main is pt.TestList
         w.Main(f.Main.make().observe_locks(env, dir))
         return
       end
-      if env.args(1)? == "--fitzroy-storage-helper" then
+      if (env.args(1)? == "--fitzroy-storage-helper") or
+        (env.args(1)? == "--fitzroy-coord-helper")
+      then
         f.Main(env)
         return
       end
@@ -232,6 +234,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageConcurrentLock)
     _RecoveryTests(test)
     _CoordLaunchTests(test)
+    _CoordCrashTests(test)
 
   fun tag _peer_cli(test: pt.PonyTest, usage: String) =>
     for role in ["listen"; "connect"].values() do
