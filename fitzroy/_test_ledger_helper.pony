@@ -4,6 +4,10 @@ primitive \nodoc\ _LedgerHelper
   fun run(env: Env, root: files.FilePath, mode: String) ? =>
     let f = _ReceiverFixture
     let dir = f.path(root, "data")?
+    if mode.at("receiver-serve-") or mode.at("receiver-peer-") then
+      _TestServeHelper(env, dir, mode.substring(9))?
+      return
+    end
     if mode.at("receiver-live-check-") then
       _LiveRestart(root, dir, mode.substring(20))?.verify()?
       env.out.print("committed")
