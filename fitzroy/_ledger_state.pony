@@ -84,6 +84,14 @@ class val _LedgerAbort
 
 type _LedgerAction is (_LedgerReady | _LedgerCommit | _LedgerAbort)
 
+primitive _SameHead
+  fun apply(a: (_LedgerReceipt | None), b: (_LedgerReceipt | None)): Bool =>
+    match (a, b)
+    | (None, None) => true
+    | (let l: _LedgerReceipt, let r: _LedgerReceipt) => l.matches(r)
+    else false
+    end
+
 primitive _LedgerRecovery
   fun apply(
     state: _LedgerState,
@@ -103,12 +111,7 @@ primitive _LedgerRecovery
     match state.head
     | let h: _LedgerReceipt if h.epoch >= session => return _LedgerStale
     end
-    let agreed =
-      match (state.head, decision)
-      | (None, None) => true
-      | (let h: _LedgerReceipt, let d: _LedgerReceipt) => h.matches(d)
-      else false
-      end
+    let agreed = _SameHead(state.head, decision)
     match \exhaustive\ state.next
     | let p: _LedgerPrepared =>
       if p.receipt.epoch >= session then return _LedgerStale end
