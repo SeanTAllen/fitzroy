@@ -505,7 +505,7 @@ primitive _FileLocks
   fun worker(dir: files.Directory box, fd: _OwnedFD box)
     : (_OwnedFD | _StoreLocked | String)
   =>
-    for name in _LedgerNames.all().values() do
+    for name in _LedgerNames.markers().values() do
       match \exhaustive\ _StorageUtil.stat_at(dir, name)
       | _StatMissing => None
       | _StatError => return "checkpoint / storage / stat failed"

@@ -4,6 +4,13 @@ primitive \nodoc\ _LedgerHelper
   fun run(env: Env, root: files.FilePath, mode: String) ? =>
     let f = _ReceiverFixture
     let dir = f.path(root, "data")?
+    if mode.at("receiver-writer-") then
+      _WriterRestart.crash(root, dir, mode.substring(16))?
+      error
+    elseif mode.at("receiver-reopen-") then
+      _WriterRestart.verify(env, root, dir, mode.substring(16))?
+      return
+    end
     if mode == "receiver-verify" then
       let restart = _FixedClusterGen(f.other())
       let id = _LedgerStorage.init(dir, restart) as _Bytes
@@ -16,11 +23,11 @@ primitive \nodoc\ _LedgerHelper
     let retry = mode == "receiver-retry"
     let gen = if retry then _FixedClusterGen(f.other()) else f.gen() end
     let point = if retry then "remove" else mode.substring(9) end
-    let kill = _KillInit(root, point)
+    let kill = _KillLedger(root, point)
     _LedgerStorage.init(dir, gen, kill) as _Bytes
     error
 
-class \nodoc\ _KillInit is _LedgerOps
+class \nodoc\ _KillLedger is _LedgerOps
   let _root: files.FilePath
   let _point: String
 
@@ -41,3 +48,73 @@ class \nodoc\ _KillInit is _LedgerOps
       ifdef posix then @raise(I32(15)) end
     end
     ifdef posix then @raise(I32(9)) end
+
+primitive \nodoc\ _WriterRestart
+  fun _promoted(point: String): Bool =>
+    (point == "prepared-header") or (point == "prepared-close")
+
+  fun _file(point: String): String =>
+    if _promoted(point) then "committed.2" else "attempt.9.2" end
+
+  fun crash(root: files.FilePath, dir: files.FilePath, point: String) ? =>
+    _WriterFixture.seed(dir, _promoted(point))?
+    _evidence(root, dir, point, true)?
+    let hook = _KillLedger(root, point)
+    _drive(_OpenLedger(dir, _ReceiverFixture.id(), hook))?.dispose()
+
+  fun verify(
+    env: Env,
+    root: files.FilePath,
+    dir: files.FilePath,
+    point: String)
+    ?
+  =>
+    _evidence(root, dir, point, false)?
+    let binding = _SegmentFixture.binding()?
+    let owner = _drive(_OpenLedger(dir, binding.receiver))?
+    owner.dispose()
+    let s = owner.manifest as _LedgerState
+    if (not binding.matches(s.binding)) or (s.fence != 100) then error end
+    let first = _Segment.sealer(binding, 2, None, 100) as _SegmentSealer
+    first.add(1, 1, 1, ["seen"]) as None
+    let head = first.finish(3) as _LedgerReceipt
+    if not head.matches(s.head as _LedgerReceipt) then error end
+    let second = _Segment.sealer(binding, 9, head, 100) as _SegmentSealer
+    second.add(1, 4, 1, [""]) as None
+    second.add(2, 4, 2, ["held"]) as None
+    let pending = second.finish(7) as _LedgerReceipt
+    if not pending.matches((s.next as _LedgerPrepared).receipt) then error end
+    _evidence(root, dir, point, false)?
+    match \exhaustive\ owner.location
+    | _AtAttempt => env.out.print("attempt.9.2")
+    | _Promoted => env.out.print("committed.2")
+    | None => error
+    end
+
+  fun _drive(opener: _OpenLedger): _VerifiedLedger ? =>
+    var i: USize = 0
+    while i < 20 do
+      match opener.step()
+      | _StepProgress => i = i + 1
+      | let owner: _VerifiedLedger => return owner
+      else error
+      end
+    end
+    opener.dispose()
+    error
+
+  fun _evidence(
+    root: files.FilePath,
+    dir: files.FilePath,
+    point: String,
+    save: Bool)
+    ?
+  =>
+    let f = _ReceiverFixture
+    for name in ["receiver"; "committed.1"; _file(point)].values() do
+      let bytes = _ReadAllBytes(f.path(dir, name)?)?
+      let copy = f.path(root, "saved-" + name)?
+      if save then _CoordApp.write_raw(copy, bytes)?
+      elseif not _DigestBytes.equal(bytes, _ReadAllBytes(copy)?) then error
+      end
+    end

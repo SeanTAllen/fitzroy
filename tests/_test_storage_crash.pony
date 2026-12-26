@@ -218,7 +218,9 @@ actor \nodoc\ _CrashSequence is _StepSink
         if not files.FilePath.from(_dir, "data", _dir.caps)?.mkdir() then
           error
         end
-        _launch("init", _mode)
+        let phase =
+          if _mode.at("receiver-writer-") then "writer" else "init" end
+        _launch(phase, _mode)
       else
         _h.fail("failed to create receiver directory")
         _finish(false)
@@ -253,6 +255,17 @@ actor \nodoc\ _CrashSequence is _StepSink
     end
     if _done then return end
     match tag_name
+    | "writer" =>
+      let point: String = _mode.substring(16)
+      if not _ExpectExit.killed(_h, point, status, out, err, overflow, "") then
+        _finish(false)
+        return
+      end
+      if not _writer_files("SIGKILL") then
+        _finish(false)
+        return
+      end
+      _launch("verify", "receiver-reopen-" + point)
     | "init" | "retry" =>
       let point =
         if tag_name == "init" then _mode.substring(9) else "remove" end
@@ -318,8 +331,19 @@ actor \nodoc\ _CrashSequence is _StepSink
       end
       _launch("verify", "verify")
     | "verify" =>
-      _finish(
-        _ExpectExit(_h, tag_name, status, out, err, overflow, _expected))
+      let ok = _ExpectExit(_h, tag_name, status, out, err, overflow, _expected)
+      _finish(ok and ((not _mode.at("receiver-writer-")) or
+        _writer_files("restart")))
+    end
+
+  fun _writer_files(stage: String): Bool =>
+    let point: String = _mode.substring(16)
+    try
+      _WriterRemnants(_dir, point, _expected.trim(0, _expected.size() - 1))?
+      true
+    else
+      _h.fail("unexpected writer files after " + stage + " at " + point)
+      false
     end
 
   fun ref _finish(ok: Bool) =>
@@ -506,6 +530,26 @@ primitive \nodoc\ _InitRemnants
           else 0
           end
         if info.size != size then error end
+      end
+    else error
+    then
+      d.dispose()
+    end
+
+primitive \nodoc\ _WriterRemnants
+  fun apply(root: files.FilePath, point: String, pending: String) ? =>
+    let mark = files.FilePath.from(root, "at-" + point, root.caps)?
+    if not files.FileInfo(mark)?.directory then error end
+    let path = files.FilePath.from(root, "data", root.caps)?
+    let d = files.Directory(path)?
+    try
+      if d.entries()?.size() != 4 then error end
+      for name in
+        ["receiver"; "receiver.lock"; "committed.1"; pending].values()
+      do
+        let info = d.infoat(name)?
+        if (not info.file) or info.symlink then error end
+        if (name == "receiver.lock") != (info.size == 0) then error end
       end
     else error
     then

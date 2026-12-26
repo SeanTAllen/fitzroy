@@ -240,6 +240,12 @@ actor \nodoc\ Main is pt.TestList
     for point in ["rename"; "publish"; "remove"; "confirm"].values() do
       test(_TestStorageCrash("receiver-" + point, "receiver-1234567\n"))
     end
+    for point in ["record"; "prepared-record"; "verified"].values() do
+      test(_TestStorageCrash("receiver-writer-" + point, "attempt.9.2\n"))
+    end
+    for point in ["prepared-header"; "prepared-close"].values() do
+      test(_TestStorageCrash("receiver-writer-" + point, "committed.2\n"))
+    end
     _RecoveryTests(test)
     _CoordLaunchTests(test)
     _CoordCrashTests(test)

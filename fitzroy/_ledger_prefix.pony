@@ -78,7 +78,7 @@ class _PrefixScan
       end
     let io = _dir.io
     if io.fail("segment-open") then return _error(cp, "open failed") end
-    let name: String = "committed." + cp.string()
+    let name = _LedgerNames.committed(cp)
     (let fd, let size) =
       match \exhaustive\
         _StorageUtil.open_regular_sized(_dir.dir, _dir.fd, name)
@@ -115,7 +115,7 @@ class _PrefixScan
     // The size only limits prefetch. The reader still checks EOF.
     let input = _FileImageInput(fd, size)
     match \exhaustive\ _Segment.after(input, binding, _prior)
-    | let err: _SegmentError => "header " + _reason(err)
+    | let err: _SegmentError => "header " + _SegmentReason(err)
     | let reader: _SegmentReader => _PrefixFile(fd, reader, preview)
     end
 
@@ -126,7 +126,7 @@ class _PrefixScan
     let io = _dir.io
     if io.fail("next") then return _error(cp, "read failed") end
     match \exhaustive\ active.reader.next()
-    | let err: _SegmentError => _error(cp, "read " + _reason(err))
+    | let err: _SegmentError => _error(cp, "read " + _SegmentReason(err))
     | let record: _ProvisionalRecord =>
       io.after("record")
       if _replay then record else _StepProgress end
@@ -160,7 +160,8 @@ class _PrefixScan
     let pass = if _replay then "replay" else "verify" end
     "receiver / " + pass + " / " + cp.string() + " / " + message
 
-  fun _reason(problem: _SegmentError): String =>
+primitive _SegmentReason
+  fun apply(problem: _SegmentError): String =>
     match \exhaustive\ problem
     | _SegmentVersion => "unsupported version"
     | _SegmentIOError => "I/O error"

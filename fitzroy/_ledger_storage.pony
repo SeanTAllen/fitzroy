@@ -33,6 +33,18 @@ primitive _LedgerStorage
     ops: (_LedgerOps | None) = None)
     : (_LockedLedger | _StoreLocked | String)
   =>
+    match \exhaustive\ _load(path, expected, ops)
+    | let err: (_StoreLocked | String) => err
+    | (let d: _LedgerDirectory, let manifest: _LedgerManifest) =>
+      _LockedLedger._create(d, manifest)
+    end
+
+  fun _load(
+    path: files.FilePath,
+    expected: _Bytes,
+    ops: (_LedgerOps | None))
+    : ((_LedgerDirectory, _LedgerManifest) | _StoreLocked | String)
+  =>
     let directory =
       match \exhaustive\ _open(path, false, ops)
       | let err: (_StoreLocked | String) => return err
@@ -52,7 +64,7 @@ primitive _LedgerStorage
         directory.dispose()
         return "receiver / storage / identity mismatch"
       end
-      _LockedLedger._create(directory, manifest)
+      (directory, manifest)
     end
 
   fun _open(path: files.FilePath, provision: Bool, ops: (_LedgerOps | None))
