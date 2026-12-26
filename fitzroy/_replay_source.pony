@@ -4,8 +4,8 @@ use net = "net"
 actor _ReplaySource is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
   let _run: _Run
-  let _sink: _Writer
-  let _session: _ReplaySession
+  let _sink: (_Sink | _CoordConnect)
+  let _session: (_ReplaySession | _ConnectorSession)
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _frames: _Frames
   embed _reader: m.ZeroCopyReader = m.ZeroCopyReader
@@ -18,7 +18,20 @@ actor _ReplaySource is
     auth: net.TCPServerAuth,
     fd: U32,
     session: _ReplaySession iso,
-    sink: _Writer)
+    sink: _Sink)
+  =>
+    _run = run
+    _sink = sink
+    _session = consume session
+    _frames = _Frames(_ReplayWire.limit())
+    _socket = net.TCPConnection.server(auth, fd, this, this)
+
+  new coordinated(
+    run: _Run,
+    auth: net.TCPServerAuth,
+    fd: U32,
+    session: _ConnectorSession iso,
+    sink: _CoordConnect)
   =>
     _run = run
     _sink = sink
@@ -70,6 +83,12 @@ actor _ReplaySource is
 
   be _step_checkpoint() =>
     _phase.step_checkpoint(this)
+
+  be downstream_prepared(cp_id: U64, digest: _Bytes) =>
+    _phase.downstream_prepared(this, cp_id, digest)
+
+  be downstream_committed(cp_id: U64) =>
+    _phase.downstream_committed(this, cp_id)
 
   be release_store() =>
     _phase.release_store(this)
@@ -132,18 +151,55 @@ actor _ReplaySource is
   fun ref start_checkpoint()
     : (_ReplayWaitDownstream | _DriverBusy | String | None)
   =>
-    _session.start_checkpoint()
+    match \exhaustive\ _session
+    | let local: _ReplaySession => local.start_checkpoint()
+    | let session: _ConnectorSession =>
+      match \exhaustive\ session.begin_prepare()
+      | (let cp_id: U64, let pos: U64) =>
+        match _sink
+        | let peer: _CoordConnect =>
+          peer.prepare(cp_id, pos, this)
+          _ReplayWaitDownstream
+        else _invalid()
+        end
+      | _DriverBusy => _DriverBusy
+      | let reason: String => reason
+      end
+    end
 
   fun ref start_local_commit(cp_id: U64, digest: _Bytes): (String | None) =>
-    _Unreachable()
-    "checkpoint / write / not coordinated"
+    match _session
+    | let session: _ConnectorSession =>
+      session.begin_local_commit(cp_id, digest)
+    else _invalid()
+    end
 
   fun ref step_checkpoint()
     : (_StepProgress | U64 | _ReplayWaitDownstream | String)
   =>
-    _session.step_checkpoint()
+    match \exhaustive\ _session
+    | let local: _ReplaySession => local.step_checkpoint()
+    | let session: _ConnectorSession =>
+      match \exhaustive\ session.step_local_commit()
+      | _StepProgress => _StepProgress
+      | (let _: U64, let _: U64) =>
+        match _sink
+        | let peer: _CoordConnect =>
+          peer.local_committed()
+          _ReplayWaitDownstream
+        else _invalid()
+        end
+      | let reason: String => reason
+      end
+    end
 
   fun ref finish_downstream_commit(cp_id: U64): (U64 | String) =>
+    match _session
+    | let session: _ConnectorSession => session.finish_commit(cp_id)
+    else _invalid()
+    end
+
+  fun _invalid(): String =>
     _Unreachable()
     "checkpoint / write / not coordinated"
 

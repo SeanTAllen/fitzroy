@@ -1,3 +1,4 @@
+use files = "files"
 use net = "net"
 use pt = "pony_test"
 
@@ -12,6 +13,10 @@ actor \nodoc\ Main is pt.TestList
     pt.PonyTest(env, this)
 
   new make() => None
+
+  fun tag observe_locks(env: Env, dir: files.FilePath): Env =>
+    let probe = _LockProbe(env, dir)
+    Env(env.root, env.input, probe, env.err, env.args, env.vars, env.exitcode)
 
   fun tag tests(test: pt.PonyTest) =>
     test(_TestFrames)
@@ -41,6 +46,9 @@ actor \nodoc\ Main is pt.TestList
     test(_TestPeerEvents)
     test(_TestPeerReads)
     test(_TestClock)
+    test(_TestPeerConfig)
+    test(_TestCoordTimers)
+    test(_TestLatePeer)
     test(_TestLifecycle)
     test(_TestImage)
     test(_TestImageLimits)

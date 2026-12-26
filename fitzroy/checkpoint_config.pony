@@ -30,7 +30,7 @@ type CheckpointConfigError is (EmptyRevision | ZeroCheckpointInterval)
 
 class val CheckpointConfig
   """
-  Configuration for single-worker checkpointing and recovery. Create a
+  Configuration for checkpointing and recovery. Create a
   CheckpointConfig with MakeCheckpointConfig.
 
   Give each application a nonempty revision. Change the revision when a
@@ -39,7 +39,8 @@ class val CheckpointConfig
   Fitzroy writes checkpoints as unencrypted mode 0600 files with an unkeyed
   SHA-256 digest for corruption detection. The replay TCP connection runs
   unencrypted. Use a trusted host and trusted network. The checkpoint
-  directory must already exist, must not be a symlink, and must grant
+  directory must be private to one worker. It must already exist.
+  It must not be a symlink. It must grant
   FileLookup, FileRead, FileWrite, FileCreate, FileRemove, FileRename,
   FileStat, FileSync, and FileChmod.
 

@@ -9,7 +9,9 @@ actor \nodoc\ Main
   new create(env: Env) =>
     try
       let arg = env.args(1)?
-      if (arg == "replay-no-codec") and (env.args.size() == 4) then
+      if ((arg == "replay-no-codec") or (arg == "coord-no-codec")) and
+        (env.args.size() == 4)
+      then
         _replay_no_codec(env, env.args(2)?.u16()?, env.args(3)?)?
         return
       end
@@ -108,8 +110,20 @@ actor \nodoc\ Main
       | let cfg: f.CheckpointConfig => cfg
       | let _: f.CheckpointConfigError => error
       end
-    f.Fitzroy.build_recoverable_application(
-      env, "Typed", replay_app, checkpoint)
+    if env.args(1)? == "coord-no-codec" then
+      let pair =
+        replay_keyed.to[U32, _Sum](
+          _Add, 3 where state_codec = _UnexpectedState(env.err))
+          .to_sink(output)
+      f.Fitzroy.build_recoverable_application(
+        env, "Typed", pair, checkpoint, f.MakePeerConfig.listen(0))
+    else
+      let launch: {(f.Application[f.Replayable], f.CheckpointConfig)} val =
+        f.Fitzroy~build_recoverable_application(env, "Typed" where peer = None)
+      let _ = launch
+      f.Fitzroy.build_recoverable_application(
+        env, "Typed", replay_app, checkpoint)
+    end
 
 class \nodoc\ val _Reader
   let _err: OutStream

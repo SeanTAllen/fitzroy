@@ -260,6 +260,10 @@ actor \nodoc\ _TestReplayClient is
 
   fun ref _on_closed() =>
     if not _closed then
+      if (_pending != 0) or (_buf.size() != 0) then
+        _fail("truncated replay response")
+        return
+      end
       _closed = true
       _owner.client_closed(_run_id)
     end
@@ -273,6 +277,7 @@ class \nodoc\ iso _RecProcNotify is proc.ProcessNotify
   let _owner: _RecProcOwner
   let _run_id: USize
   let _expect_listen: Bool
+  let _prefix: String
   embed _out: _Transcript = _Transcript
   embed _err: _Transcript = _Transcript
   embed _completion: _Completion = _Completion
@@ -281,11 +286,13 @@ class \nodoc\ iso _RecProcNotify is proc.ProcessNotify
   new iso create(
     owner: _RecProcOwner,
     run_id: USize,
-    expect_listen: Bool = true)
+    expect_listen: Bool = true,
+    peer: Bool = false)
   =>
     _owner = owner
     _run_id = run_id
     _expect_listen = expect_listen
+    _prefix = if peer then "peer 127.0.0.1 " else "listening 127.0.0.1 " end
 
   fun ref stdout(process: proc.ProcessMonitor ref, data: Array[U8] iso) =>
     _out.append(consume data)
@@ -294,8 +301,8 @@ class \nodoc\ iso _RecProcNotify is proc.ProcessNotify
       try
         let nl = text.find("\n")?
         let line = text.trim(0, nl.usize())
-        if line.at("listening 127.0.0.1 ") then
-          let port = line.trim(20).u16()?
+        if line.at(_prefix) then
+          let port = line.trim(_prefix.size()).u16()?
           _port_sent = true
           _owner.proc_listening(_run_id, port)
         end
@@ -334,7 +341,8 @@ primitive \nodoc\ _RecSpawn
     arguments: Array[String] val,
     owner: _RecProcOwner,
     run_id: USize,
-    expect_listen: Bool = true)
+    expect_listen: Bool = true,
+    peer: Bool = false)
     : (proc.ProcessMonitor | proc.ProcessError)
   =>
     let runner =
@@ -353,7 +361,7 @@ primitive \nodoc\ _RecSpawn
     proc.StartProcess(
       proc.StartProcessAuth(env.root),
       bp.ApplyReleaseBackpressureAuth(env.root),
-      _RecProcNotify(owner, run_id, expect_listen),
+      _RecProcNotify(owner, run_id, expect_listen, peer),
       path,
       args,
       [])
@@ -1120,7 +1128,7 @@ actor \nodoc\ _CorruptCheckpointRunner is
     | 1 =>
       match status
       | let ex: proc.Exited if ex.exit_code() == 0 =>
-        if not _corrupt_digest() then
+        if not _CorruptDigest(_dir) then
           _fail("failed to corrupt current checkpoint")
           return
         end
@@ -1139,31 +1147,6 @@ actor \nodoc\ _CorruptCheckpointRunner is
       else _fail("run 2 expected digest failure, got " + status.string() +
         " out=" + out + " err=" + err)
       end
-    end
-
-  fun _corrupt_digest(): Bool =>
-    try
-      let cur = files.FilePath.from(_dir, "current", _dir.caps)?
-      let f = files.File(cur)
-      if f.errno() isnt files.FileOK then return false end
-      let size = f.size()
-      if size < 32 then
-        f.dispose()
-        return false
-      end
-      f.seek_start(size - 1)
-      let last = f.read(1)
-      if last.size() != 1 then
-        f.dispose()
-        return false
-      end
-      let flipped: U8 = last(0)? xor 0xff
-      f.seek_start(size - 1)
-      let ok = f.write(recover val [flipped] end)
-      f.sync()
-      f.dispose()
-      ok
-    else false
     end
 
   fun ref _fail(reason: String) =>
@@ -2109,3 +2092,29 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
     | let p: proc.ProcessMonitor => p.dispose()
     end
     _cleanup_dir()
+
+primitive \nodoc\ _CorruptDigest
+  fun apply(dir: files.FilePath): Bool =>
+    try
+      let cur = files.FilePath.from(dir, "current", dir.caps)?
+      let f = files.File(cur)
+      if f.errno() isnt files.FileOK then return false end
+      let size = f.size()
+      if size < 32 then
+        f.dispose()
+        return false
+      end
+      f.seek_start(size - 1)
+      let last = f.read(1)
+      if last.size() != 1 then
+        f.dispose()
+        return false
+      end
+      let flipped: U8 = last(0)? xor 0xff
+      f.seek_start(size - 1)
+      let ok = f.write(recover val [flipped] end)
+      f.sync()
+      f.dispose()
+      ok
+    else false
+    end

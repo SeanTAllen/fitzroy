@@ -32,6 +32,8 @@ class \nodoc\ iso _TestStartup is pt.UnitTest
     let bin = files.Path.dir(h.env.args(0)?)
     let path =
       files.FilePath(files.FileAuth(h.env.root), files.Path.join(bin, _program))
+    // A parser regression must never run a worker in a shared directory.
+    let dir = _RecDir.make(files.FileAuth(h.env.root), "fitz-cli-")?
     let expected = _message
     let delay = time.Nanos.from_seconds(5)
     h.long_test(time.Nanos.from_seconds(15))
@@ -44,6 +46,12 @@ class \nodoc\ iso _TestStartup is pt.UnitTest
         end
         _CheckStream(h, "stdout", "", out)
         _CheckStream(h, "stderr", expected, err)
+        try h.assert_false(files.FilePath.from(dir, "lock")?.exists())
+        else h.fail("cannot check directory lock")
+        end
+        h.assert_true(dir.remove())
         h.complete(true)
       }
-    h.dispose_when_done(_Worker(h.env, path, _args, delay, delay, report))
+    let worker =
+      _Worker(h.env, path, _args, delay, delay, report where dir = dir)
+    h.dispose_when_done(worker)

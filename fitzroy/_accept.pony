@@ -4,11 +4,11 @@ use time = "time"
 actor _Accept is net.TCPListenerActor
   let _env: Env
   let _label: String
-  let _job: _Job
-  var _head: (_Inbound iso | None)
+  let _job: (_Job | _CoordinatedJob)
+  var _head: (_Inbound iso | _ListenerSession iso | None)
   var _socket: net.TCPListener = net.TCPListener.none()
-  let _timers: time.Timers = time.Timers
-  var _worker: (_Receive | None) = None
+  embed _startup: _Startup = _Startup(this)
+  var _worker: (_Receive | _CoordReceive | None) = None
   embed _life: _Lifecycle = _Lifecycle(_Binding)
 
   new create(
@@ -22,12 +22,28 @@ actor _Accept is net.TCPListenerActor
     _label = label
     _job = job
     _head = consume head
-    _timers(time.Timer(_Startup(this), time.Nanos.from_seconds(30)))
+    _listen(port)
+
+  new coordinated(
+    env: Env,
+    label: String,
+    job: _CoordinatedJob,
+    port: U16,
+    session: _ListenerSession iso)
+  =>
+    _env = env
+    _label = label
+    _job = job
+    _head = consume session
+    _listen(port)
+
+  fun ref _listen(port: U16) =>
+    _startup.start()
     match net.MakeMaxSpawn(1)
     | let limit: net.MaxSpawn =>
       _socket =
         net.TCPListener(
-          net.TCPListenAuth(env.root),
+          net.TCPListenAuth(_env.root),
           "127.0.0.1",
           port.string(),
           this where limit = limit)
@@ -54,38 +70,53 @@ actor _Accept is net.TCPListenerActor
   fun ref _on_closed() =>
     if _life.listening() then _fail("peer / listener closed") end
 
-  fun ref _on_accept(fd: U32): _Receive ? =>
+  fun ref _on_accept(fd: U32): (_Receive | _CoordReceive) ? =>
     if not _life.accept() then error end
-    let head: _Inbound iso =
-      match _head = None
-      | let value: _Inbound iso => consume value
-      else error
+    let worker =
+      match (_job, _head = None)
+      | (let job: _Job, let head: _Inbound iso) =>
+        _Receive(this, _env.root, fd, job, consume head)
+      | (let job: _CoordinatedJob, let session: _ListenerSession iso) =>
+        _CoordReceive(this, _env.root, fd, job, consume session)
+      else
+        _Unreachable()
+        error
       end
-    let worker = _Receive(this, _env.root, fd, _job, consume head)
     _worker = worker
     dispose()
     worker
 
+  be opening_sink() =>
+    if _life.starting() then _startup.start() end
+
   be started() =>
     if not _life.started() then return end
-    _timers.dispose()
+    _startup.dispose()
 
   be finished(count: U64) =>
     if not _life.finished() then return end
     _env.out.print("records " + count.string())
 
-  be startup_failed(reason: String) =>
-    if _life.setup() then _fail(reason) end
+  be suspend_startup() =>
+    if _life.setup() then _startup.suspend() end
+
+  be expired(timer: time.Timer tag, fired: Bool) =>
+    match _startup.expired(timer, fired)
+    | let reason: String => _fail(reason)
+    end
 
   be failed(reason: String) => _fail(reason)
 
   fun ref _fail(reason: String) =>
     let listening = _life.listening()
     if not _life.fail() then return end
-    _timers.dispose()
+    _startup.dispose()
     if listening then _socket.close() end
+    match _head = None
+    | let session: _ListenerSession iso => session.dispose()
+    end
     match _worker
-    | let worker: _Receive => worker.dispose()
+    | let worker: (_Receive | _CoordReceive) => worker.dispose()
     end
     _env.err.print(_label + " / " + reason)
     _env.exitcode(1)

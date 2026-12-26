@@ -8,7 +8,7 @@ primitive Fitzroy
   """
   Start a plain TCP pipeline with source and run it locally or across two
   workers with build_application. Start a replayable pipeline with
-  replay_source and run it on one worker with durable checkpointing and
+  replay_source and run it on one or two workers with durable checkpointing and
   recovery using build_recoverable_application. Finish any pipeline with
   Pipeline.to_sink.
   """
@@ -57,16 +57,23 @@ primitive Fitzroy
     env: Env,
     name: String,
     app: Application[Replayable],
-    checkpoint: CheckpointConfig)
+    checkpoint: CheckpointConfig,
+    peer: (PeerConfig | None) = None)
   =>
     """
-    Start a single-worker run with durable checkpointing and recovery. The
-    worker restores any existing checkpoint in checkpoint's directory before
-    connecting to the sink or accepting the replay sender. It reports its
-    listening address and readiness on stdout. On success, it reports the
-    cumulative input count (including restored frames) on stdout. On replay
-    after a crash, Fitzroy can emit results again when it sent them after the
-    last checkpoint. On failure the worker stops, reports the phase on stderr,
-    and sets a nonzero process exit code.
+    Start a recoverable run. Omit peer for a local run. For two workers,
+    use MakePeerConfig.listen on the sink worker and MakePeerConfig.connect
+    on the source worker. Use a separate directory for each worker.
+
+    Fitzroy restores the checkpoint before it connects to the sink or
+    accepts the replay sender. The input owner reports its listening
+    address and readiness on stdout. Each worker reports the cumulative
+    input count on success. Replay can repeat output after a crash. On
+    failure the worker reports the phase on stderr and sets a nonzero
+    process exit code.
     """
-    app._launch_recoverable(env, name, checkpoint)
+    match \exhaustive\ peer
+    | None => app._launch_recoverable(env, name, checkpoint)
+    | let config: PeerConfig =>
+      _CoordinatedLaunch(env, name, app, checkpoint, config)
+    end

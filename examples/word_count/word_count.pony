@@ -17,15 +17,18 @@ class val _RecoverableMode
   let port: U16
   let checkpoint: f.CheckpointConfig
   let stream_id: String
+  let peer: (f.PeerConfig | None)
 
   new val create(
     port': U16,
     checkpoint': f.CheckpointConfig,
-    stream_id': String)
+    stream_id': String,
+    peer': (f.PeerConfig | None))
   =>
     port = port'
     checkpoint = checkpoint'
     stream_id = stream_id'
+    peer = peer'
 
 type _RunMode is (_PlainMode | _RecoverableMode)
 
@@ -46,11 +49,12 @@ actor Main
         _build[f.Replayable](
           f.Fitzroy.replay_source[String]("Input", input), output)
       f.Fitzroy.build_recoverable_application(
-        env, "Word Count", app, mode.checkpoint)
+        env, "Word Count", app, mode.checkpoint, mode.peer)
     | None =>
       env.err.print(
         "usage: word_count SINK_PORT " +
-          "[listen|connect PORT | checkpoint DIR EVERY_FRAMES STREAM_ID]")
+          "[listen|connect PORT | checkpoint DIR EVERY_FRAMES " +
+          "STREAM_ID [listen|connect PORT]]")
       env.exitcode(1)
     end
 
@@ -74,7 +78,7 @@ actor Main
           else error
           end
         _PlainMode(port, worker)
-      | 6 =>
+      | 6 | 8 =>
         if env.args(2)? != "checkpoint" then error end
         let dir_arg = env.args(3)?
         if dir_arg.size() == 0 then error end
@@ -89,11 +93,26 @@ actor Main
           | let cfg: f.CheckpointConfig => cfg
           | let _: f.CheckpointConfigError => error
           end
-        _RecoverableMode(port, checkpoint, stream_id)
+        let peer = if env.args.size() == 8 then _peer(env.args)? end
+        _RecoverableMode(port, checkpoint, stream_id, peer)
       else error
       end
     else
       None
+    end
+
+  fun _peer(args: Array[String] val): f.PeerConfig ? =>
+    let text = args(7)?
+    let port = text.u16()?
+    if port.string() != text then error end
+    match args(6)?
+    | "listen" => f.MakePeerConfig.listen(port)
+    | "connect" =>
+      match \exhaustive\ f.MakePeerConfig.connect(port)
+      | let peer: f.PeerConfig => peer
+      | f.ZeroPeerPort => error
+      end
+    else error
     end
 
   fun _build[R: f.SourceMode](

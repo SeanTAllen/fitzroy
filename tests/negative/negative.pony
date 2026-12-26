@@ -76,6 +76,15 @@ actor Main
         f.Fitzroy.build_application(env, "Typed", replay_app)
         f.Fitzroy.build_application(
           env, "Typed", replay_app, f.WorkerConfig.listen("v1", 0))
+        f.PeerConfig._create(false, 0)
+        let peer = f.MakePeerConfig.listen(0)
+        f.Fitzroy.build_application(env, "Typed", plain_full, peer)
+        f.Fitzroy.build_recoverable_application(
+          env, "Typed", plain_full, checkpoint, peer)
+        f.Fitzroy.build_recoverable_application(
+          env, "Typed", replay_app, checkpoint, f.WorkerConfig.listen("v1", 0))
+        f.Fitzroy.build_recoverable_application(
+          env, "Typed", replay_app, checkpoint, f.MakePeerConfig.connect(1))
         f.Fitzroy.source[U32]("Input", replay_input)
         f.Fitzroy.replay_source[U32]("Input", input)
         f.ReplaySourceConfig[U32].framed(_Size, "127.0.0.1", 0, "s1")
