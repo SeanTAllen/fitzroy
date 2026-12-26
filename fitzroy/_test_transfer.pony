@@ -26,6 +26,12 @@ class \nodoc\ iso _TestTransfer is pt.UnitTest
     let with_key = _Record(raw.trim(4), 2, 3, true)?
     h.assert_eq[String]("", with_key.key as String)
     h.assert_eq[USize](0, with_key.body.size())
+    let no_bytes = recover val Array[ByteSeq].init("", 64) end
+    let fresh: _Transfer = _Transfer
+    let blank = fresh(no_bytes, 3) as Array[ByteSeq] val
+    for piece in blank.values() do h.assert_true(piece.size() > 0) end
+    let none = _Record(_Join(blank).trim(4), 1, 0, false)?
+    h.assert_eq[USize](0, none.body.size())
     let max = U64.max_value()
     let high: _Bytes =
       [ 0x96; 1; 1; 0xcf; 255; 255; 255; 255; 255; 255; 255; 255

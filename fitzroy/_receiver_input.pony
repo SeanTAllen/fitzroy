@@ -34,6 +34,35 @@ class _ReceiverInput
     String.from_array(bytes.clone())
 
   fun ref receipt(binding: _LedgerBinding): _LedgerReceipt ? =>
+    let r = _receipt(binding)?
+    if r.epoch >= session then error end
+    r
+
+  fun ref current(binding: _LedgerBinding, cp: U64): _LedgerReceipt ? =>
+    let r = _receipt(binding)?
+    if (r.epoch != session) or (r.cp_id != cp) then error end
+    r
+
+  fun ref terminal(binding: _LedgerBinding): (_LedgerReceipt | None) ? =>
+    if _reader.peek_u8()? == 0xc0 then
+      m.MessagePackZeroCopyDecoder.nil(_reader)?
+    else
+      let r = _receipt(binding)?
+      if r.epoch > session then error end
+      r
+    end
+
+  fun ref positive(): U64 ? =>
+    let n = uint()?
+    if n == 0 then error end
+    n
+
+  fun ref payload(): _Bytes ? =>
+    let bytes = m.MessagePackZeroCopyDecoder.byte_array(_reader)?
+    if bytes.size() > _Limits.bytes() then error end
+    bytes
+
+  fun ref _receipt(binding: _LedgerBinding): _LedgerReceipt ? =>
     if m.MessagePackZeroCopyDecoder.array(_reader)? != 7 then error end
     let epoch = uint()?
     let cp = uint()?
@@ -44,7 +73,7 @@ class _ReceiverInput
     let digest = fixed(32)?
     let r =
       _LedgerReceipt(binding, epoch, cp, base, prior, position, count, digest)
-    if (epoch >= session) or (not r.valid()) then error end
+    if not r.valid() then error end
     r
 
   fun ref optional(binding: _LedgerBinding): (_LedgerReceipt | None) ? =>

@@ -24,7 +24,7 @@ class _Transfer
     encoded: Bool = false)
     : (Array[ByteSeq] val | String)
   =>
-    (let size, _, let failure) =
+    (let size, let empty, let failure) =
       _Measure(chunks, if encoded then "output" else "peer" end)
     match failure
     | let reason: String => return reason
@@ -52,25 +52,35 @@ class _Transfer
       else
         m.MessagePackEncoder.nil(header)
       end
-      // bin32 with a single length for all chunks. Writer.write would
-      // copy small buffers into the header.
-      header.u8(0xc6)
-      header.u32_be(size.u32())
-      let prefix: buffered.Writer = buffered.Writer
-      prefix.u32_be((header.size() + size).u32())
-      let metadata = header.done()
-      prefix.reserve_chunks(1 + metadata.size() + chunks.size())
-      let output = prefix.done()
-      output.append(consume metadata)
-      for chunk in chunks.values() do
-        if chunk.size() > 0 then output.push(chunk) end
-      end
-      consume output
+      _ScatterBin(header, size, empty, chunks)
     else
       if encoded then "peer / cannot encode transfer / encoded output"
       else "peer / cannot encode transfer"
       end
     end
+
+primitive _ScatterBin
+  fun apply(
+    out: buffered.Writer,
+    size: USize,
+    empty: USize,
+    chunks: Array[ByteSeq] val)
+    : Array[ByteSeq] val
+  =>
+    // One bin32 covers all chunks, even when the record has no bytes.
+    // Writer.write would copy small chunks into the header.
+    out.u8(0xc6)
+    out.u32_be(size.u32())
+    let prefix: buffered.Writer = buffered.Writer
+    prefix.u32_be((out.size() + size).u32())
+    let metadata = out.done()
+    prefix.reserve_chunks(1 + metadata.size() + (chunks.size() - empty))
+    let output = prefix.done()
+    output.append(consume metadata)
+    for chunk in chunks.values() do
+      if chunk.size() > 0 then output.push(chunk) end
+    end
+    consume output
 
 class val _Record
   let frame: U64
