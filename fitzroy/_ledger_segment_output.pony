@@ -39,6 +39,18 @@ class _SegmentSealer
     _digest = digest
     _output = output
 
+  fun ref record(frame: U64, chunks: Array[ByteSeq] val)
+    : (U64, U64, (_SegmentError | None))
+  =>
+    if _closed then return (0, 0, _LedgerClosed) end
+    (let seq, let ord, let failure) = _interval.coordinates(frame)
+    match failure
+    | let err: (_LedgerOrder | _LedgerClosed) =>
+      _closed = true
+      (0, 0, err)
+    else (seq, ord, add(seq, frame, ord, chunks))
+    end
+
   fun ref add(
     sequence: U64,
     frame: U64,
