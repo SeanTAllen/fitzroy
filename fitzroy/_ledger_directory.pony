@@ -136,7 +136,7 @@ class _LedgerDirectory
     | let lock: _OwnedFD => lock.dispose()
     end
 
-  fun ref _claim(provision: Bool): (_ProvisionStage | _StoreLocked | String) =>
+  fun _has_lock(): (Bool | String) =>
     let names = _LedgerNames
     for name in
       ["lock"; "current"; "pending"; "epoch"; "epoch.pending"; "prepared"]
@@ -150,13 +150,33 @@ class _LedgerDirectory
     end
     match \exhaustive\ _StorageUtil.stat_at(dir, names.lock())
     | let info: files.FileInfo =>
-      if info.size != 0 then return _LedgerInventory._invalid() end
-      match _existing_lock()
-      | let err: (String | _StoreLocked) => return err
+      if (not _StorageUtil.is_regular(info)) or (info.size != 0) then
+        return _LedgerInventory._invalid()
       end
-    | _StatMissing =>
+      true
+    | _StatMissing => false
+    | _StatError => "receiver / storage / stat failed"
+    end
+
+  fun ref check_snapshot(): (String | None) =>
+    match \exhaustive\ _has_lock()
+    | let err: String => return err
+    | false => return "receiver / storage / missing lock"
+    | true => None
+    end
+    match _stage(false)
+    | let err: String => err
+    end
+
+  fun ref _claim(provision: Bool): (_ProvisionStage | _StoreLocked | String) =>
+    match \exhaustive\ _has_lock()
+    | let err: String => return err
+    | true =>
+      match _existing_lock()
+      | let failure: (String | _StoreLocked) => return failure
+      end
+    | false =>
       if not provision then return "receiver / storage / missing lock" end
-    | _StatError => return "receiver / storage / stat failed"
     end
     let stage =
       match \exhaustive\ _stage(provision)

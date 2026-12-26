@@ -66,6 +66,8 @@ class val _SegmentHeader
     _LedgerReceipt(binding, epoch, cp_id, base, previous, position, count, sum)
 
 primitive _Segment
+  fun header_size(): USize => 61
+
   fun sealer(
     binding: _LedgerBinding,
     epoch: U64,
@@ -186,7 +188,7 @@ primitive _Segment
     end
 
   fun _header(input: _ImageInput): (_Bytes | _SegmentError) =>
-    match \exhaustive\ _ExactRead(input, 61)
+    match \exhaustive\ _ExactRead(input, header_size())
     | _ImageInvalid => _LedgerInvalid
     | _ImageIOError => _SegmentIOError
     | let data: _Bytes =>
