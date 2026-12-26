@@ -11,7 +11,12 @@ primitive _LedgerNames
   fun temp(): String => "receiver.tmp"
   fun manifest(): String => "receiver"
 
-  fun all(): Array[String] val => [marker(); lock(); temp(); manifest()]
+  fun committed(cp: U64): String => "committed." + cp.string()
+
+  fun attempt(epoch: U64, cp: U64): String =>
+    "attempt." + epoch.string() + "." + cp.string()
+
+  fun markers(): Array[String] val => [marker(); lock(); temp(); manifest()]
 
 primitive _StartLedger
 primitive _ResumeLedger
