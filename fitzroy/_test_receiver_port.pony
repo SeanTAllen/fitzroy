@@ -8,6 +8,7 @@ class \nodoc\ _TestReceiverPort is (_ReceiverPort & _ReceiverSocket)
   var transport: (_ReceiverTransport | None) = None
   var mode: String = "inline"
   var inline_close: Bool = false
+  var notify_abort: Bool = true
   var id: USize = 0
   var closes: USize = 0
   var aborts: USize = 0
@@ -61,6 +62,7 @@ class \nodoc\ _TestReceiverPort is (_ReceiverPort & _ReceiverSocket)
 
   fun ref hard_close() =>
     aborts = aborts + 1
+    if not notify_abort then return end
     match transport
     | let t: _ReceiverTransport => t.closed()
     end

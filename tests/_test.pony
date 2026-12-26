@@ -277,6 +277,13 @@ actor \nodoc\ Main is pt.TestList
     do
       test(_TestStorageCrash("receiver-live-" + point, "committed\n"))
     end
+    for mode in
+      [ "wrong"; "bind"; "stop"; "input"; "early"; "partial"; "stale"
+        "cancel"; "live"; "vote" ].values()
+    do
+      test(_TestReceiverPair(mode))
+    end
+    test(_TestPairCapture)
     _RecoveryTests(test)
     _CoordLaunchTests(test)
     _CoordCrashTests(test)
