@@ -9,8 +9,11 @@ primitive _LedgerManifestIO
       | let _: String => return "receiver / storage / manifest open failed"
       | let file: _OwnedFD => file
       end
-    let result = _read_fd(fd, d.io)
-    if (not fd.close_checked()) or d.io.fail("read-close") then
+    read_open(fd, d.io)
+
+  fun read_open(fd: _OwnedFD, io: _LedgerIO): (_LedgerManifest | String) =>
+    let result = _read_fd(fd, io)
+    if (not fd.close_checked()) or io.fail("read-close") then
       return _close_error()
     end
     match \exhaustive\ result
@@ -26,12 +29,15 @@ primitive _LedgerManifestIO
 
   fun _read_fd(fd: _OwnedFD, io: _LedgerIO): (_Bytes | String) =>
     // Prevent prefetch beyond the first byte past the manifest size limit.
-    let input = _FileImageInput(fd, 1)
+    _read(_FileImageInput(fd, 1), io)
+
+  fun _read(input: _ImageInput, io: _LedgerIO): (_Bytes | String) =>
+    var window: USize = 65_536
     let limit = _LedgerManifestFile.max_size() + 1
     let data = recover iso Array[U8] end
     while data.size() < limit do
       if io.fail("read") then return _read_error() end
-      let request = (limit - data.size()).min(65_536)
+      let request = (limit - data.size()).min(window)
       let bytes: _Bytes = input.read(request)
       match input.errno()
       | files.FileEOF =>
@@ -41,6 +47,8 @@ primitive _LedgerManifestIO
         if (bytes.size() == 0) or (bytes.size() > request) then
           return _read_error()
         end
+        // Bound cumulative allocation on repeated short reads.
+        window = (bytes.size() * 2).min(65_536)
         data.copy_from(bytes, 0, data.size(), bytes.size())
       else return _read_error()
       end

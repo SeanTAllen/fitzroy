@@ -336,6 +336,28 @@ primitive _StorageUtil
     if not has_caps(path.caps) then
       return "checkpoint / storage / missing file capabilities"
     end
+    (let dir, let dir_fd) =
+      match \exhaustive\ open_directory(path)
+      | let err: String => return err
+      | (let d: files.Directory, let f: _OwnedFD) => (d, f)
+      end
+    match \exhaustive\ _FileLocks.exclusive(dir_fd.fd())
+    | None => (dir, dir_fd)
+    | let err: (_StoreLocked | String) =>
+      dir.dispose()
+      dir_fd.dispose()
+      err
+    end
+
+  fun can_read_directory(caps: files.FileCaps box): Bool =>
+    caps(files.FileLookup) and caps(files.FileRead) and caps(files.FileStat)
+
+  fun open_directory(path: files.FilePath)
+    : ((files.Directory, _OwnedFD) | String)
+  =>
+    if not can_read_directory(path.caps) then
+      return "checkpoint / storage / missing file capabilities"
+    end
     let pinfo =
       try
         let found = files.FileInfo(path)?
@@ -368,19 +390,24 @@ primitive _StorageUtil
       dir_fd.dispose()
       return "checkpoint / storage / invalid checkpoint directory"
     end
-    match \exhaustive\ _FileLocks.exclusive(dir_fd.fd())
-    | None => (dir, dir_fd)
-    | let err: (_StoreLocked | String) =>
-      dir.dispose()
-      dir_fd.dispose()
-      err
-    end
+    (dir, dir_fd)
 
   fun open_regular_readonly(
     dir: files.Directory box,
     dir_fd: _OwnedFD box,
     name: String)
     : (_OwnedFD | String)
+  =>
+    match \exhaustive\ open_regular_sized(dir, dir_fd, name)
+    | let err: String => err
+    | (let fd: _OwnedFD, _) => fd
+    end
+
+  fun open_regular_sized(
+    dir: files.Directory box,
+    dir_fd: _OwnedFD box,
+    name: String)
+    : ((_OwnedFD, USize) | String)
   =>
     let before =
       match \exhaustive\ stat_at(dir, name)
@@ -407,7 +434,7 @@ primitive _StorageUtil
       fd.dispose()
       return "checkpoint / storage / invalid checkpoint file"
     end
-    fd
+    (fd, before.size)
 
   fun write_and_rename(
     dir: files.Directory box,
@@ -709,6 +736,7 @@ class _FileImageOutput is _ImageOutput
 class _FileImageInput is _ImageInput
   let _fd: _OwnedFD
   let _fill_size: USize
+  var _window: USize
   let _empty: Array[U8] val = []
   var _buf: Array[U8] val = []
   var _offset: USize = 0
@@ -717,7 +745,8 @@ class _FileImageInput is _ImageInput
 
   new create(fd: _OwnedFD, fill_size: USize = 65_536) =>
     _fd = fd
-    _fill_size = fill_size.max(1)
+    _fill_size = fill_size.max(1).min(65_536)
+    _window = _fill_size
 
   fun errno(): files.FileErrNo => _errno
 
@@ -740,7 +769,8 @@ class _FileImageInput is _ImageInput
       end
       return _drain_and_read(len, avail)
     end
-    if len >= _fill_size then
+    let window = _window
+    if len >= window then
       let out = recover iso Array[U8](len) end
       let n = _read_once(out.cpointer(), len)
       if (n < 0) or (n.usize() > len) then
@@ -755,9 +785,9 @@ class _FileImageInput is _ImageInput
       out.undefined(got)
       return consume out
     end
-    let fresh = recover iso Array[U8](_fill_size) end
-    let n = _read_once(fresh.cpointer(), _fill_size)
-    if (n < 0) or (n.usize() > _fill_size) then
+    let fresh = recover iso Array[U8](window) end
+    let n = _read_once(fresh.cpointer(), window)
+    if (n < 0) or (n.usize() > window) then
       _errno = files.FileError
       return recover iso Array[U8] end
     end
@@ -786,7 +816,8 @@ class _FileImageInput is _ImageInput
     _buf = _empty
     _offset = 0
     let rem = len - avail
-    if rem >= _fill_size then
+    let window = _window
+    if rem >= window then
       let tail = recover iso Array[U8](rem) end
       let n = _read_once(tail.cpointer(), rem)
       if (n < 0) or (n.usize() > rem) then
@@ -800,9 +831,9 @@ class _FileImageInput is _ImageInput
       out.copy_from(tail_val, 0, avail, got)
       return consume out
     end
-    let fresh = recover iso Array[U8](_fill_size) end
-    let n = _read_once(fresh.cpointer(), _fill_size)
-    if (n < 0) or (n.usize() > _fill_size) then
+    let fresh = recover iso Array[U8](window) end
+    let n = _read_once(fresh.cpointer(), window)
+    if (n < 0) or (n.usize() > window) then
       _errno = files.FileError
       return recover iso Array[U8] end
     end
@@ -821,7 +852,7 @@ class _FileImageInput is _ImageInput
     end
     consume out
 
-  fun _read_once(dst: Pointer[U8] tag, count: USize): ISize =>
+  fun ref _read_once(dst: Pointer[U8] tag, count: USize): ISize =>
     ifdef posix then
       let fd = _fd.fd()
       if fd < 0 then return -1 end
@@ -829,6 +860,9 @@ class _FileImageInput is _ImageInput
       repeat
         n = @read(fd, dst, count)
       until (n >= 0) or (not _StorageUtil.is_eintr()) end
+      // A short physical read can make the next logical request tiny.
+      // Keep prefetch from allocating a full buffer for every such request.
+      if n > 0 then _window = _fill_size.min(n.usize() * 2) end
       n
     else -1
     end
