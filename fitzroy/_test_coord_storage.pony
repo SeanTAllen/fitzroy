@@ -355,8 +355,12 @@ primitive \nodoc\ _CoordApp
     let file = files.File.open(path)
     let raw: Array[U8] iso =
       try
-        let data = file.read(file.size())
-        if data.size() == 0 then error end
+        let n = file.size()
+        if (file.errno() isnt files.FileOK) or (n == 0) then error end
+        let data = file.read(n)
+        if (file.errno() isnt files.FileOK) or (data.size() != n) then
+          error
+        end
         consume data
       else
         file.dispose()
@@ -438,6 +442,8 @@ class \nodoc\ _ScriptedCoordHooks is _CoordStoreHooks
     end
     if fail_on == name then "injected / " + name else None end
 
+  fun ref before_ack() => None
+  fun ref before_sink() => None
   fun ref after_write(): (String | None) => _fire("after_write")
   fun ref after_sync(): (String | None) => _fire("after_sync")
   fun ref after_rename(): (String | None) => _fire("after_rename")

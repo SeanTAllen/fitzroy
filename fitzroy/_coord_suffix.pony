@@ -30,7 +30,9 @@ actor _CoordSuffix
     end
 
   be open_sink(auth: net.TCPConnectAuth, config: _Endpoints) =>
-    if not _stopped then _sink = _Sink(this, auth, config) end
+    if _stopped then return end
+    _session.before_sink()
+    _sink = _Sink(this, auth, config)
 
   be connected() =>
     if _stopped then return end

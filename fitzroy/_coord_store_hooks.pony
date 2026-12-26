@@ -1,4 +1,6 @@
 interface ref _CoordStoreHooks
+  fun ref before_ack()
+  fun ref before_sink()
   fun ref after_write(): (String | None)
   fun ref after_sync(): (String | None)
   fun ref after_rename(): (String | None)

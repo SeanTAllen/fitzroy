@@ -4,7 +4,9 @@ primitive _CoordinatedLaunch
     name: String,
     app: Application[Replayable],
     checkpoint: CheckpointConfig,
-    peer: PeerConfig)
+    peer: PeerConfig,
+    cut: (USize | None) = None,
+    hooks: (_CoordStoreHooks iso | None) = None)
   =>
     let label = app._label(name)
     let role =
@@ -16,7 +18,7 @@ primitive _CoordinatedLaunch
     let every = checkpoint._every_frames()
     (let job, let spec) =
       match \exhaustive\
-        app._coordinated_bundle(name, checkpoint._revision(), role, every)
+        app._coordinated_bundle(name, checkpoint._revision(), role, every, cut)
       | (let j: _CoordinatedJob, let s: _CoordinatedSpec) => (j, s)
       | let reason: String =>
         env.err.print(label + " / config / " + reason)
@@ -26,14 +28,16 @@ primitive _CoordinatedLaunch
     let failure =
       match \exhaustive\ role
       | _CoordConnectorRole =>
-        match \exhaustive\ _OpenConnectorSession(dir, spec, every)
+        match \exhaustive\
+          _OpenConnectorSession(dir, spec, every where hooks = consume hooks)
         | let sender: _ConnectorSession iso =>
           _Run.coordinated(env, label, job, port, consume sender)
           return
         | let err: String => err
         end
       | _CoordListenerRole =>
-        match \exhaustive\ _OpenListenerSession(dir, spec)
+        match \exhaustive\
+          _OpenListenerSession(dir, spec where hooks = consume hooks)
         | let receiver: _ListenerSession iso =>
           _Accept.coordinated(env, label, job, port, consume receiver)
           return

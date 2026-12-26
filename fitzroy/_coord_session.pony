@@ -223,11 +223,12 @@ primitive _OpenConnectorSession
         | let err: String => return err
         end
       _ConnectorSession._create(
-        store, spec, every_frames, max_entries, max_bytes)
+        store, spec, every_frames, max_entries, max_bytes, store_hooks)
     end
 
 class _ConnectorSession
   let _store: _CoordinatedStore
+  let _hooks: (_CoordStoreHooks | None)
   let _spec: _CoordinatedSpec
   let _every_frames: U64
   let _max_entries: USize
@@ -239,9 +240,11 @@ class _ConnectorSession
     spec: _CoordinatedSpec,
     every_frames: U64,
     max_entries: USize,
-    max_bytes: USize)
+    max_bytes: USize,
+    hooks: (_CoordStoreHooks | None))
   =>
     _store = store
+    _hooks = hooks
     _spec = spec
     _every_frames = every_frames
     _max_entries = max_entries
@@ -636,6 +639,9 @@ class _ConnectorSession
       _state =
         _ConnReady(
           w.cluster_id, w.epoch, w.driver, w.pending_cp_id, w.pending_pos)
+      match _hooks
+      | let h: _CoordStoreHooks => h.before_ack()
+      end
       w.pending_pos
     | _ConnOpened | let _: _ConnRestoring | let _: _ConnPreparedPlan
     | let _: _ConnAwaitReady | let _: _ConnReady | let _: _ConnWaitingPrepared
@@ -812,11 +818,12 @@ primitive _OpenListenerSession
         | _StoreLocked => return "checkpoint / storage / store locked"
         | let err: String => return err
         end
-      _ListenerSession._create(store, spec, max_entries, max_bytes)
+      _ListenerSession._create(store, spec, max_entries, max_bytes, store_hooks)
     end
 
 class _ListenerSession
   let _store: _CoordinatedStore
+  let _hooks: (_CoordStoreHooks | None)
   let _spec: _CoordinatedSpec
   let _max_entries: USize
   let _max_bytes: USize
@@ -826,9 +833,11 @@ class _ListenerSession
     store: _CoordinatedStore,
     spec: _CoordinatedSpec,
     max_entries: USize,
-    max_bytes: USize)
+    max_bytes: USize,
+    hooks: (_CoordStoreHooks | None))
   =>
     _store = store
+    _hooks = hooks
     _spec = spec
     _max_entries = max_entries
     _max_bytes = max_bytes
@@ -1073,6 +1082,11 @@ class _ListenerSession
       _Unreachable()
       dispose()
       "checkpoint / read / invalid restore state"
+    end
+
+  fun ref before_sink() =>
+    match _hooks
+    | let h: _CoordStoreHooks => h.before_sink()
     end
 
   fun ref persist_epoch(): (String | None) =>
