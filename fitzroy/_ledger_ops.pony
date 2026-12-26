@@ -6,18 +6,29 @@ interface ref _LedgerOps is _LockObserver
 
 class _LedgerIO is _LockObserver
   let _ops: (_LedgerOps | None)
+  let _prefix: String
 
-  new create(ops: (_LedgerOps | None)) => _ops = ops
+  new create(ops: (_LedgerOps | None), prefix: String = "") =>
+    _ops = ops
+    _prefix = prefix
+
+  fun _name(point: String): String =>
+    if _prefix.size() == 0 then point else _prefix + point end
+
+  fun ref scoped(prefix: String): _LedgerIO =>
+    if (_ops is None) or (prefix.size() == 0) then this
+    else _LedgerIO(_ops, prefix)
+    end
 
   fun ref fail(point: String): Bool =>
     match _ops
-    | let ops: _LedgerOps => ops.fail(point)
+    | let ops: _LedgerOps => ops.fail(_name(point))
     else false
     end
 
   fun ref after(point: String) =>
     match _ops
-    | let ops: _LedgerOps => ops.after(point)
+    | let ops: _LedgerOps => ops.after(_name(point))
     end
 
   fun ref fail_unlock(): Bool =>
