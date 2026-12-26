@@ -32,6 +32,8 @@ primitive _ReceiverProtocol
   fun hello(): USize => (2 * _Limits.bytes()) + 5 + (3 * 9) + (4 * 5) + 32
   fun decision(): USize => 5 + (3 * 9) + _receipt()
   fun reply(): USize => 5 + (5 * 9) + (2 * _receipt())
+  fun request_live(): USize => _Limits.bytes() + 5 + (7 * 9) + 5
+  fun reply_live(): USize => 5 + (4 * 9) + _receipt()
   fun _receipt(): USize => 5 + (5 * 9) + (2 * (5 + 32))
 
 // HELLO binds one connection. Later messages omit the names and IDs, so
@@ -157,7 +159,8 @@ class val _ReceiverWire
     result
 
   fun _owner(b: _LedgerBinding, epoch: U64) ? =>
-    if (epoch != session) or (not binding.matches(b)) then error end
+    if epoch != session then error end
+    if (binding isnt b) and (not binding.matches(b)) then error end
 
   fun _history(head: (_LedgerReceipt | None), next: _LedgerNext)
     : _LedgerState ?
