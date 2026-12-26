@@ -77,3 +77,18 @@ primitive Fitzroy
     | let config: PeerConfig =>
       _CoordinatedLaunch(env, name, app, checkpoint, config)
     end
+
+  fun run_receiver(env: Env) =>
+    """
+    Run the receiver command once from Main with the process environment.
+    Use init to provision a ledger, serve to accept one worker on loopback
+    or read to print a snapshot. See examples/receiver for the arguments.
+
+    The read and serve commands run asynchronously. Reserve the exit code
+    and POSIX stdout for the receiver. It writes directly to stdout and
+    reports errors through env.err and env.exitcode. Drain stdout while
+    the command runs. A blocked write can stall it. Use the listening
+    address immediately. Check the exit status before you accept the
+    final result.
+    """
+    _ReceiverCLI(env)

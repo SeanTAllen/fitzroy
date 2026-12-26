@@ -31,7 +31,8 @@ class \nodoc\ iso _TestPeerOrdering is pt.UnitTest
     for bad in
       [ "serve-vtoe"; "serve-vote-extra"; "peer-vtoe-1"; "peer-stop-1"
         "peer-live"; "peer-live-0"; "peer-live-01"; "peer-live-65536"
-        "peer-live-1-extra"; "other-live-1" ].values()
+        "peer-live-1-extra"; "other-live-1"
+        "serve-quota"; "serve-reduced" ].values()
     do
       try
         _TestServeHelper.parse(bad)?

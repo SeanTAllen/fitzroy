@@ -6,6 +6,8 @@ Fitzroy is a stream processing library in Pony. It reads framed TCP records and 
 
 Fitzroy is in development. Run a plain or replayable pipeline in one process or split it across two processes on the same host. A replayable pipeline saves durable checkpoints. Each run handles one input connection and one output connection.
 
+The [receiver command](examples/receiver/) initializes a separate output ledger and prints a snapshot of its committed records. Its server requires the Fitzroy commit protocol. The current application workers send raw TCP output and cannot use that server.
+
 ## Installation
 
 Fitzroy has no release yet. To use the development branch in a Corral project, follow these steps.
@@ -24,7 +26,7 @@ Corral fetches [MessagePack 0.8.0](https://github.com/ponylang/msgpack/tree/0.8.
 
 ## Usage
 
-Start the TCP receiver first. This program connects to port 9001 and listens on an available loopback port. Each input record starts with an unsigned four-byte big-endian body length. The receiver gets just the body.
+Start the raw TCP receiver first. This program connects to port 9001 and listens on an available loopback port. Each input record starts with an unsigned four-byte big-endian body length. The receiver gets just the body.
 
 ```pony
 use buffered = "buffered"
@@ -106,7 +108,7 @@ Run two copies of the same executable on a trusted host. Pass a [WorkerConfig](f
 
 If you declare a structural interface for `build_application`, include the fourth parameter `worker: (f.WorkerConfig | None) = None`. To keep a local callback that takes only an application, use `f.Fitzroy~build_application(env, name where worker = None)`.
 
-Start the sink receiver first. In the first process, use a listening worker.
+Start the raw TCP receiver first. In the first process, use a listening worker.
 
 ```pony
 let worker = f.WorkerConfig.listen("word-count/1", 0)

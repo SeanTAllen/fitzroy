@@ -89,6 +89,8 @@ class \nodoc\ _ReceiverPair
     | "bind" => "receiver / listen failed\n"
     | "input" => "stdin failed\nreceiver / cancelled\n"
     | "wrong" => "receiver / storage / identity mismatch\n"
+    | "quota" =>
+      "receiver / data / checkpoint 1 / frame 2 / quota 0 / quota exceeded\n"
     | "stale" => "receiver / fence / stale epoch\n"
     else ""
     end

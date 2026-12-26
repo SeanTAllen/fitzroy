@@ -2,7 +2,7 @@
 
 Each record starts with the ASCII letter `F` and one byte that gives the body size. The body can contain 0 to 255 bytes. A different marker stops the worker.
 
-Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the receiver in the first terminal.
+Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the raw TCP receiver in the first terminal.
 
 ```sh
 nc -l 127.0.0.1 9001 </dev/null

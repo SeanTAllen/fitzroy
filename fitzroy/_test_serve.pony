@@ -105,6 +105,7 @@ primitive \nodoc\ _TestServeHelper
     let run = parts(1)?
     let server = parts(0)? == "serve"
     match run
+    | "reduced" | "quota" => if server then error end
     | "wrong" | "bind" | "stop" | "input" => if not server then error end
     | "early" | "partial" | "stale" | "cancel" | "vote" | "resolve" | "live" =>
       None
