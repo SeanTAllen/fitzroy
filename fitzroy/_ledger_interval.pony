@@ -22,6 +22,19 @@ class _LedgerInterval
     _remaining = quota
     _frame = base
 
+  // Derive the coordinates from accepted records so the worker and the
+  // receiver use the same rule across fan-out and filtered frames.
+  fun coordinates(frame: U64)
+    : (U64, U64, (_LedgerOrder | _LedgerClosed | None))
+  =>
+    if _closed then return (0, 0, _LedgerClosed) end
+    if (frame <= _base) or (frame < _frame) then return (0, 0, _LedgerOrder) end
+    try
+      let ordinal = if frame == _frame then _ordinal +? 1 else U64(1) end
+      (_count +? 1, ordinal, None)
+    else return (0, 0, _LedgerOrder)
+    end
+
   fun ref add(
     sequence: U64,
     frame: U64,
@@ -29,17 +42,12 @@ class _LedgerInterval
     payload: Array[ByteSeq] val)
     : (USize, (_LedgerIntervalError | None))
   =>
-    if _closed then return (0, _LedgerClosed) end
+    (let seq, let ord, let failure) = coordinates(frame)
     _closed = true
-    try
-      let expected = if frame == _frame then _ordinal +? 1 else U64(1) end
-      if (sequence != (_count +? 1)) or (frame <= _base) or (frame < _frame) or
-        (ordinal != expected)
-      then
-        return (0, _LedgerOrder)
-      end
-    else return (0, _LedgerOrder)
+    match failure
+    | let err: (_LedgerOrder | _LedgerClosed) => return (0, err)
     end
+    if (sequence != seq) or (ordinal != ord) then return (0, _LedgerOrder) end
     (let bytes, _, let problem) = _Measure.check(payload)
     match problem
     | let err: _MeasureError => return (0, err)
