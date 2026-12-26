@@ -27,32 +27,32 @@ class _LedgerInterval
     frame: U64,
     ordinal: U64,
     payload: Array[ByteSeq] val)
-    : (_LedgerIntervalError | None)
+    : (USize, (_LedgerIntervalError | None))
   =>
-    if _closed then return _LedgerClosed end
+    if _closed then return (0, _LedgerClosed) end
     _closed = true
     try
       let expected = if frame == _frame then _ordinal +? 1 else U64(1) end
       if (sequence != (_count +? 1)) or (frame <= _base) or (frame < _frame) or
         (ordinal != expected)
       then
-        return _LedgerOrder
+        return (0, _LedgerOrder)
       end
-    else return _LedgerOrder
+    else return (0, _LedgerOrder)
     end
     (let bytes, _, let problem) = _Measure.check(payload)
     match problem
-    | let err: _MeasureError => return err
+    | let err: _MeasureError => return (0, err)
     end
     try
       _remaining = _remaining -? (_LedgerRecord.header_size() + bytes.u64())
-    else return _LedgerQuota
+    else return (0, _LedgerQuota)
     end
     _frame = frame
     _ordinal = ordinal
     _count = sequence
     _closed = false
-    None
+    (bytes, None)
 
   fun ref finish(position: U64): ((U64, U64) | _LedgerClosed | _LedgerOrder) =>
     if _closed then return _LedgerClosed end
