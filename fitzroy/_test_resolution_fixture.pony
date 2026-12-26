@@ -3,7 +3,12 @@ use pt = "pony_test"
 
 class \nodoc\ _ResolutionProbe is _LedgerOps
   let _dir: files.FilePath
-  let _fault: String
+  var _fault: String
+  var limits: (Array[ISize] val | None) = None
+  var _fd: (_OwnedFD | None) = None
+  var closed: Bool = true
+  var closes: USize = 0
+  var skip: USize = 0
   var hit: Bool = false
   var locked: Bool = true
   var action: ({ref(String)} | None) = None
@@ -15,12 +20,26 @@ class \nodoc\ _ResolutionProbe is _LedgerOps
     _dir = dir
     _fault = fault
 
+  fun ref arm(point: String) =>
+    _fault = point
+    reset()
+
+  fun ref attempt_writer(fd: _OwnedFD): (_RawWriter | None) =>
+    _fd = fd
+    match limits
+    | let script: Array[ISize] val => _ScriptedRawWriter(fd, script)
+    end
+
   fun ref fail_unlock(): Bool => fail("unlock")
 
   fun ref fail(point: String): Bool =>
     attempted.push(point)
     if _watch then locked = locked and _WriterFixture.held(_dir) end
     if point == _fault then
+      if skip > 0 then
+        skip = skip - 1
+        return false
+      end
       hit = true
       return true
     end
@@ -29,6 +48,13 @@ class \nodoc\ _ResolutionProbe is _LedgerOps
   fun ref after(point: String) =>
     if point == "verified" then _watch = true end
     if _watch then locked = locked and _WriterFixture.held(_dir) end
+    if point == "attempt-close" then
+      closes = closes + 1
+      match _fd = None
+      | let fd: _OwnedFD => closed = closed and (fd.fd() == -1)
+      else closed = false
+      end
+    end
     done.push(point)
     match action
     | let run: {ref(String)} => run(point)

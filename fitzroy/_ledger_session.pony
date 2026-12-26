@@ -143,16 +143,3 @@ class _FencedLedger
       if _location isnt _AtAttempt then return _LedgerDiverged end
       _PublishAbort(d, state, decision.session, abort.receipt)
     end
-
-class _ReadyLedger
-  var _dir: (_LedgerDirectory | None)
-  let state: _LedgerState
-
-  new _create(dir: _LedgerDirectory, state': _LedgerState) =>
-    _dir = dir
-    state = state'
-
-  fun ref dispose() =>
-    match _dir = None
-    | let d: _LedgerDirectory => d.dispose()
-    end

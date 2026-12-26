@@ -220,6 +220,7 @@ actor \nodoc\ _CrashSequence is _StepSink
         end
         let phase =
           if _mode.at("receiver-writer-") then "writer"
+          elseif _mode.at("receiver-live-") then "live"
           elseif _mode.at("receiver-resolve-") then "resolve"
           else "init"
           end
@@ -258,8 +259,9 @@ actor \nodoc\ _CrashSequence is _StepSink
     end
     if _done then return end
     match tag_name
-    | "resolve" | "repeat" =>
-      let point: String = _mode.substring(17)
+    | "live" | "resolve" | "repeat" =>
+      let live = tag_name == "live"
+      let point: String = _mode.substring(if live then 14 else 17 end)
       let target =
         if tag_name == "repeat" then
           if point == "promote" then "head-rename" else "reclaim-aborted" end
@@ -278,7 +280,9 @@ actor \nodoc\ _CrashSequence is _StepSink
         _finish(false)
         return
       end
-      if (tag_name == "resolve") and
+      if live then
+        _launch("verify", "receiver-live-check-" + point)
+      elseif (tag_name == "resolve") and
         ((point == "promote") or (point == "abort-rename"))
       then
         _launch("repeat", "receiver-repeat-" + point)
