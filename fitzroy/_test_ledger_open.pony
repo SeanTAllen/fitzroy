@@ -298,7 +298,7 @@ class \nodoc\ iso _TestWriterFaults is pt.UnitTest
     let message = driver() as String
     let calls = driver.io.trace.calls
     h.assert_true(driver.io.trace.hit, point)
-    h.assert_false(calls.contains("verified"), point)
+    h.assert_false(calls.contains("verified", {(l, r) => l == r }), point)
     if point == "verified" then
       h.assert_eq[USize](1, driver.io.syncs)
       h.assert_true(message.contains("directory sync failed"))

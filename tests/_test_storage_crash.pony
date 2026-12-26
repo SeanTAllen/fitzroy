@@ -219,7 +219,10 @@ actor \nodoc\ _CrashSequence is _StepSink
           error
         end
         let phase =
-          if _mode.at("receiver-writer-") then "writer" else "init" end
+          if _mode.at("receiver-writer-") then "writer"
+          elseif _mode.at("receiver-resolve-") then "resolve"
+          else "init"
+          end
         _launch(phase, _mode)
       else
         _h.fail("failed to create receiver directory")
@@ -255,6 +258,33 @@ actor \nodoc\ _CrashSequence is _StepSink
     end
     if _done then return end
     match tag_name
+    | "resolve" | "repeat" =>
+      let point: String = _mode.substring(17)
+      let target =
+        if tag_name == "repeat" then
+          if point == "promote" then "head-rename" else "reclaim-aborted" end
+        elseif point.at("bind-") then "fence-" + point.substring(5)
+        else point
+        end
+      if not _ExpectExit.killed(_h, target, status, out, err, overflow, "") then
+        _finish(false)
+        return
+      end
+      try
+        let mark = files.FilePath.from(_dir, "at-" + target, _dir.caps)?
+        if not files.FileInfo(mark)?.directory then error end
+      else
+        _h.fail("missing crash witness at " + target)
+        _finish(false)
+        return
+      end
+      if (tag_name == "resolve") and
+        ((point == "promote") or (point == "abort-rename"))
+      then
+        _launch("repeat", "receiver-repeat-" + point)
+      else
+        _launch("verify", "receiver-confirmed-" + point)
+      end
     | "writer" =>
       let point: String = _mode.substring(16)
       if not _ExpectExit.killed(_h, point, status, out, err, overflow, "") then

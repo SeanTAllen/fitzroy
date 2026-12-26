@@ -4,7 +4,17 @@ primitive \nodoc\ _LedgerHelper
   fun run(env: Env, root: files.FilePath, mode: String) ? =>
     let f = _ReceiverFixture
     let dir = f.path(root, "data")?
-    if mode.at("receiver-writer-") then
+    if mode.at("receiver-resolve-") then
+      _ResolutionRestart(root, dir, mode.substring(17))?.crash()?
+      error
+    elseif mode.at("receiver-repeat-") then
+      _ResolutionRestart(root, dir, mode.substring(16))?.repeat_crash()?
+      error
+    elseif mode.at("receiver-confirmed-") then
+      _ResolutionRestart(root, dir, mode.substring(19))?.verify()?
+      env.out.print("resolved")
+      return
+    elseif mode.at("receiver-writer-") then
       _WriterRestart.crash(root, dir, mode.substring(16))?
       error
     elseif mode.at("receiver-reopen-") then
@@ -60,7 +70,8 @@ primitive \nodoc\ _WriterRestart
     _WriterFixture.seed(dir, _promoted(point))?
     _evidence(root, dir, point, true)?
     let hook = _KillLedger(root, point)
-    _drive(_OpenLedger(dir, _ReceiverFixture.id(), hook))?.dispose()
+    let opener = _OpenLedger(dir, _ReceiverFixture.id(), hook)
+    _WriterFixture.drive(opener)?.dispose()
 
   fun verify(
     env: Env,
@@ -71,18 +82,12 @@ primitive \nodoc\ _WriterRestart
   =>
     _evidence(root, dir, point, false)?
     let binding = _SegmentFixture.binding()?
-    let owner = _drive(_OpenLedger(dir, binding.receiver))?
+    let owner = _WriterFixture.drive(_OpenLedger(dir, binding.receiver))?
     owner.dispose()
     let s = owner.manifest as _LedgerState
     if (not binding.matches(s.binding)) or (s.fence != 100) then error end
-    let first = _Segment.sealer(binding, 2, None, 100) as _SegmentSealer
-    first.add(1, 1, 1, ["seen"]) as None
-    let head = first.finish(3) as _LedgerReceipt
+    (let head, let pending) = receipts(binding)?
     if not head.matches(s.head as _LedgerReceipt) then error end
-    let second = _Segment.sealer(binding, 9, head, 100) as _SegmentSealer
-    second.add(1, 4, 1, [""]) as None
-    second.add(2, 4, 2, ["held"]) as None
-    let pending = second.finish(7) as _LedgerReceipt
     if not pending.matches((s.next as _LedgerPrepared).receipt) then error end
     _evidence(root, dir, point, false)?
     match \exhaustive\ owner.location
@@ -91,17 +96,15 @@ primitive \nodoc\ _WriterRestart
     | None => error
     end
 
-  fun _drive(opener: _OpenLedger): _VerifiedLedger ? =>
-    var i: USize = 0
-    while i < 20 do
-      match opener.step()
-      | _StepProgress => i = i + 1
-      | let owner: _VerifiedLedger => return owner
-      else error
-      end
-    end
-    opener.dispose()
-    error
+  fun receipts(binding: _LedgerBinding): (_LedgerReceipt, _LedgerReceipt) ? =>
+    let first = _Segment.sealer(binding, 2, None, 100) as _SegmentSealer
+    first.add(1, 1, 1, ["seen"]) as None
+    let head = first.finish(3) as _LedgerReceipt
+    let second = _Segment.sealer(binding, 9, head, 100) as _SegmentSealer
+    second.add(1, 4, 1, [""]) as None
+    second.add(2, 4, 2, ["held"]) as None
+    let pending = second.finish(7) as _LedgerReceipt
+    (head, pending)
 
   fun _evidence(
     root: files.FilePath,

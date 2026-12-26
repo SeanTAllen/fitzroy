@@ -20,6 +20,20 @@ class _VerifiedLedger
     manifest = manifest'
     location = location'
 
+  fun ref fence(binding: _LedgerBinding, session: U64)
+    : (_FencedLedger | _LedgerFailure)
+  =>
+    match \exhaustive\ _dir = None
+    | None => _LedgerClosed
+    | let d: _LedgerDirectory =>
+      match \exhaustive\ _FenceLedger(d, manifest, binding, session)
+      | let state: _LedgerState => _FencedLedger._create(d, state, location)
+      | let err: (_LedgerError | String) =>
+        d.dispose()
+        err
+      end
+    end
+
   fun ref dispose() =>
     match _dir = None
     | let d: _LedgerDirectory => d.dispose()

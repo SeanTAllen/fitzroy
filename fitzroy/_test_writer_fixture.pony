@@ -80,6 +80,18 @@ primitive \nodoc\ _WriterFixture
     s.publish(1, _LedgerPrepared(s.receipts(1)?))?
     s
 
+  fun drive(opener: _OpenLedger): _VerifiedLedger ? =>
+    var i: USize = 0
+    while i < 20 do
+      match opener.step()
+      | _StepProgress => i = i + 1
+      | let owner: _VerifiedLedger => return owner
+      else error
+      end
+    end
+    opener.dispose()
+    error
+
   fun reopen(d: files.FilePath) ? =>
     (_LedgerStorage.load(d, _ReceiverFixture.id()) as _LockedLedger).dispose()
 
