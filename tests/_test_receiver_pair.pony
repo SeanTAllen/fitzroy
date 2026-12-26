@@ -117,9 +117,9 @@ actor \nodoc\ _ReceiverRun is (_Observer & _StepSink)
     _h.complete((_pair.problem is None) and (not _pair.uncertain))
 
 class \nodoc\ iso _PairAlarm is time.TimerNotify
-  let _run: _ReceiverRun
+  let _run: _PairDeadline
 
-  new iso create(run: _ReceiverRun) => _run = run
+  new iso create(run: _PairDeadline) => _run = run
 
   fun ref apply(timer: time.Timer, count: U64): Bool =>
     _run.dispose()

@@ -2,7 +2,7 @@
 
 The worker keeps a separate total for each lowercase ASCII letter. Each vote adds an unsigned 32-bit count to the total for one letter. The worker sends the updated total, even when the vote adds zero.
 
-Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the receiver in the first terminal. GNU `od` shows one output record per line.
+Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the raw TCP receiver in the first terminal. GNU `od` shows one output record per line.
 
 ```sh
 nc -l 127.0.0.1 9001 </dev/null | od -An -v -tx1 -w13

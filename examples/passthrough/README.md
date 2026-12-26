@@ -1,6 +1,6 @@
 # Passthrough
 
-Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the receiver in the first terminal.
+Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the raw TCP receiver in the first terminal.
 
 ```sh
 nc -l 127.0.0.1 9001 </dev/null

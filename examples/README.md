@@ -21,3 +21,7 @@ Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words 
 ## [replay_sender](replay_sender/)
 
 Sends newline-delimited frames from a file to a recoverable Fitzroy worker using the MessagePack replay protocol v1. Pair it with `word_count` in `checkpoint` mode to test `RESUME`, `DATA`, `CHECKPOINTED`, `END` and crash recovery.
+
+## [receiver](receiver/)
+
+Uses `Fitzroy.run_receiver` to initialize an output ledger, serve one session or read a snapshot. The walkthrough saves the ledger ID and prints the initial snapshot. The server requires a worker that uses the commit protocol. The application examples above still use raw TCP receivers.

@@ -31,7 +31,9 @@ class \nodoc\ _TestPeerScript
     mode = mode'
     let b = proof.binding
     let r = proof.receipt
-    let restart = mode == "resolve"
+    let restart = (mode == "resolve") or (mode == "reduced")
+    let quota: U64 =
+      if (mode == "quota") or (mode == "reduced") then 0 else 61 end
     let epoch: U64 = if restart then 4 else 3 end
     let w = _ReceiverWire(b, epoch)?
     let live = _LiveWire(w)
@@ -47,7 +49,7 @@ class \nodoc\ _TestPeerScript
     end
     let next = if restart then _LedgerPrepared(r) end
     let saved = _RestoreLedger(b, epoch, None, next) as _LedgerState
-    steps.push(_TestPeerStep(hello, w.state(saved, 61)?, _CheckState))
+    steps.push(_TestPeerStep(hello, w.state(saved, quota)?, _CheckState))
     if mode == "cancel" then return end
     let head = _RestoreLedger(b, epoch, r, None) as _LedgerState
     if restart then
@@ -58,6 +60,10 @@ class \nodoc\ _TestPeerScript
       steps.push(_TestPeerStep(w.resolve(d)?, w.ready(saved)?))
       let k = _Live.request(r)
       let first = live.data(k, 1, 2, 1, [])?
+      if mode == "quota" then
+        steps.push(_TestPeerStep(first, live.reject(_LedgerExhausted)))
+        return
+      end
       let second = live.data(k, 2, 2, 2, [proof.data])?
       steps.push(_TestPeerStep(first, live.credit(k, 1)?))
       steps.push(_TestPeerStep(second, live.credit(k, 2)?))

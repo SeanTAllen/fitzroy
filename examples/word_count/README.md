@@ -2,7 +2,7 @@
 
 Send a frame with two lines of text. The worker emits the new total for each word in order. Repeated words in one frame and in later frames use the same counter.
 
-Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the receiver in the first terminal.
+Run `make build` at the project root. Use three terminals and OpenBSD netcat. Start the raw TCP receiver in the first terminal.
 
 ```sh
 nc -l 127.0.0.1 9001 </dev/null
@@ -30,7 +30,7 @@ red, 1
 
 ## Run with two workers
 
-Start the receiver again. In a second terminal, start the worker that connects to the receiver.
+Start the raw TCP receiver again. In a second terminal, start the worker that connects to the receiver.
 
 ```sh
 build/release/word_count 9001 listen 0
@@ -50,7 +50,7 @@ Both copies use `word-count/1` as the application revision. If you change how th
 
 ## Run with checkpoints and recovery
 
-Create a private, non-symlink checkpoint directory and an input file with one frame per line. Start the receiver in the first terminal, then start the recoverable worker in the second terminal.
+Create a private, non-symlink checkpoint directory and an input file with one frame per line. Start the raw TCP receiver in the first terminal, then start the recoverable worker in the second terminal.
 
 ```sh
 CKPT_DIR=$(mktemp -d)
@@ -70,7 +70,7 @@ Checkpoints are unencrypted mode `0600` files with an unkeyed SHA-256 digest for
 
 ## Recover with two workers
 
-Start the receiver again. Use a different private directory for each worker. In the second terminal, start the sink worker.
+Start the raw TCP receiver again. Use a different private directory for each worker. In the second terminal, start the sink worker.
 
 ```sh
 SINK_DIR=$(mktemp -d)

@@ -2,7 +2,7 @@
 
 Send newline-delimited frames from a file to a Fitzroy recoverable worker over the MessagePack replay protocol v1.
 
-Run `make build` at the project root. Start the receiver, a recoverable `word_count` worker and the sender in three terminals.
+Run `make build` at the project root. Start the raw TCP receiver, a recoverable `word_count` worker and the sender in three terminals.
 
 ```sh
 nc -l 127.0.0.1 9001 </dev/null

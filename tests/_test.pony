@@ -284,6 +284,9 @@ actor \nodoc\ Main is pt.TestList
       test(_TestReceiverPair(mode))
     end
     test(_TestPairCapture)
+    for mode in ["init"; "live"; "restart"; "quota"].values() do
+      test(_TestReceiverCommand(mode))
+    end
     _RecoveryTests(test)
     _CoordLaunchTests(test)
     _CoordCrashTests(test)
