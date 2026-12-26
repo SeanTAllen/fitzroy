@@ -28,6 +28,10 @@ primitive \nodoc\ _StorageHelper
       let mode = env.args(2)?
       let dir_name = env.args(3)?
       let path = files.FilePath(files.FileAuth(env.root), dir_name)
+      if mode.at("receiver-") then
+        _LedgerHelper.run(env, path, mode)?
+        return
+      end
       match mode
       | "seed" => _seed(env, path)?
       | "crash-after-write"

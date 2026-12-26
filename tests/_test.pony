@@ -232,6 +232,14 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageCrash("crash-after-rename", "restored 101 w0=22\n"))
     test(_TestStorageCrash("crash-after-publish", "restored 101 w0=22\n"))
     test(_TestStorageConcurrentLock)
+    for point in
+      ["marker"; "lock"; "create"; "write"; "sync"; "close"].values()
+    do
+      test(_TestStorageCrash("receiver-" + point, "receiver-7654321\n"))
+    end
+    for point in ["rename"; "publish"; "remove"; "confirm"].values() do
+      test(_TestStorageCrash("receiver-" + point, "receiver-1234567\n"))
+    end
     _RecoveryTests(test)
     _CoordLaunchTests(test)
     _CoordCrashTests(test)

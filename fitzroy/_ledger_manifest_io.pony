@@ -1,0 +1,120 @@
+use files = "files"
+
+primitive _LedgerManifestIO
+  fun read(d: _LedgerDirectory): (_LedgerManifest | String) =>
+    if d.io.fail("open") then return _read_error() end
+    let fd =
+      match \exhaustive\
+        _StorageUtil.open_regular_readonly(d.dir, d.fd, _LedgerNames.manifest())
+      | let _: String => return "receiver / storage / manifest open failed"
+      | let file: _OwnedFD => file
+      end
+    let result = _read_fd(fd, d.io)
+    if (not fd.close_checked()) or d.io.fail("read-close") then
+      return _close_error()
+    end
+    match \exhaustive\ result
+    | let err: String => err
+    | let bytes: _Bytes =>
+      match \exhaustive\ _LedgerManifestFile.decode(bytes)
+      | let valid: _LedgerManifest => valid
+      | _ManifestVersion => "receiver / storage / unsupported manifest version"
+      | _ManifestDigestError => "receiver / storage / digest failed"
+      | _ManifestInvalid => _invalid()
+      end
+    end
+
+  fun _read_fd(fd: _OwnedFD, io: _LedgerIO): (_Bytes | String) =>
+    // Prevent prefetch beyond the first byte past the manifest size limit.
+    let input = _FileImageInput(fd, 1)
+    let limit = _LedgerManifestFile.max_size() + 1
+    let data = recover iso Array[U8] end
+    while data.size() < limit do
+      if io.fail("read") then return _read_error() end
+      let request = (limit - data.size()).min(65_536)
+      let bytes: _Bytes = input.read(request)
+      match input.errno()
+      | files.FileEOF =>
+        if bytes.size() != 0 then return _read_error() end
+        return consume data
+      | files.FileOK =>
+        if (bytes.size() == 0) or (bytes.size() > request) then
+          return _read_error()
+        end
+        data.copy_from(bytes, 0, data.size(), bytes.size())
+      else return _read_error()
+      end
+    end
+    _invalid()
+
+  fun install(d: _LedgerDirectory, state: _LedgerManifest): (String | None) =>
+    let bytes =
+      match \exhaustive\ _LedgerManifestFile.encode(state)
+      | let data: _Bytes => data
+      | let _: _ManifestError => return "receiver / storage / encode failed"
+      end
+    let tmp = _LedgerNames.temp()
+    if d.io.fail("clean") then return "receiver / storage / cleanup failed" end
+    match _StorageUtil.remove_regular(d.dir, d.fd, tmp)
+    | let _: String => return "receiver / storage / cleanup failed"
+    end
+    if d.io.fail("create") then return _write_error() end
+    let fd =
+      match \exhaustive\ _StorageUtil.open_private_create(d.dir, d.fd, tmp)
+      | let _: String => return _write_error()
+      | let file: _OwnedFD => file
+      end
+    d.io.after("create")
+    let result = _write(fd, d.dir.path.caps, bytes, d.io)
+    let closed = fd.close_checked()
+    if result isnt None then return result end
+    if (not closed) or d.io.fail("close") then return _close_error() end
+    d.io.after("close")
+    if d.io.fail("rename") then return "receiver / storage / rename failed" end
+    let name = _LedgerNames.manifest()
+    match _StorageUtil.rename_at(d.fd, d.dir.path.caps, tmp, name)
+    | let _: String => return "receiver / storage / rename failed"
+    end
+    d.io.after("rename")
+    sync(d, "publish")
+
+  fun _write(
+    fd: _OwnedFD,
+    caps: files.FileCaps val,
+    bytes: _Bytes,
+    io: _LedgerIO)
+    : (String | None)
+  =>
+    let output = _FileImageOutput(fd, caps where cap = bytes.size().min(65_536))
+    if io.fail("write") or (not output.writev([bytes])) or
+      io.fail("flush") or (output.flush() isnt None)
+    then
+      return _write_error()
+    end
+    io.after("write")
+    let err_msg = "receiver / storage / file sync failed"
+    let result =
+      if io.fail("sync") then err_msg
+      else _StorageUtil.sync_fd(fd, caps, err_msg)
+      end
+    match result
+    | let err: String => return err
+    end
+    io.after("sync")
+    None
+
+  fun sync(d: _LedgerDirectory, point: String): (String | None) =>
+    let result =
+      if d.io.fail(point) then "receiver / storage / sync failed"
+      else _StorageUtil.sync_directory(d.fd, d.dir.path.caps)
+      end
+    match result
+    | let _: String => return "receiver / storage / directory sync failed"
+    end
+    d.io.after(point)
+    None
+
+  fun _read_error(): String => "receiver / storage / manifest read failed"
+  fun _close_error(): String => "receiver / storage / manifest close failed"
+  fun _write_error(): String => "receiver / storage / manifest write failed"
+  fun _invalid(): String => "receiver / storage / invalid manifest"

@@ -305,8 +305,33 @@ primitive _StorageUtil
       "checkpoint / storage / unsupported platform"
     end
 
-  fun open_dir_validated(path: files.FilePath)
+  fun open_dir_validated(
+    path: files.FilePath,
+    observer: (_LockObserver | None) = None)
     : ((files.Directory, _OwnedFD, _OwnedFD) | _StoreLocked | String)
+  =>
+    (let dir, let fd) =
+      match \exhaustive\ reserve(path)
+      | (let d: files.Directory, let f: _OwnedFD) => (d, f)
+      | let err: (_StoreLocked | String) => return err
+      end
+    match \exhaustive\ _FileLocks.worker(dir, fd)
+    | let lock: _OwnedFD =>
+      if _FileLocks.release(fd, observer) then return (dir, fd, lock) end
+      lock.dispose()
+      dir.dispose()
+      fd.dispose()
+      "checkpoint / storage / directory unlock failed"
+    | let err: (_StoreLocked | String) =>
+      dir.dispose()
+      fd.dispose()
+      err
+    end
+
+  // Without the directory lock, a worker and a receiver can each create
+  // a different lock file in the same directory.
+  fun reserve(path: files.FilePath)
+    : ((files.Directory, _OwnedFD) | _StoreLocked | String)
   =>
     if not has_caps(path.caps) then
       return "checkpoint / storage / missing file capabilities"
@@ -343,19 +368,13 @@ primitive _StorageUtil
       dir_fd.dispose()
       return "checkpoint / storage / invalid checkpoint directory"
     end
-    let lock =
-      match \exhaustive\ _FileLocks.acquire(dir, dir_fd)
-      | let acquired: _OwnedFD => acquired
-      | _StoreLocked =>
-        dir.dispose()
-        dir_fd.dispose()
-        return _StoreLocked
-      | let err: String =>
-        dir.dispose()
-        dir_fd.dispose()
-        return err
-      end
-    (dir, dir_fd, lock)
+    match \exhaustive\ _FileLocks.exclusive(dir_fd.fd())
+    | None => (dir, dir_fd)
+    | let err: (_StoreLocked | String) =>
+      dir.dispose()
+      dir_fd.dispose()
+      err
+    end
 
   fun open_regular_readonly(
     dir: files.Directory box,
@@ -427,16 +446,65 @@ primitive _StorageUtil
     None
 
 primitive _FileLocks
-  fun acquire(
+  fun exclusive(fd: I32): (_StoreLocked | String | None) =>
+    ifdef posix then
+      // LOCK_EX (2) | LOCK_NB (4) = 6 on Linux, BSD, and macOS.
+      var locked: I32 = -1
+      repeat
+        locked = @flock(fd, I32(6))
+      until (locked == 0) or (not _StorageUtil.is_eintr()) end
+      if locked == 0 then return None end
+      if @pony_os_errno() == _StorageUtil.ewouldblock() then
+        return _StoreLocked
+      end
+      "checkpoint / storage / lock failed"
+    else
+      "checkpoint / storage / unsupported platform"
+    end
+
+  fun release(fd: _OwnedFD box, observer: (_LockObserver | None)): Bool =>
+    ifdef posix then
+      match observer
+      | let hook: _LockObserver => if hook.fail_unlock() then return false end
+      end
+      var result: I32 = -1
+      repeat
+        result = @flock(fd.fd(), I32(8)) // LOCK_UN
+      until (result == 0) or (not _StorageUtil.is_eintr()) end
+      result == 0
+    else false
+    end
+
+  fun worker(dir: files.Directory box, fd: _OwnedFD box)
+    : (_OwnedFD | _StoreLocked | String)
+  =>
+    for name in _LedgerNames.all().values() do
+      match \exhaustive\ _StorageUtil.stat_at(dir, name)
+      | _StatMissing => None
+      | _StatError => return "checkpoint / storage / stat failed"
+      | let _: files.FileInfo =>
+        return "checkpoint / storage / incompatible checkpoint format"
+      end
+    end
+    _acquire(dir, fd, "lock", true)
+
+  fun receiver(dir: files.Directory box, fd: _OwnedFD box)
+    : (_OwnedFD | _StoreLocked | String)
+  =>
+    _acquire(dir, fd, _LedgerNames.lock(), false)
+
+  fun _acquire(
     dir: files.Directory box,
-    dir_fd: _OwnedFD box)
+    dir_fd: _OwnedFD box,
+    name: String,
+    create_file: Bool)
     : (_OwnedFD | _StoreLocked | String)
   =>
     if (not _StorageUtil.has_caps(dir.path.caps)) or (dir_fd.fd() < 0) then
       return "checkpoint / storage / missing file capabilities"
     end
     ifdef posix then
-      match \exhaustive\ _StorageUtil.stat_at(dir, "lock")
+      match \exhaustive\ _StorageUtil.stat_at(dir, name)
       | let existing: files.FileInfo =>
         if not _StorageUtil.is_regular(existing) then
           return "checkpoint / storage / invalid lock file"
@@ -445,13 +513,14 @@ primitive _FileLocks
       | _StatError => return "checkpoint / storage / lock stat failed"
       end
       let flags =
-        @ponyint_o_rdwr() or @ponyint_o_creat() or @ponyint_o_cloexec() or
+        @ponyint_o_rdwr() or @ponyint_o_cloexec() or
+          (if create_file then @ponyint_o_creat() else I32(0) end) or
           _StorageUtil.o_nofollow() or _StorageUtil.o_nonblock()
       var fd: I32 = -1
       repeat
         fd =
           @openat(
-            dir_fd.fd(), "lock".cstring(), flags, _StorageUtil.private_mode())
+            dir_fd.fd(), name.cstring(), flags, _StorageUtil.private_mode())
       until (fd >= 0) or (not _StorageUtil.is_eintr()) end
       if fd < 0 then
         if _StorageUtil.is_symlink_errno(@pony_os_errno()) then
@@ -459,18 +528,12 @@ primitive _FileLocks
         end
         return "checkpoint / storage / lock open failed"
       end
-      // LOCK_EX (2) | LOCK_NB (4) = 6 on Linux, BSD, and macOS.
-      var locked: I32 = -1
-      repeat
-        locked = @flock(fd, I32(6))
-      until (locked == 0) or (not _StorageUtil.is_eintr()) end
-      if locked != 0 then
-        let err = @pony_os_errno()
+      match exclusive(fd)
+      | let failure: (String | _StoreLocked) =>
         @close(fd)
-        if err == _StorageUtil.ewouldblock() then return _StoreLocked end
-        return "checkpoint / storage / lock failed"
+        return failure
       end
-      match \exhaustive\ _StorageUtil.stat_at(dir, "lock")
+      match \exhaustive\ _StorageUtil.stat_at(dir, name)
       | let info: files.FileInfo =>
         if not _StorageUtil.is_regular(info) then
           @close(fd)
@@ -481,7 +544,7 @@ primitive _FileLocks
         return "checkpoint / storage / lock stat failed"
       end
       // Run after locking so a contending open does not change the mode.
-      if not _StorageUtil.fchmod_private(fd) then
+      if create_file and (not _StorageUtil.fchmod_private(fd)) then
         @close(fd)
         return "checkpoint / storage / lock mode failed"
       end

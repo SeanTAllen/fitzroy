@@ -1,7 +1,8 @@
 use buffered = "buffered"
 use crypto = "crypto"
 
-// Only provisioning creates an unbound ledger. A missing manifest is an error.
+// Only explicit initialization can create an unbound ledger.
+// Loading requires an existing manifest.
 class val _UnboundLedger
   let receiver: _Bytes
 
@@ -21,6 +22,8 @@ type _ManifestError is
 // A bound manifest records the receiver ID, fence and any receipts.
 // The trailing SHA-256 detects corruption. It cannot authenticate the file.
 primitive _LedgerManifestFile
+  fun unbound_size(): USize => 54
+
   // A bound manifest has 88 fixed bytes. Each receipt adds 104 bytes.
   fun max_size(): USize => 88 + (2 * 104) + (2 * _Limits.bytes())
 
@@ -84,7 +87,7 @@ primitive _LedgerManifestFile
     w.write(r.digest)
 
   fun decode(bytes: _Bytes): (_LedgerManifest | _ManifestError) =>
-    if (bytes.size() < 54) or (bytes.size() > max_size()) then
+    if (bytes.size() < unbound_size()) or (bytes.size() > max_size()) then
       return _ManifestInvalid
     end
     if String.from_array(bytes.trim(0, 4)) != "FZLM" then
