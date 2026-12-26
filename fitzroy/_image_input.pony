@@ -103,14 +103,8 @@ class _ImageReader
       if not _DigestBytes.equal(_read(computed.size())?, computed) then
         _cursor.reject(_ImageInvalid)?
       end
-      let extra = _input.read(1)
-      match _input.errno()
-      | files.FileEOF =>
-        if extra.size() != 0 then _cursor.reject(_ImageIOError)? end
-      | files.FileOK =>
-        if extra.size() == 0 then _cursor.reject(_ImageIOError)? end
-        _cursor.reject(_ImageInvalid)?
-      else _cursor.reject(_ImageIOError)?
+      match _ExactRead.eof(_input)
+      | let err: _ReadFailure => _cursor.reject(err)?
       end
       _finished_digest = computed
       None
@@ -135,28 +129,58 @@ class _ImageReader
 
   fun ref _read(size: USize): _Bytes ? =>
     if size == 0 then return _empty end
-    let first = _part(size)?
+    match \exhaustive\ _ExactRead(_input, size)
+    | let data: _Bytes => data
+    | let err: _ReadFailure =>
+      _cursor.reject(err)?
+      error
+    end
+
+type _ReadFailure is (_ImageInvalid | _ImageIOError)
+
+primitive _ExactRead
+  fun apply(input: _ImageInput, size: USize): (_Bytes | _ReadFailure) =>
+    if size == 0 then return recover val Array[U8] end end
+    let first = input.read(size)
+    match _check(input.errno(), size, first.size())
+    | let err: _ReadFailure => return err
+    end
     if first.size() == size then return consume first end
     first.reserve(size)
     // File.read allocates the requested length even on a short read.
     // Bound the sum of the requests to three times the field size.
     var previous = first.size()
     while first.size() < size do
-      let more: _Bytes = _part((size - first.size()).min(2 * previous))?
+      let request = (size - first.size()).min(2 * previous)
+      let more: _Bytes = input.read(request)
+      match _check(input.errno(), request, more.size())
+      | let err: _ReadFailure => return err
+      end
       previous = more.size()
       first.copy_from(more, 0, first.size(), more.size())
     end
     consume first
 
-  fun ref _part(size: USize): Array[U8] iso^ ? =>
-    let bytes = _input.read(size)
-    // A failed file read can return an array of the requested size.
-    match _input.errno()
+  fun eof(input: _ImageInput): (_ReadFailure | None) =>
+    let extra = input.read(1)
+    match input.errno()
+    | files.FileEOF =>
+      if extra.size() != 0 then return _ImageIOError end
+      None
     | files.FileOK =>
-      if (bytes.size() == 0) or (bytes.size() > size) then
-        _cursor.reject(_ImageIOError)?
-      end
-    | files.FileEOF => _cursor.reject(_ImageInvalid)?
-    else _cursor.reject(_ImageIOError)?
+      if extra.size() == 0 then return _ImageIOError end
+      _ImageInvalid
+    else _ImageIOError
     end
-    consume bytes
+
+  fun _check(errno: files.FileErrNo, requested: USize, got: USize)
+    : (_ReadFailure | None)
+  =>
+    // A failed file read can return an array of the requested size.
+    match errno
+    | files.FileOK =>
+      if (got == 0) or (got > requested) then return _ImageIOError end
+      None
+    | files.FileEOF => _ImageInvalid
+    else _ImageIOError
+    end

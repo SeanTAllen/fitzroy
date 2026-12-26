@@ -404,6 +404,14 @@ primitive \nodoc\ _CheckRecovery
     end
 
 primitive \nodoc\ _CheckInterval
+  fun added(
+    h: (pt.TestHelper | pt.PropertyHelper),
+    result: (USize, (_LedgerIntervalError | None)),
+    bytes: USize)
+  =>
+    h.assert_true(result._2 is None)
+    h.assert_eq[USize](bytes, result._1)
+
   fun sealed(
     h: (pt.TestHelper | pt.PropertyHelper),
     interval: _LedgerInterval,
@@ -422,7 +430,7 @@ primitive \nodoc\ _CheckInterval
     h: (pt.TestHelper | pt.PropertyHelper),
     interval: _LedgerInterval)
   =>
-    h.assert_true(interval.add(1, 1, 1, []) is _LedgerClosed)
+    h.assert_true(interval.add(1, 1, 1, [])._2 is _LedgerClosed)
     h.assert_true(interval.finish(U64.max_value()) is _LedgerClosed)
 
 class \nodoc\ iso _TestLedgerOrder is pt.UnitTest
@@ -431,13 +439,13 @@ class \nodoc\ iso _TestLedgerOrder is pt.UnitTest
   fun apply(h: pt.TestHelper) ? =>
     let max = U64.max_value()
     let last = _LedgerInterval(max - 1, 28)
-    h.assert_true(last.add(1, max, 1, []) is None)
+    _CheckInterval.added(h, last.add(1, max, 1, []), 0)
     _CheckInterval.sealed(h, last, max, 1)
     let empty = _LedgerInterval(4, 0)
     h.assert_true(empty.finish(4) is _LedgerOrder)
     _CheckInterval.closed(h, empty)
     let early = _LedgerInterval(1, 100)
-    h.assert_true(early.add(1, 3, 1, []) is None)
+    _CheckInterval.added(h, early.add(1, 3, 1, []), 0)
     h.assert_true(early.finish(2) is _LedgerOrder)
     _CheckInterval.closed(h, early)
 
@@ -448,7 +456,7 @@ class \nodoc\ iso _TestLedgerOrder is pt.UnitTest
     do
       let cursor = _LedgerInterval(4, 100)
       (let seq, let frame, let ordinal) = invalid
-      h.assert_true(cursor.add(seq, frame, ordinal, []) is _LedgerOrder)
+      h.assert_true(cursor.add(seq, frame, ordinal, [])._2 is _LedgerOrder)
       _CheckInterval.closed(h, cursor)
     end
     for invalid in
@@ -457,9 +465,9 @@ class \nodoc\ iso _TestLedgerOrder is pt.UnitTest
         .values()
     do
       let cursor = _LedgerInterval(4, 100)
-      h.assert_true(cursor.add(1, 6, 1, []) is None)
+      _CheckInterval.added(h, cursor.add(1, 6, 1, []), 0)
       (let seq, let frame, let ordinal) = invalid
-      h.assert_true(cursor.add(seq, frame, ordinal, []) is _LedgerOrder)
+      h.assert_true(cursor.add(seq, frame, ordinal, [])._2 is _LedgerOrder)
       _CheckInterval.closed(h, cursor)
     end
 
@@ -474,18 +482,19 @@ class \nodoc\ iso _TestLedgerOrder is pt.UnitTest
           var ordinal: U64 = 1
           while ordinal <= copies do
             total = total + 1
-            check.assert_true(cursor.add(total, frame, ordinal, []) is None)
+            let added = cursor.add(total, frame, ordinal, [])
+            _CheckInterval.added(check, added, 0)
             ordinal = ordinal + 1
           end
           i = i + 2
         end
-        check.assert_true(cursor.add(total + 1, 20, 1, ["x"]) is None)
-        check.assert_true(cursor.add(total + 2, 20, 2, ["x"]) is None)
+        _CheckInterval.added(check, cursor.add(total + 1, 20, 1, ["x"]), 1)
+        _CheckInterval.added(check, cursor.add(total + 2, 20, 2, ["x"]), 1)
         _CheckInterval.sealed(check, cursor, 21, total + 2)
         let earlier = _LedgerInterval(10, 100)
         let start = 12 + (bits.u64() % 7)
-        check.assert_true(earlier.add(1, start, 1, []) is None)
-        check.assert_true(earlier.add(2, start - 1, 1, []) is _LedgerOrder)
+        _CheckInterval.added(check, earlier.add(1, start, 1, []), 0)
+        check.assert_true(earlier.add(2, start - 1, 1, [])._2 is _LedgerOrder)
         _CheckInterval.closed(check, earlier)
       })?
 
@@ -498,27 +507,27 @@ class \nodoc\ iso _TestLedgerLimits is pt.UnitTest
     let blanks: Array[ByteSeq] val = [""; ""]
     for encoding in [none; blanks].values() do
       let small = _LedgerInterval(0, 27)
-      h.assert_true(small.add(1, 1, 1, encoding) is _LedgerQuota)
+      h.assert_true(small.add(1, 1, 1, encoding)._2 is _LedgerQuota)
       _CheckInterval.closed(h, small)
       let exact = _LedgerInterval(0, 28)
-      h.assert_true(exact.add(1, 1, 1, encoding) is None)
+      _CheckInterval.added(h, exact.add(1, 1, 1, encoding), 0)
       _CheckInterval.sealed(h, exact, 1, 1)
     end
     let many: Array[ByteSeq] val = recover val Array[ByteSeq].init("", 64) end
     let extra: Array[ByteSeq] val = recover val Array[ByteSeq].init("", 65) end
     let limit = _LedgerInterval(0, 200)
-    h.assert_true(limit.add(1, 1, 1, many) is None)
-    h.assert_true(limit.add(2, 1, 2, extra) is _MeasureTooManyBuffers)
+    _CheckInterval.added(h, limit.add(1, 1, 1, many), 0)
+    h.assert_true(limit.add(2, 1, 2, extra)._2 is _MeasureTooManyBuffers)
     _CheckInterval.closed(h, limit)
     let body: String = "a".repeat_str(1_048_575)
     let big = _LedgerInterval(0, U64.max_value())
-    h.assert_true(big.add(1, 1, 1, [body; "ab"]) is _MeasureRecordTooLarge)
+    h.assert_true(big.add(1, 1, 1, [body; "ab"])._2 is _MeasureRecordTooLarge)
     _CheckInterval.closed(h, big)
     let full = _LedgerInterval(0, 1_048_632)
-    h.assert_true(full.add(1, 1, 1, [body; "b"]) is None)
-    h.assert_true(full.add(2, 1, 2, []) is None)
+    _CheckInterval.added(h, full.add(1, 1, 1, [body; "b"]), 1_048_576)
+    _CheckInterval.added(h, full.add(2, 1, 2, []), 0)
     _CheckInterval.sealed(h, full, 1, 2)
     let short = _LedgerInterval(0, 1_048_631)
-    h.assert_true(short.add(1, 1, 1, [body; "b"]) is None)
-    h.assert_true(short.add(2, 1, 2, []) is _LedgerQuota)
+    _CheckInterval.added(h, short.add(1, 1, 1, [body; "b"]), 1_048_576)
+    h.assert_true(short.add(2, 1, 2, [])._2 is _LedgerQuota)
     _CheckInterval.closed(h, short)
