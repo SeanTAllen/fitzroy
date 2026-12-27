@@ -16,7 +16,7 @@ primitive _StopDetail
     | let detail: String => detail
     end
 
-trait _ServicePhase
+interface _ServicePhase
   fun ref advance(s: _ReceiverService)
   fun ref bound(s: _ReceiverService, ip4: Bool, port: U16)
   fun ref failed(s: _ReceiverService)
@@ -26,20 +26,20 @@ trait _ServicePhase
   fun ref finished(s: _ReceiverService, result: _ReceiverResult)
   fun ref stop(s: _ReceiverService, reason: _ReceiverStop)
 
-trait _NoAdvance is _ServicePhase
+trait _NoAdvance
   fun ref advance(s: _ReceiverService) => None
 
-trait _NoBind is _ServicePhase
+trait _NoBind
   fun ref bound(s: _ReceiverService, ip4: Bool, port: U16) => None
   fun ref failed(s: _ReceiverService) => None
 
-trait _NoListener is _ServicePhase
+trait _NoListener
   fun ref closed(s: _ReceiverService) => None
 
   fun ref accept(s: _ReceiverService, fd: U32): net.TCPConnectionActor ? =>
     error
 
-trait _NoChild is _ServicePhase
+trait _NoChild
   fun ref started(s: _ReceiverService) => None
   fun ref finished(s: _ReceiverService, result: _ReceiverResult) => None
 

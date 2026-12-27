@@ -22,7 +22,7 @@ Fitzroy has no release yet. To use the development branch in a Corral project, f
 
 Use [ponyc 0.78.2](https://github.com/ponylang/ponyc/releases/tag/0.78.2), [Corral 0.9.2](https://github.com/ponylang/corral/releases/tag/0.9.2) and the OpenSSL 3 development libraries. Pony's `net` package requires an SSL backend even for these plaintext connections.
 
-Corral fetches [MessagePack 0.8.0](https://github.com/ponylang/msgpack/tree/0.8.0) for the internal worker protocol, checkpoint descriptions and the replay wire protocol.
+Corral fetches [MessagePack at f3283f1](https://github.com/ponylang/msgpack/tree/f3283f18c1a517430d533283c9f15db22c623a62) for the internal worker protocol, checkpoint descriptions and the replay wire protocol.
 
 ## Usage
 
