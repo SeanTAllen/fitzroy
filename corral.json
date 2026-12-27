@@ -3,7 +3,7 @@
   "deps": [
     {
       "locator": "github.com/ponylang/msgpack.git",
-      "version": "0.8.0"
+      "version": "f3283f18c1a517430d533283c9f15db22c623a62"
     }
   ],
   "info": {

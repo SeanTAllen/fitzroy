@@ -79,10 +79,10 @@ interface box _WriteStatus
   fun idle(): Bool
   fun refused(): Bool
 
-trait val _NoDefer is _ReplyPhase
+trait val _NoDefer
   fun defer_drain(): Bool => false
 
-trait val _NoTransfer is _ReplyPhase
+trait val _NoTransfer
   fun tick(idle: Bool): _ReplyAction ? => error
 
   fun completed(r: _Replies, seq: U64, frame: U64, link: _WriteStatus)
@@ -113,7 +113,7 @@ trait val _OfferingReply is _SendingReply
   fun confirmed(): Bool => false
   fun sent(r: _Replies): _ReplyAction => None
 
-trait val _ReplyPhase
+interface val _ReplyPhase
   fun confirmed(): Bool
   fun readable(): Bool
   fun defer_drain(): Bool

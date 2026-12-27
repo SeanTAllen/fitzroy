@@ -120,13 +120,13 @@ class _CoordReplies
 
   fun ref _reset_counts(base_frame: U64) => counts.reset(base_frame)
 
-trait val _CoordRepUnconfirmed is _CoordReplyPhase
+trait val _CoordRepUnconfirmed
   fun confirmed(): Bool => false
 
-trait val _CoordRepNoReject is _CoordReplyPhase
+trait val _CoordRepNoReject
   fun reject_reason(): (String | None) => None
 
-trait val _CoordRepNoWork is _CoordReplyPhase
+trait val _CoordRepNoWork
   fun start_recovery(r: _CoordReplies) ? => error
 
   fun reject(r: _CoordReplies, reason: String, link: _WriteStatus)
@@ -160,13 +160,13 @@ trait val _CoordRepNoWork is _CoordReplyPhase
 
   fun drained(r: _CoordReplies, idle: Bool): _CoordReplyAction ? => error
 
-trait val _CoordRepNoTick is _CoordReplyPhase
+trait val _CoordRepNoTick
   fun tick(r: _CoordReplies, idle: Bool): _CoordReplyAction ? => error
 
-trait val _CoordRepNoAccept is _CoordReplyPhase
+trait val _CoordRepNoAccept
   fun accepted(r: _CoordReplies) => None
 
-trait val _CoordRepNoDefer is _CoordReplyPhase
+trait val _CoordRepNoDefer
   fun defer_drain(): Bool => false
 
 trait val _CoordRepNoRead is _CoordRepNoDefer
@@ -177,7 +177,7 @@ trait val _CoordRepNoRead is _CoordRepNoDefer
   =>
     error
 
-trait val _CoordRepNoSent is _CoordReplyPhase
+trait val _CoordRepNoSent
   fun sent(r: _CoordReplies): _CoordReplyAction ? => error
 
 trait val _CoordRepExpect
@@ -188,7 +188,7 @@ trait val _CoordRepExpect
     & _CoordRepNoAccept )
   fun readable(): Bool => true
 
-trait val _CoordReplyPhase
+interface val _CoordReplyPhase
   fun confirmed(): Bool
   fun reject_reason(): (String | None)
   fun readable(): Bool

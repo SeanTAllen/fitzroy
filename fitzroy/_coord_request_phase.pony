@@ -121,13 +121,13 @@ class _CoordRequests
   fun ref drain(frames: U64): _CoordRequestAction ? =>
     phase.drain(this, frames)?
 
-trait val _CoordReqUnconfirmed is _CoordRequestPhase
+trait val _CoordReqUnconfirmed
   fun confirmed(): Bool => false
 
-trait val _CoordReqNoReject is _CoordRequestPhase
+trait val _CoordReqNoReject
   fun reject_reason(): (String | None) => None
 
-trait val _CoordReqNoWork is _CoordRequestPhase
+trait val _CoordReqNoWork
   fun plan_ready(q: _CoordRequests, msg: _RecoverMsg, link: _WriteStatus)
     : _CoordRequestAction ?
   =>
@@ -151,13 +151,13 @@ trait val _CoordReqNoWork is _CoordRequestPhase
 
   fun drain(q: _CoordRequests, frames: U64): _CoordRequestAction ? => error
 
-trait val _CoordReqNoTick is _CoordRequestPhase
+trait val _CoordReqNoTick
   fun tick(q: _CoordRequests, idle: Bool): _CoordRequestAction ? => error
 
-trait val _CoordReqNoAccept is _CoordRequestPhase
+trait val _CoordReqNoAccept
   fun accepted(q: _CoordRequests) => None
 
-trait val _CoordReqNoRead is _CoordRequestPhase
+trait val _CoordReqNoRead
   fun readable(): Bool => false
 
   fun received(q: _CoordRequests, message: _CoordMessage)
@@ -165,7 +165,7 @@ trait val _CoordReqNoRead is _CoordRequestPhase
   =>
     error
 
-trait val _CoordReqNoSent is _CoordRequestPhase
+trait val _CoordReqNoSent
   fun sent(q: _CoordRequests): _CoordRequestAction ? => error
 
 trait val _CoordReqExpect
@@ -176,7 +176,7 @@ trait val _CoordReqExpect
     & _CoordReqNoAccept )
   fun readable(): Bool => true
 
-trait val _CoordRequestPhase
+interface val _CoordRequestPhase
   fun confirmed(): Bool
   fun reject_reason(): (String | None)
   fun readable(): Bool
