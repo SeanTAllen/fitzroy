@@ -58,19 +58,29 @@ primitive _CommittedImage
     position: U64)
     : Bool
   =>
+    try
+      _agrees_with(
+        spec.binding(confirmed.binding.lineage)?, confirmed, prepared, position)
+    else false
+    end
+
+  fun _agrees_with(
+    expected: _LedgerBinding,
+    confirmed: _WorkerDecision,
+    prepared: _OutputPrepared,
+    position: U64)
+    : Bool
+  =>
     let binding = confirmed.binding
     let prior = prepared.prior.state
     let vote = prepared.receipt
-    try
-      binding.matches(spec.binding(binding.lineage)?) and
-        prior.binding.matches(binding) and
-        (prior.fence == confirmed.session) and
-        _SameHead(prior.head, confirmed.receipt) and (prior.next is None) and
-        prepared.prior.can_advance() and vote.binding.matches(binding) and
-        (vote.epoch == confirmed.session) and (vote.position == position) and
-        vote.valid() and vote.follows(confirmed.receipt)
-    else false
-    end
+    binding.matches(expected) and
+      prior.binding.matches(binding) and
+      (prior.fence == confirmed.session) and
+      _SameHead(prior.head, confirmed.receipt) and (prior.next is None) and
+      prepared.prior.can_advance() and vote.binding.matches(binding) and
+      (vote.epoch == confirmed.session) and (vote.position == position) and
+      vote.valid() and vote.follows(confirmed.receipt)
 
   // Check the image against the reservation from before this restart.
   // Advancing first could make a future decision look valid on retry.

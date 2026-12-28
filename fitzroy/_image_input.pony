@@ -84,21 +84,58 @@ class _ImageReader
       then
         _cursor.reject(_ImageInvalid)?
       end
-      let r: buffered.Reader = buffered.Reader
-      r.append(_take(_ReceiptBytes.size())?)
-      let receipt =
-        try _ReceiptBytes.read(r, spec.binding(lineage)?)?
-        else
-          _cursor.reject(_ImageInvalid)?
-          error
-        end
-      if (not receipt.valid()) or (receipt.position != pos) or
-        (receipt.cp_id != cp_id) or (receipt.epoch != epoch)
+      _read_receipt(spec.binding(lineage)?, pos, cp_id, epoch)?
+    else _cursor.failure()
+    end
+
+  fun ref _read_receipt(
+    binding: _LedgerBinding,
+    pos: U64,
+    cp_id: U64,
+    epoch: U64)
+    : _LedgerReceipt ?
+  =>
+    let r: buffered.Reader = buffered.Reader
+    r.append(_take(_ReceiptBytes.size())?)
+    let receipt =
+      try _ReceiptBytes.read(r, binding)?
+      else
+        _cursor.reject(_ImageInvalid)?
+        error
+      end
+    if (not receipt.valid()) or (receipt.position != pos) or
+      (receipt.cp_id != cp_id) or (receipt.epoch != epoch)
+    then
+      _cursor.reject(_ImageInvalid)?
+    end
+    _cursor.start(pos)
+    receipt
+
+  fun ref _header_pair(spec: _CommittedCoordSpec, saved: _EpochRecord)
+    : (_ImageMeta | _LedgerReceipt | _ImageError)
+  =>
+    try
+      _read_prefix(_PairImage.magic(), spec.description)?
+      let pos = _count()?
+      let cp_id = _count()?
+      let epoch = _count()?
+      let role = _take(1)?(0)?
+      let cluster = _take(16)?
+      if (role != _CoordRoleByte(spec.role)) or
+        (not _DigestBytes.equal(cluster, saved.cluster_id)) or
+        (cp_id == 0) or (pos < cp_id) or (epoch == 0) or (epoch > saved.epoch)
       then
         _cursor.reject(_ImageInvalid)?
       end
-      _cursor.start(pos)
-      receipt
+      match \exhaustive\ spec.role
+      | _CoordConnectorRole =>
+        if epoch > saved.min_peer_epoch then _cursor.reject(_ImageInvalid)? end
+        let decision = _ImageMeta(cp_id, pos, epoch, _take(32)?)
+        _cursor.start(pos)
+        decision
+      | _CoordListenerRole =>
+        _read_receipt(spec.binding(cluster)?, pos, cp_id, epoch)?
+      end
     else _cursor.failure()
     end
 

@@ -484,7 +484,6 @@ primitive _Checkpoint
       | let _: _CommittedCoordEpoch =>
         return "checkpoint / write / committed output requires a receipt"
       end
-    let slots = binding.slots
     (let pause, let owns_pause) =
       match \exhaustive\ held_pause
       | let token: _DriverPause =>
@@ -505,38 +504,13 @@ primitive _Checkpoint
       | let pos: U64 => pos
       | None => pause.position
       end
-    let stages = Array[_SnapshotStage](slots.size())
-    var i: USize = 0
-    while i < slots.size() do
-      try
-        let slot: _StateSlot box = slots(i)?
-        // Open each stage iterator now so step fails if state changes before
-        // finish.
-        let entries =
-          match \exhaustive\ slot.entries()
-          | let it: _SlotEntries => it
-          | _SlotMissingCodec =>
-            if owns_pause then driver.unpause(pause) end
-            return _CheckpointError.stage(
-              "checkpoint / write", slot, "missing state codec")
-          end
-        let count = slot.size()
-        if (snap_pos == 0) and (count > 0) then
-          if owns_pause then driver.unpause(pause) end
-          return _CheckpointError.stage(
-            "checkpoint / write", slot, "nonempty state at position 0")
-        end
-        if count > limits(i)? then
-          if owns_pause then driver.unpause(pause) end
-          return _CheckpointError.stage(
-            "checkpoint / write", slot, "key limit " + slot.limit().string())
-        end
-        stages.push(_SnapshotStage(slot, entries, count))
-      else
-        _Unreachable()
+    let stages =
+      match \exhaustive\ _stages(binding, snap_pos)
+      | let result: Array[_SnapshotStage] => result
+      | let reason: String =>
+        if owns_pause then driver.unpause(pause) end
+        return reason
       end
-      i = i + 1
-    end
     _PreparedSnapshot._create(
       _PreparedReady(
         driver,
@@ -549,6 +523,42 @@ primitive _Checkpoint
         stages,
         max_entries,
         max_bytes))
+
+  fun _stages(binding: _CheckpointBinding box, snap_pos: U64)
+    : (Array[_SnapshotStage] | String)
+  =>
+    let slots = binding.slots
+    let limits = binding.limits
+    let stages = Array[_SnapshotStage](slots.size())
+    var i: USize = 0
+    while i < slots.size() do
+      try
+        let slot: _StateSlot box = slots(i)?
+        // Open each stage iterator now so step fails if state changes before
+        // finish.
+        let entries =
+          match \exhaustive\ slot.entries()
+          | let it: _SlotEntries => it
+          | _SlotMissingCodec =>
+            return _CheckpointError.stage(
+              "checkpoint / write", slot, "missing state codec")
+          end
+        let count = slot.size()
+        if (snap_pos == 0) and (count > 0) then
+          return _CheckpointError.stage(
+            "checkpoint / write", slot, "nonempty state at position 0")
+        end
+        if count > limits(i)? then
+          return _CheckpointError.stage(
+            "checkpoint / write", slot, "key limit " + slot.limit().string())
+        end
+        stages.push(_SnapshotStage(slot, entries, count))
+      else
+        _Unreachable()
+      end
+      i = i + 1
+    end
+    stages
 
   fun restore(
     spec: _CheckpointSpec,
