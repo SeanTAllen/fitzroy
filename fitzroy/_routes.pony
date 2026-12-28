@@ -1,12 +1,21 @@
-class val _Routes
-  let _launch: _Launch
-  let edges: Array[_Edge] val
+primitive _RouteEdges
+  fun apply[A: Any val](path: _Path[A], codecs: _Registrations)
+    : (Array[_Edge] | String)
+  =>
+    let coverage: _Coverage = _Coverage
+    match path.issue()
+    | let reason: String => return reason
+    end
+    match coverage.check(codecs)
+    | let reason: String => return reason
+    end
+    match path.describe(coverage)
+    | let reason: String => return reason
+    end
+    coverage.raw(_Encoded)
+    coverage.edges
 
-  new val create(launch: _Launch, edges': Array[_Edge] val) =>
-    _launch = launch
-    edges = edges'
-
-  fun preferred(): USize =>
+  fun preferred(edges: Array[_Edge] val): USize =>
     // Avoid a round trip per child of the first expansion. If the first
     // stage selects a key, send that key to the state owner.
     for (i, edge) in edges.pairs() do
@@ -17,7 +26,7 @@ class val _Routes
     end
     1
 
-  fun one_per_frame(index: USize): Bool =>
+  fun one_per_frame(edges: Array[_Edge] val, index: USize): Bool =>
     // A keyed stage yields one value. Other stages can filter or expand.
     var selected = false
     for (i, item) in edges.pairs() do
@@ -27,8 +36,21 @@ class val _Routes
     end
     true
 
+class val _Routes
+  let _launch: _Launch
+  let edges: Array[_Edge] val
+
+  new val create(launch: _Launch, edges': Array[_Edge] val) =>
+    _launch = launch
+    edges = edges'
+
+  fun preferred(): USize => _RouteEdges.preferred(edges)
+
+  fun one_per_frame(index: USize): Bool =>
+    _RouteEdges.one_per_frame(edges, index)
+
   fun val sender(index: USize): _Driver ? =>
-    _Driver(_launch.before(_Cut(this, index)?)?)
+    _Driver(_launch.before(_Cut(edges, index)?)?)
 
   fun val before(
     index: USize,
@@ -36,7 +58,7 @@ class val _Routes
     epoch: (U64 | None) = None)
     : _Head ?
   =>
-    _launch.before(_Cut(this, index)?, slots, epoch)?
+    _launch.before(_Cut(edges, index)?, slots, epoch)?
 
   fun val receiver(
     index: USize,
@@ -45,18 +67,18 @@ class val _Routes
     expected_epoch: (U64 | None) = None)
     : _Inbound ?
   =>
-    _launch.after(_Cut(this, index)?, slots, base_frame, expected_epoch)?
+    _launch.after(_Cut(edges, index)?, slots, base_frame, expected_epoch)?
 
 class val _Cut
   let edge: _Edge
   let _labels: Array[String] val
   let one_per_frame: Bool
 
-  new val create(routes: _Routes, index: USize) ? =>
-    edge = routes.edges(index)?
-    one_per_frame = routes.one_per_frame(index)
+  new val create(edges: Array[_Edge] val, index: USize) ? =>
+    edge = edges(index)?
+    one_per_frame = _RouteEdges.one_per_frame(edges, index)
     let labels = recover trn Array[String] end
-    for item in routes.edges.values() do
+    for item in edges.values() do
       match item.kind
       | let stage: _Computed =>
         labels.push(_StageLabel(item.position, stage.name))

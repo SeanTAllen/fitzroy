@@ -49,7 +49,7 @@ class _ReservedWorker
     match \exhaustive\ action
     | let chunks: Array[ByteSeq] val =>
       _phase = _WorkerAwaitCredit(a)
-      _WorkerRecord(a.turn, _driver.records(), chunks)
+      _WorkerRecord(a.turn, _driver.output_frame(), chunks)
     | let err: String => _fail(err)
     | None => _progress()
     end

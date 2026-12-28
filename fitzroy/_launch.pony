@@ -16,7 +16,8 @@ interface val _Launch
     expected_epoch: (U64 | None) = None)
     : _Inbound ?
 
-  fun apply(env: Env, name: String)
+  fun val apply(env: Env, name: String)
+  fun val bind_plain(): _Driver
   fun endpoints(): (_Endpoints | String)
   fun edges(codecs: _Registrations): (Array[_Edge] | String)
 
@@ -27,6 +28,15 @@ interface val _Launch
     : ((String, _ReplaySourceDesc, Array[_CheckpointStage] val) | String)
 
   fun val bind_checkpoint(slots: Array[_StateSlot]): _Head
+
+// A bare driver could bypass the commit protocol and write to a raw sink.
+class _PlainInput
+  let driver: _Driver
+
+  new create(launch: _Launch) => driver = launch.bind_plain()
+
+  new connect(job: _Job) ? =>
+    driver = job.routes.sender(job.routes.preferred())?
 
 class val _Direct[A: Any val] is _Launch
   let _name: String
@@ -69,18 +79,7 @@ class val _Direct[A: Any val] is _Launch
     end
 
   fun edges(codecs: _Registrations): (Array[_Edge] | String) =>
-    let coverage: _Coverage = _Coverage
-    match _input.issue()
-    | let reason: String => return reason
-    end
-    match coverage.check(codecs)
-    | let reason: String => return reason
-    end
-    match _input.describe(coverage)
-    | let reason: String => return reason
-    end
-    coverage.raw(_Encoded)
-    coverage.edges
+    _RouteEdges[A](_input, codecs)
 
   fun endpoints(): (_Endpoints | String) =>
     if not _Address(_input.address()) then
@@ -134,7 +133,10 @@ class val _Direct[A: Any val] is _Launch
   fun val bind_checkpoint(slots: Array[_StateSlot]): _Head =>
     _input.bind(_Write[A](_output._encode_with()) where slots = slots)
 
-  fun apply(env: Env, name: String) =>
+  fun val bind_plain(): _Driver =>
+    _Driver(_input.bind(_Write[A](_output._encode_with())))
+
+  fun val apply(env: Env, name: String) =>
     let prefix = label(name)
     let error_message =
       match _input.issue()
@@ -142,10 +144,8 @@ class val _Direct[A: Any val] is _Launch
       else
         match \exhaustive\ endpoints()
         | let config: _Endpoints =>
-          let input = _input
-          let encoder = _output._encode_with()
-          let driver = recover iso _Driver(input.bind(_Write[A](encoder))) end
-          _Run(env, prefix, config, consume driver)
+          let input = recover iso _PlainInput(this) end
+          _Run(env, prefix, config, consume input)
           return
         | let reason: String => reason
         end

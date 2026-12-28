@@ -212,7 +212,16 @@ class _CommittedWrite[A: Any val] is _Step[A]
   new create(codec: Codec[A]) => _codec = codec
 
   fun ref apply(value: A, frame: U64): (Array[ByteSeq] val | String) =>
-    try _OutputBuffers(_codec.encode(value, buffered.Writer)?)
+    match \exhaustive\ _EncodeOutput[A](_codec, value)
+    | let chunks: Array[ByteSeq] val => _OutputBuffers(chunks)
+    | let reason: String => reason
+    end
+
+primitive _EncodeOutput
+  fun apply[A: Any val](codec: Codec[A], value: A)
+    : (Array[ByteSeq] val | String)
+  =>
+    try codec.encode(value, buffered.Writer)?
     else "output / encode failed"
     end
 
