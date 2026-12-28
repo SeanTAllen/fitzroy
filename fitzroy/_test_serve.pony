@@ -23,8 +23,10 @@ actor \nodoc\ _TestServe is _ReceiverObserver
       if mode == "wrong" then _ReceiverFixture.other()
       else _ReceiverFixture.id()
       end
-    _service =
-      _ServeReceiver(net.TCPListenAuth(env.root), proof.dir, id, port, 61, this)
+    let auth = net.TCPListenAuth(env.root)
+    let quota: U64 =
+      if (mode == "publish") or (mode == "abandon") then 0 else 61 end
+    _service = _ServeReceiver(auth, proof.dir, id, port, quota, this)
 
   be listening(port: U16) =>
     try _proof.locked()?
@@ -84,11 +86,12 @@ primitive \nodoc\ _TestServeHelper
     let proof = _TestOutputProof(dir)?
     match \exhaustive\ target
     | None =>
-      if run == "resolve" then
+      if (run == "resolve") or (run == "publish") or (run == "abandon") then
         proof.reopened("vote")?
       else
         if not dir.mkdir() then error end
         _LedgerStorage.init(dir, _ReceiverFixture.gen()) as _Bytes
+        if run == "mismatch" then _Live.ready(dir, 2)?.dispose() end
         if run == "stale" then _Live.ready(dir, 3)?.dispose() end
       end
       if run == "bind" then _OccupiedPort(env, proof)
@@ -96,8 +99,11 @@ primitive \nodoc\ _TestServeHelper
       end
     | let port: U16 =>
       proof.locked()?
-      let script = _TestPeerScript(proof, run)?
-      _TestServicePeer(env, port, consume script)
+      if _ClientMode(run) then _ClientMode.launch(env, proof, run, port)?
+      else
+        let script = _TestPeerScript(proof, run)?
+        _TestServicePeer(env, port, consume script)
+      end
     end
 
   fun parse(mode: String): (String, (U16 | None)) ? =>
@@ -109,7 +115,7 @@ primitive \nodoc\ _TestServeHelper
     | "wrong" | "bind" | "stop" | "input" => if not server then error end
     | "early" | "partial" | "stale" | "cancel" | "vote" | "resolve" | "live" =>
       None
-    else error
+    else if not _ClientMode(run) then error end
     end
     if server and (parts.size() == 2) then return (run, None) end
     if (parts(0)? != "peer") or (parts.size() != 3) then error end

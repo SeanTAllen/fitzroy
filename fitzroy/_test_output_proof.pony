@@ -24,25 +24,43 @@ class \nodoc\ val _TestOutputProof
   fun reopened(mode: String) ? =>
     let owner = _Resolution.open(dir)?
     owner.dispose()
-    if (mode == "vote") or (mode == "resolve") or (mode == "live") then
-      let state = owner.manifest as _LedgerState
-      let fence: U64 = if mode == "resolve" then 4 else 3 end
-      if (state.fence != fence) or (not binding.matches(state.binding)) then
+    let fence: U64 =
+      match mode
+      | "mismatch" => 2
+      | "vote" | "live" | "client" | "save" | "unsaved" => 3
+      | "resolve" | "publish" | "abandon" => 4
+      else return
+      end
+    let state = owner.manifest as _LedgerState
+    if (state.fence != fence) or (not binding.matches(state.binding)) then
+      error
+    end
+    let attempt = _LedgerNames.attempt(receipt.epoch, receipt.cp_id)
+    let file = _ReceiverFixture.path(dir, attempt)?
+    match mode
+    | "vote" | "save" | "unsaved" =>
+      if (state.head isnt None) or (owner.location isnt _AtAttempt) then
         error
       end
-      if mode == "vote" then
-        if (state.head isnt None) or (owner.location isnt _AtAttempt) then
-          error
-        end
-        let p = state.next as _LedgerPrepared
-        if not receipt.matches(p.receipt) then error end
-      else
-        if (state.next isnt None) or
-          (not receipt.matches(state.head as _LedgerReceipt))
-        then error
-        end
+      let p = state.next as _LedgerPrepared
+      if not receipt.matches(p.receipt) then error end
+      snapshot(false)?
+    | "abandon" =>
+      let a = state.next as _LedgerAborted
+      if (state.head isnt None) or (not receipt.matches(a.receipt)) or
+        file.exists()
+      then error
       end
-      snapshot(mode != "vote")?
+      snapshot(false)?
+    | "mismatch" =>
+      if (state.head isnt None) or (state.next isnt None) then error end
+      snapshot(false)?
+    else
+      if (state.next isnt None) or file.exists() or
+        (not receipt.matches(state.head as _LedgerReceipt))
+      then error
+      end
+      snapshot(true)?
     end
 
   fun snapshot(visible: Bool) ? =>

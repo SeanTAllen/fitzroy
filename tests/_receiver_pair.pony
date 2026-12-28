@@ -2,13 +2,16 @@ use proc = "process"
 
 class \nodoc\ _ReceiverPair
   let mode: String
+  let _previous: String
   var server: (_PairProcess | None) = None
   var peer: (_PairProcess | None) = None
   var problem: (String | None) = None
   var uncertain: Bool = false
   var _line: (String | None) = None
 
-  new create(mode': String) => mode = mode'
+  new create(mode': String, previous: String = "") =>
+    mode = mode'
+    _previous = previous
 
   fun active(): Bool => (server isnt None) or (peer isnt None)
 
@@ -59,6 +62,8 @@ class \nodoc\ _ReceiverPair
     if problem isnt None then return end
     let expected_err = if receiver then _error() else "" end
     let code: I32 = if expected_err == "" then 0 else 1 end
+    // For save and unsaved, check the position against the first peer's
+    // decision. The restart mode also selects the fixture for recovery.
     let expected_out =
       if receiver then
         if _silent() then ""
@@ -71,6 +76,10 @@ class \nodoc\ _ReceiverPair
             return
           end
         end
+      elseif _previous == "save" then "position 4\nchecked\n"
+      elseif _previous == "unsaved" then "position 0\nchecked\n"
+      elseif mode == "save" then "saved\nchecked\n"
+      elseif mode == "unsaved" then "genesis\nchecked\n"
       elseif mode == "cancel" then "state\nchecked\n"
       else "checked\n"
       end
@@ -84,7 +93,9 @@ class \nodoc\ _ReceiverPair
 
   fun _error(): String =>
     match mode
-    | "early" | "partial" | "vote" => "receiver / connection lost\n"
+    | "early" | "partial" | "vote" | "save" | "unsaved" =>
+      "receiver / connection lost\n"
+    | "mismatch" => "receiver / fence / mismatch\n"
     | "stop" | "cancel" => "receiver / cancelled\n"
     | "bind" => "receiver / listen failed\n"
     | "input" => "stdin failed\nreceiver / cancelled\n"

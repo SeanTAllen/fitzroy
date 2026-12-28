@@ -279,7 +279,8 @@ actor \nodoc\ Main is pt.TestList
     end
     for mode in
       [ "wrong"; "bind"; "stop"; "input"; "early"; "partial"; "stale"
-        "cancel"; "live"; "vote" ].values()
+        "cancel"; "live"; "vote"; "client"; "save"; "unsaved"; "mismatch" ]
+        .values()
     do
       test(_TestReceiverPair(mode))
     end
