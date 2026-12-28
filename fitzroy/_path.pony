@@ -171,6 +171,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   let _key: KeyExtractor[A]
   let _computation: StateComputation[A, B, S]
   let _max: USize
+  let _scope: _Scope
   let _state_codec: (StateCodec[S] | None)
   let _position: USize
 
@@ -179,12 +180,14 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     key': KeyExtractor[A],
     computation': StateComputation[A, B, S],
     max_keys: USize,
-    state_codec': (StateCodec[S] | None) = None)
+    state_codec': (StateCodec[S] | None) = None,
+    scope: _Scope = _Global)
   =>
     _path = path
     _key = key'
     _computation = computation'
     _max = max_keys
+    _scope = scope
     _state_codec = state_codec'
     _position = path.position() + 1
 
@@ -208,7 +211,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     match _path.describe(coverage)
     | let reason: String => return reason
     end
-    let stage = _Computed(_computation.name(), _max)
+    let stage = _Computed(_computation.name(), _max, _scope)
     if not (coverage.add[A](_position, _Selected) and
       coverage.add[B](_position, stage))
     then
@@ -218,6 +221,9 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun checkpoint(stages: Array[_CheckpointStage]): (String | None) =>
     match _path.checkpoint(stages)
     | let reason: String => return reason
+    end
+    if _scope is _WorkerLocal then
+      return label() + "local_key_by requires a plain TCP source"
     end
     let stage_name = _computation.name()
     let codec =

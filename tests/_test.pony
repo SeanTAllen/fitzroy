@@ -38,6 +38,7 @@ actor \nodoc\ Main is pt.TestList
     _short_frames(test)
     _alerts(test)
     _totals(test)
+    _pairs(test)
     _keyed(test)
     _WordTests(test)
     _LaunchUsage.tests(test)
@@ -125,10 +126,12 @@ actor \nodoc\ Main is pt.TestList
         "STREAM_ID [listen|connect PORT]]\n"
     let examples =
       [ "passthrough"; "alphabet"; "short_frames"; "word_count"
-        "alerts_stateless"; "alerts_stateful" ]
+        "alerts_stateless"; "alerts_stateful"; "alerts_local_aggregations" ]
     for program in examples.values() do
       let usage: String val =
         if program == "word_count" then words
+        elseif program == "alerts_local_aggregations" then
+          "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
         else "usage: " + program + " SINK_PORT\n"
         end
       for arg in ["0"; "65536"; "080"; "http"].values() do
@@ -432,6 +435,39 @@ actor \nodoc\ Main is pt.TestList
         _TestPassthrough(
           "alerts/" + label, frame, "", bad where program = program))
     end
+
+  fun tag _pairs(test: pt.PonyTest) =>
+    let program = "alerts_local_aggregations"
+    let a = "\x00\x00\x00\x01a"
+    let b = "\x00\x00\x00\x01b"
+    let inputs: String = a + b + a + a + b + a + b
+    let lines = "a 2\nb 2\na 4\n"
+    test(
+      _TestPassthrough("pairs/local", inputs, lines, 7 where program = program))
+    test(
+      _TestPassthrough(
+        "pairs/peer", inputs, lines, 7 where program = program, paired = true))
+    test(
+      _TestPassthrough(
+        "pairs/quiet", a + b, "", 2 where program = program, paired = true))
+    let z = "\x00\x00\x00\x01z"
+    test(
+      _TestPassthrough("pairs/last", z + z, "z 2\n", 2 where program = program))
+    for (label, frame) in
+      [ as (String, String): ("invalid", "\x00\x00\x00\x01A")
+        ("empty", "\x00\x00\x00\x00")
+        ("long", "\x00\x00\x00\x02ab")
+        ("above", "\x00\x00\x00\x01{") ].values()
+    do
+      test(
+        _TestPassthrough(
+          "pairs/" + label, frame, "", "input / decode failed"
+          where program = program))
+    end
+    let usage =
+      "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
+    test(_TestStartup.with_args(program, "role", ["1"; "other"; "2"], usage))
+    test(_TestStartup.with_args(program, "peer", ["1"; "connect"; "0"], usage))
 
   fun tag _totals(test: pt.PonyTest) =>
     let program = "alerts_stateful"

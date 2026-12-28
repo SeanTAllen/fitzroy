@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, a computation with multiple outputs and finally checkpointing with the replay sender.
+Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -21,6 +21,10 @@ Keeps a running total for each lowercase ASCII letter. Use this example to see h
 ## [alerts_stateful](alerts_stateful/)
 
 Changes the key between two state computations on one worker. The first `key_by` groups transactions by user and account. The second groups them by user. Each output shows both running totals.
+
+## [alerts_local_aggregations](alerts_local_aggregations/)
+
+Groups transactions into pairs per user with `local_key_by`. A filter on the source worker emits one update per complete pair. The source worker selects the user with `key_by`. The sink worker counts the transactions in complete pairs for that user.
 
 ## [word_count](word_count/)
 

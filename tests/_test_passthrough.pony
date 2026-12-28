@@ -229,6 +229,7 @@ actor \nodoc\ _Probe is
     | "word_count" => "Word Count / Input / "
     | "alphabet" => "Alphabet / Input / "
     | "alerts_stateless" => "Alerts / Transactions / "
+    | "alerts_local_aggregations" => "Pairs / Input / "
     | "alerts_stateful" => "Totals / Transactions / "
     | "typed" => "Typed / Input / "
     | "short_frames" => "ShortFrames / Input / "

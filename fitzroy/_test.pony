@@ -50,6 +50,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestTransfer)
     test(_TestBadTransfer)
     test(_TestRoutes)
+    test(_TestLocal)
     test(_TestCommittedCuts)
     test(_TestPairContract)
     test(_TestPairValidation)
