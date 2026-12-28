@@ -16,21 +16,21 @@ primitive _PairEpochFile
     end
     _EpochFile._encode(record, magic())
 
-  fun initial(spec: _CommittedCoordSpec, id: _Bytes): (_Bytes | String) =>
+  fun initial(spec: _PairIdentity, id: _Bytes): (_Bytes | String) =>
     if not _ClusterIdBytes.valid(id) then
       return "checkpoint / storage / invalid cluster ID"
     end
     let record = _EpochRecord(spec.role, id, 0, 0, spec.spec_digest)
     _EpochFile._encode(record, magic())
 
-  fun unused(spec: _CommittedCoordSpec, data: _Bytes): (_Bytes | String) =>
+  fun unused(spec: _PairIdentity, data: _Bytes): (_Bytes | String) =>
     match \exhaustive\ decode(spec, data)
     | let err: String => err
     | let fresh: _UnusedPair => fresh.cluster_id
     | let _: _EpochRecord => "checkpoint / storage / pair already in use"
     end
 
-  fun decode(spec: _CommittedCoordSpec, data: _Bytes): (_PairEpoch | String) =>
+  fun decode(spec: _PairIdentity, data: _Bytes): (_PairEpoch | String) =>
     let invalid = "checkpoint / storage / incompatible pair epoch"
     match \exhaustive\ _EpochFile._parse(data, magic())
     | let err: String => err
@@ -53,7 +53,7 @@ primitive _PairEpochFile
 primitive _PairStorage
   fun init_connector(
     path: files.FilePath,
-    spec: _CommittedCoordSpec,
+    spec: _PairIdentity,
     gen: _ClusterIdGen = _CryptoClusterIdGen,
     ops: (_LedgerOps | None) = None)
     : (_Bytes | _StoreLocked | String)
@@ -63,7 +63,7 @@ primitive _PairStorage
 
   fun init_listener(
     path: files.FilePath,
-    spec: _CommittedCoordSpec,
+    spec: _PairIdentity,
     cluster_id: _Bytes,
     ops: (_LedgerOps | None) = None)
     : (_Bytes | _StoreLocked | String)
@@ -78,8 +78,8 @@ primitive _PairStorage
 
   fun _claim(
     path: files.FilePath,
-    spec: _CommittedCoordSpec,
-    identity: (_ClusterIdGen | _Bytes),
+    spec: _PairIdentity,
+    cluster: (_ClusterIdGen | _Bytes),
     ops: (_LedgerOps | None))
     : (_Bytes | _StoreLocked | String)
   =>
@@ -88,7 +88,7 @@ primitive _PairStorage
     | (let d: _PairDirectory, let stage: _StoreStage) =>
       let result =
         match \exhaustive\ stage
-        | let s: _ProvisionStage => _provision(d, s, spec, identity)
+        | let s: _ProvisionStage => _provision(d, s, spec, cluster)
         | let _: (_WorkerImages | _PairImages) =>
           "checkpoint / storage / incompatible directory"
         end
@@ -99,8 +99,8 @@ primitive _PairStorage
   fun _provision(
     d: _PairDirectory,
     stage: _ProvisionStage,
-    spec: _CommittedCoordSpec,
-    identity: (_ClusterIdGen | _Bytes))
+    spec: _PairIdentity,
+    cluster: (_ClusterIdGen | _Bytes))
     : (_Bytes | String)
   =>
     let id =
@@ -116,7 +116,7 @@ primitive _PairStorage
           | let err: String => return err
           | let stored: _Bytes => stored
           end
-        match identity
+        match cluster
         | let requested: _Bytes =>
           if not _DigestBytes.equal(saved, requested) then
             return "checkpoint / storage / cluster ID mismatch"
@@ -130,7 +130,7 @@ primitive _PairStorage
         saved
       | _StartLedger | _ResumeLedger | _PublishLedger =>
         let fresh =
-          match \exhaustive\ identity
+          match \exhaustive\ cluster
           | let supplied: _Bytes => supplied
           | let gen: _ClusterIdGen =>
             let generated =
@@ -200,7 +200,7 @@ primitive _PairStorage
       | let data: _Bytes => data
       end
     let saved =
-      match \exhaustive\ _PairEpochFile.decode(spec, bytes)
+      match \exhaustive\ _PairEpochFile.decode(spec.identity, bytes)
       | let err: String => return err
       | let found: _PairEpoch => found
       end

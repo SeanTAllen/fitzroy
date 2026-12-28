@@ -10,13 +10,14 @@ class \nodoc\ iso _TestPairInit is pt.UnitTest
     let right = _TestPairFiles(_CoordListenerRole)?
     let root = _ReceiverFixture.root(h)?
     let fresh = _SubDir(h, root, "default")?
-    let generated = _PairStorage.init_connector(fresh, left.spec) as _Bytes
+    let generated =
+      _PairStorage.init_connector(fresh, left.spec.identity) as _Bytes
     h.assert_true(_ClusterIdBytes.valid(generated))
     left.verify(fresh, left.bytes(generated)?)?
     let unused = _FixedClusterGen([], true)
     h.assert_array_eq[U8](
       generated,
-      _PairStorage.init_connector(fresh, left.spec, unused) as _Bytes)
+      _PairStorage.init_connector(fresh, left.spec.identity, unused) as _Bytes)
     left.verify(fresh, left.bytes(generated)?)?
     let ids: Array[_Bytes] val =
       [ f.id()
@@ -30,7 +31,7 @@ class \nodoc\ iso _TestPairInit is pt.UnitTest
       h.assert_array_eq[U8](id, right.init(b, actual) as _Bytes)
       let fail = _FixedClusterGen([], true)
       h.assert_array_eq[U8](
-        id, _PairStorage.init_connector(a, left.spec, fail) as _Bytes)
+        id, _PairStorage.init_connector(a, left.spec.identity, fail) as _Bytes)
       _retry(h, left, a, id)?
       _retry(h, right, b, id)?
     end
@@ -43,7 +44,7 @@ class \nodoc\ iso _TestPairInit is pt.UnitTest
       p.verify(d, [], 0)?
       if p.role is _CoordConnectorRole then
         let fail = _FixedClusterGen([], true)
-        _PairStorage.init_connector(d, p.spec, fail) as String
+        _PairStorage.init_connector(d, p.spec.identity, fail) as String
         p.verify(d, [], 3)?
       end
       for bad in
@@ -74,6 +75,10 @@ class \nodoc\ iso _TestPairInit is pt.UnitTest
         p.role
         where every = 9, port = 1000)?
     h.assert_array_eq[U8](id, p.init(d, id where job = moved) as _Bytes)
+    let opened = _PairStorage.open(d, moved, id) as _OpeningPair
+    let store = opened.step() as _VerifiedPairStore
+    store.dispose()
+    h.assert_array_eq[U8](id, (store.epoch as _UnusedPair).cluster_id)
     let changed = _ReceiverHex(_ReceiverFixture.other())
     for job in
       [ _PairContract(make(), p.role where revision = "2")?

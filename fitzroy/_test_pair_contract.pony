@@ -16,6 +16,15 @@ primitive \nodoc\ _PairContract
     app._coordinated(name, revision, role, every, port, codecs, cut)
       as _CommittedCoordSpec
 
+  fun identity(
+    app: CommittedApplication,
+    role: _CoordRole,
+    cut: (USize | None) = None,
+    codecs: _Registrations = _Registrations)
+    : _PairIdentity ?
+  =>
+    app._pair_identity("Job", "1", role, codecs, cut) as _PairIdentity
+
   fun hello(from: _CoordPeerJob, to: _CoordPeerJob): _CoordMessage ? =>
     let empty = _ListenerDiskState(None, None, None)
     let chunks = _CoordLinkCodec(from).encode(_CoordHello(empty))?
@@ -31,6 +40,21 @@ class \nodoc\ iso _TestPairContract is pt.UnitTest
     let spec = make(app)?
     let peer = make(app, _CoordListenerRole)?
     let explicit = make(app, _CoordConnectorRole, 2)?
+    for side in [spec; peer].values() do
+      let offline = make.identity(app, side.role)?
+      h.assert_true(side.role is offline.role)
+      h.assert_eq[String](side.description, offline.description)
+      h.assert_array_eq[U8](side.spec_digest, offline.spec_digest)
+      let named =
+        app._pair_identity("Job2", "2", side.role, _Registrations)
+          as _PairIdentity
+      let renamed = make(app, side.role where name = "Job2", revision = "2")?
+      h.assert_eq[String](named.description, renamed.description)
+      h.assert_array_eq[U8](named.spec_digest, renamed.spec_digest)
+      let moved = make(app, side.role where every = 1, port = 44)?
+      h.assert_eq[String](offline.description, moved.description)
+      h.assert_array_eq[U8](offline.spec_digest, moved.spec_digest)
+    end
     h.assert_eq[USize](2, spec.cut_index)
     h.assert_eq[U64](4, spec.every_frames)
     h.assert_eq[U16](999, peer.endpoints.service)
@@ -102,6 +126,11 @@ class \nodoc\ iso _TestPairContract is pt.UnitTest
       make(bytes where cut = 0, codecs = b)?,
       false)?
 
+    let registered = make.identity(bytes, _CoordConnectorRole, 0, a)?
+    h.assert_eq[String](
+      make(bytes where cut = 0, codecs = b)?.description,
+      registered.description)
+
     let cid = _TestWorkerFixture.id()
     let expected = _LedgerBinding(_ReceiverFixture.id(), cid, "stream", "text")?
     for job in [spec; peer; relocated].values() do
@@ -139,10 +168,24 @@ class \nodoc\ iso _TestPairValidation is pt.UnitTest
     _reject(h, "receiver port must be nonzero", app where port = 0)?
     _reject(h, "checkpoint interval must be positive", app where every = 0)?
     _reject(h, "invalid cut index", app where cut = 5)?
+    _reject(
+      h,
+      "expected numeric source IP address",
+      f(where host = "bad")
+      where port = 0)?
+    _reject(h, "invalid receiver ID", f("bad") where port = 0)?
+    _reject(
+      h, "checkpoint interval must be positive", f("bad") where every = 0)?
+    _reject(
+      h, "receiver port must be nonzero", app where revision = "", port = 0)?
     let bad = _Registrations.push(_Registered[String](_StringCodec))
     h.assert_eq[String](
       "duplicate codec for type / fitzroy/string/1 / fitzroy/string/1",
       app._coordinated("Job", "1", _CoordListenerRole, 1, 1, bad) as String)
+
+    h.assert_eq[String](
+      "duplicate codec for type / fitzroy/string/1 / fitzroy/string/1",
+      app._pair_identity("Job", "1", _CoordListenerRole, bad) as String)
 
     // Above 65,535 bytes, the schema length stays four bytes wide.
     let pad = String.from_array(_LedgerFixture.bytes(42, 70_000))
@@ -154,10 +197,20 @@ class \nodoc\ iso _TestPairValidation is pt.UnitTest
     let peer = _PairContract(large, _CoordListenerRole)?
     h.assert_eq[USize](1_048_576, spec.wire_description.size())
     _PairContract.hello(peer, spec)? as _CoordHello
-    _reject(
-      h,
-      "cannot construct coordinated committed output description",
-      f(where schema = schema + "!"))?
+    let overflow = "cannot construct coordinated committed output description"
+    let wire = f(where schema = schema + "!")
+    h.assert_eq[String](
+      overflow,
+      wire._coordinated(
+        "Job", "1", _CoordConnectorRole, 4, 999, _Registrations) as String)
+    let offline = _PairContract.identity(wire, _CoordConnectorRole)?
+    h.assert_eq[USize](spec.description.size() + 1, offline.description.size())
+    let extra = 1_048_576 - spec.description.size()
+    let disk = String.from_array(_LedgerFixture.bytes(42, size + extra))
+    let exact =
+      _PairContract.identity(f(where schema = disk), _CoordConnectorRole)?
+    h.assert_eq[USize](1_048_576, exact.description.size())
+    _reject(h, overflow, f(where schema = disk + "!"))?
 
   fun _reject(
     h: pt.TestHelper,
@@ -173,3 +226,9 @@ class \nodoc\ iso _TestPairValidation is pt.UnitTest
       app._coordinated(
         "Job", revision, _CoordConnectorRole, every, port, _Registrations, cut)
     h.assert_eq[String](reason, result as String)
+    if (every > 0) and (port > 0) then
+      let offline =
+        app._pair_identity(
+          "Job", revision, _CoordConnectorRole, _Registrations, cut)
+      h.assert_eq[String](reason, offline as String)
+    end

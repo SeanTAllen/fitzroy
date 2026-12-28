@@ -19,6 +19,16 @@ class val CommittedApplication
   fun _spec(name: String, revision: String): (_CommittedSpec | String) =>
     _terminal.spec(name, revision)
 
+  fun _pair_identity(
+    name: String,
+    revision: String,
+    role: _CoordRole,
+    codecs: _Registrations,
+    cut: (USize | None) = None)
+    : (_PairIdentity | String)
+  =>
+    _terminal.identity(name, revision, role, codecs, cut)
+
   fun _coordinated(
     name: String,
     revision: String,

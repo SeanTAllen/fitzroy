@@ -13,6 +13,14 @@ interface val _CommittedDefinition
   fun endpoints(receiver_port: U16): (_Endpoints | String)
   fun val spec(name: String, revision: String): (_CommittedSpec | String)
 
+  fun val identity(
+    name: String,
+    revision: String,
+    role: _CoordRole,
+    codecs: _Registrations,
+    cut: (USize | None))
+    : (_PairIdentity | String)
+
   fun val coordinated(
     name: String,
     revision: String,
@@ -44,10 +52,20 @@ class val _CommittedTerminal[A: Any val] is
   fun source(): String => _name
 
   fun endpoints(receiver_port: U16): (_Endpoints | String) =>
+    match _endpoint_error(receiver_port)
+    | let reason: String => reason
+    else _endpoints(receiver_port)
+    end
+
+  fun _endpoint_error(receiver_port: (U16 | None)): (String | None) =>
     if not _Address(_input.address()) then
       return "expected numeric source IP address"
     end
-    if receiver_port == 0 then return "receiver port must be nonzero" end
+    match receiver_port
+    | U16(0) => "receiver port must be nonzero"
+    end
+
+  fun _endpoints(receiver_port: U16): _Endpoints =>
     _Endpoints(
       _name,
       _input.address(),
@@ -95,6 +113,38 @@ class val _CommittedTerminal[A: Any val] is
     : (_CommittedCoordSpec | String)
   =>
     if every_frames == 0 then return "checkpoint interval must be positive" end
+    match \exhaustive\
+      _declare(name, revision, role, codecs, cut, receiver_port)
+    | let d: _PairDeclaration =>
+      try
+        _CommittedCoordSpec._create(d, every_frames, _endpoints(receiver_port))?
+      else "cannot construct coordinated committed output description"
+      end
+    | let reason: String => reason
+    end
+
+  fun val identity(
+    name: String,
+    revision: String,
+    role: _CoordRole,
+    codecs: _Registrations,
+    cut: (USize | None))
+    : (_PairIdentity | String)
+  =>
+    match \exhaustive\ _declare(name, revision, role, codecs, cut, None)
+    | let d: _PairDeclaration => d.identity
+    | let reason: String => reason
+    end
+
+  fun val _declare(
+    name: String,
+    revision: String,
+    role: _CoordRole,
+    codecs: _Registrations,
+    cut: (USize | None),
+    receiver_port: (U16 | None))
+    : (_PairDeclaration | String)
+  =>
     let id =
       match \exhaustive\ _receiver()
       | let valid: _Bytes => valid
@@ -104,11 +154,9 @@ class val _CommittedTerminal[A: Any val] is
     match _schema_error(schema)
     | let problem: String => return problem
     end
-    let config =
-      match \exhaustive\ endpoints(receiver_port)
-      | let value: _Endpoints => value
-      | let reason: String => return reason
-      end
+    match _endpoint_error(receiver_port)
+    | let problem: String => return problem
+    end
     (let source_name, let desc, let stages) =
       match \exhaustive\
         _DeclareCheckpoint.coordinated[A](revision, _name, _input)
@@ -130,15 +178,13 @@ class val _CommittedTerminal[A: Any val] is
       end
     if index >= resolved.edges.size() then return "invalid cut index" end
     try
-      _CommittedCoordSpec._create(
+      _PairDeclaration._create(
         name,
         revision,
         source_name,
         desc,
         stages,
         role,
-        every_frames,
-        config,
         id,
         schema,
         resolved,

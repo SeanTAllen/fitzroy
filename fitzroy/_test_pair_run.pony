@@ -15,21 +15,16 @@ primitive \nodoc\ _TestPairRun
     let left = f.path(root, "connector")?
     let right = f.path(root, "listener")?
     let app = _TestPublicationRun._app()
-    let port = if args.size() > 3 then args(3)?.u16()? else U16(1) end
-    if port == 0 then error end
-    let c =
-      _PairContract(app, _CoordConnectorRole where every = 2, port = port)?
-    let l =
-      _PairContract(app, _CoordListenerRole where every = 2, port = port)?
-    match (args(1)?, args.size())
-    | ("serve", 3) =>
+    if (args(1)? == "serve") and (args.size() == 3) then
       if round == 1 then
         if not (ledger.mkdir() and left.mkdir() and right.mkdir()) then
           error
         end
+        let origin = _PairContract.identity(app, _CoordConnectorRole)?
+        let destination = _PairContract.identity(app, _CoordListenerRole)?
         _LedgerStorage.init(ledger, f.gen()) as _Bytes
-        _PairStorage.init_connector(left, c, w.gen()) as _Bytes
-        _PairStorage.init_listener(right, l, w.id()) as _Bytes
+        _PairStorage.init_connector(left, origin, w.gen()) as _Bytes
+        _PairStorage.init_listener(right, destination, w.id()) as _Bytes
       end
       _RunReceiver(
         env,
@@ -37,6 +32,14 @@ primitive \nodoc\ _TestPairRun
         _ListenReceiver(f.id(), 0, 4096),
         _CommandStdout(env.root)?,
         _hook(root, round == 1, "head-publish"))
+      return
+    end
+    let port = args(3)?.u16()?
+    let c =
+      _PairContract(app, _CoordConnectorRole where every = 2, port = port)?
+    let l =
+      _PairContract(app, _CoordListenerRole where every = 2, port = port)?
+    match (args(1)?, args.size())
     | ("listen", 4) =>
       _PairLaunch.listen(
         env.root,
@@ -57,7 +60,7 @@ primitive \nodoc\ _TestPairRun
         peer,
         _TestPairReport(env, c.role),
         _hook(root, round == 3, "decide-confirm"))
-    | ("read", 3) =>
+    | ("read", 4) =>
       let binding = c.binding(w.id())?
       let check = _TestPairedFiles
       try check(root, ledger, round, binding, c, l)?
