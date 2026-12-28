@@ -250,6 +250,9 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageCrash("crash-after-rename", "restored 101 w0=22\n"))
     test(_TestStorageCrash("crash-after-publish", "restored 101 w0=22\n"))
     test(_TestStorageConcurrentLock)
+    test(_TestStorageCrash("worker-epoch-reserve-rename", "10\n"))
+    test(_TestStorageCrash("worker-epoch-adopt-rename", "9\n"))
+    test(_TestStorageCrash("worker-epoch-confirm-rename", "9\n"))
     for prefix in ["worker-pair-c-"; "worker-pair-l-"].values() do
       for point in
         [ "marker"; "created-lock"; "lock"; "init-create"; "init-write"

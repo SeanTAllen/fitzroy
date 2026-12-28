@@ -10,6 +10,12 @@ type _PairEpoch is (_UnusedPair | _EpochRecord)
 primitive _PairEpochFile
   fun magic(): String => "FZPE\x01"
 
+  fun encode(record: _EpochRecord): (_Bytes | String) =>
+    if not record.valid_self(record.role) then
+      return "checkpoint / storage / invalid pair epoch"
+    end
+    _EpochFile._encode(record, magic())
+
   fun initial(spec: _CommittedCoordSpec, id: _Bytes): (_Bytes | String) =>
     if not _ClusterIdBytes.valid(id) then
       return "checkpoint / storage / invalid cluster ID"
