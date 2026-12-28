@@ -12,7 +12,7 @@ primitive _PairResolution
       match \exhaustive\ listener.proposal.recover_msg.action
       | _ActionFresh | let _: _ActionRestoreCurrent => None
       | let _: _ActionRollForwardPrepared =>
-        match _promote(d)
+        match promote(d, "recover-promote", "recover-promoted")
         | let err: String => return err
         end
         None
@@ -28,16 +28,18 @@ primitive _PairResolution
       _WorkerDecision.checkpoint(binding, epoch.epoch, r, extra)
     end
 
-  fun _promote(d: _PairDirectory): (String | None) =>
-    if d.io.fail("recover-promote") then
+  fun promote(d: _PairDirectory, rename: String, sync: String)
+    : (String | None)
+  =>
+    if d.io.fail(rename) then
       return "checkpoint / storage / rename failed"
     end
     match _StorageUtil.rename_at(
       d.fd, d.dir.path.caps, _PairMarkers.prepared(), _PairMarkers.current())
     | let err: String => return err
     end
-    d.io.after("recover-promote")
-    _StoreFiles.sync(d, "recover-promoted")
+    d.io.after(rename)
+    _StoreFiles.sync(d, sync)
 
   fun discard(d: _PairDirectory): (String | None) =>
     let err = "checkpoint / storage / remove preparation failed"

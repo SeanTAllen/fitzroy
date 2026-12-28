@@ -250,6 +250,18 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageCrash("crash-after-rename", "restored 101 w0=22\n"))
     test(_TestStorageCrash("crash-after-publish", "restored 101 w0=22\n"))
     test(_TestStorageConcurrentLock)
+    for cut in
+      [ "prepare-step"; "prepare-close"; "prepare-rename"; "prepare-confirm"
+        "decide-step"; "decide-close" ].values()
+    do
+      test(_TestStorageCrash("worker-live-" + cut, "1 a=1=1\n"))
+    end
+    for cut in
+      [ "decide-rename"; "decide-confirm"; "promote-rename"
+        "promote-confirm" ].values()
+    do
+      test(_TestStorageCrash("worker-live-" + cut, "4 a=3=4\n"))
+    end
     test(_TestStorageCrash("worker-epoch-reserve-rename", "10\n"))
     test(_TestStorageCrash("worker-epoch-adopt-rename", "9\n"))
     test(_TestStorageCrash("worker-epoch-confirm-rename", "9\n"))

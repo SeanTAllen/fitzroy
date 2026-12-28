@@ -21,6 +21,14 @@ class val _PairNames
   fun lock(): String => "pair.lock"
   fun temp(): String => "pair.tmp"
   fun manifest(): String => "pair.epoch"
+  fun pending(): String => _PairMarkers.pending()
+
+  fun destination(): String =>
+    match \exhaustive\ role
+    | _CoordConnectorRole => _PairMarkers.current()
+    | _CoordListenerRole => _PairMarkers.prepared()
+    end
+
   fun temp_limit(): USize => epoch_size()
   fun epoch_size(): USize => _EpochFile.size()
   fun prefix(): String => "checkpoint / storage / "
@@ -45,6 +53,7 @@ primitive _OutputNames
   fun manifest(): String => "output.epoch"
   fun current(): String => "output.current"
   fun pending(): String => "output.pending"
+  fun destination(): String => current()
   fun temp_limit(): USize => epoch_size()
   fun epoch_size(): USize => _WorkerEpochFile.size()
   fun prefix(): String => "checkpoint / storage / "

@@ -6,6 +6,10 @@ primitive \nodoc\ _TestWorkerHelper
     let spec = f.spec()?
     let dir = f.file(root, "data")?
     let store = _CommittedStorage
+    if mode.at("live-") then
+      _TestLiveProcess(env, root, dir, mode.substring(5))?
+      return
+    end
     if mode.at("epoch-") then
       _TestEpochProcess(env, root, dir, mode.substring(6))?
       return
