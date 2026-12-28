@@ -66,10 +66,16 @@ actor _ReplaySource is
     observer: _InputObserver,
     stream: String,
     every: U64,
-    turn: _InputTurn)
+    turn: _InputTurn,
+    bind: (_SenderBind | None) = None)
   =>
     _frames = _Frames(_ReplayWire.limit())
-    let port = _SenderPort(this, observer)
+    let events: _InputLifecycle =
+      match \exhaustive\ bind
+      | let config: _SenderBind => _SenderListener(this, observer, config)
+      | None => observer
+      end
+    let port = _SenderPort(this, observer, events)
     _route = (_PairedReplay(port, stream, every, turn), None, None)
 
   be input_completed(old: _InputTurn, next: _InputTurn) =>

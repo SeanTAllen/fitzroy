@@ -13,6 +13,7 @@ class \nodoc\ iso _TestPairedGrants is pt.UnitTest
       end
     end
     _late(h)?
+    _pending_resume(h)?
     for mode in
       ["kind"; "position"; "phase"; "repeat"; "commit"; "stop"].values()
     do
@@ -59,6 +60,24 @@ class \nodoc\ iso _TestPairedGrants is pt.UnitTest
     r.accept(old, next, _ReplayWaitCommit)
     r.ack(i, old.position)?
     next
+
+  fun _pending_resume(h: pt.TestHelper) ? =>
+    let r = _TestPairInput(h, _InputTurn(0), 1)
+    let ctx = r.ctx
+    ctx.phase.on_started(ctx)
+    let id = ctx.last_send_id
+    ctx.feed(_ReplayTestMsg.framed_data(1, "/x".array())?)
+    h.assert_true(ctx.active_timer isnt None)
+    ctx.phase.dispose(ctx)
+    ctx.phase.on_sent(ctx, id)
+    ctx.phase.start_reading(ctx)
+    ctx.phase.on_closed(ctx)
+    h.assert_eq[USize](0, r.port.ready_count)
+    h.assert_eq[USize](0, r.port.submitted)
+    h.assert_eq[USize](1, ctx.hard_close_calls)
+    h.assert_true(ctx.active_timer is None)
+    h.assert_eq[USize](1, r.port.results.size())
+    h.assert_eq[String]("input / cancelled", r.port.results(0)? as String)
 
   fun _late(h: pt.TestHelper) ? =>
     let r = _TestPairInput(h, _InputTurn(0), 1)

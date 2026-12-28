@@ -7,12 +7,18 @@ interface _InputPort
 class _SenderPort is _InputPort
   let _source: _ReplaySource
   let _observer: _InputObserver
+  let _events: _InputLifecycle
 
-  new create(source: _ReplaySource, observer: _InputObserver) =>
+  new create(
+    source: _ReplaySource,
+    observer: _InputObserver,
+    events: _InputLifecycle)
+  =>
     _source = source
     _observer = observer
+    _events = events
 
-  fun ref ready() => _observer.input_ready(_source)
+  fun ref ready() => _events.input_ready(_source)
 
   fun ref record(turn: _InputTurn, body: _Bytes) =>
     _observer.input_record(_source, turn, body)
@@ -21,4 +27,4 @@ class _SenderPort is _InputPort
     _observer.input_checkpoint(_source, turn)
 
   fun ref settled(result: (_InputTurn | String)) =>
-    _observer.input_settled(_source, result)
+    _events.input_settled(_source, result)
