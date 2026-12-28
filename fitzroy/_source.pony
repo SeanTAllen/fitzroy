@@ -15,13 +15,14 @@ actor _Source is
     run: _Run,
     auth: net.TCPServerAuth,
     fd: U32,
-    driver: _Driver iso,
+    input: _PlainInput iso,
     sink: _Writer,
     framing: _Framing)
   =>
     _run = run
     _sink = sink
-    _driver = consume driver
+    let bound: _PlainInput = consume input
+    _driver = bound.driver
     _frames = _Frames(_Limits.bytes(), framing)
     _socket = net.TCPConnection.server(auth, fd, this, this)
 

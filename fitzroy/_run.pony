@@ -23,7 +23,7 @@ actor _Run is net.TCPListenerActor
   let _env: Env
   let _label: String
   let _config: _Endpoints
-  var _driver: (_Driver iso | None)
+  var _input: (_PlainInput iso | None)
   embed _startup: _Startup = _Startup(this)
   var _sink: (_Sink | _Connect | _CoordConnect | _CommittedLaunch | None)
   var _socket: net.TCPListener = net.TCPListener.none()
@@ -36,12 +36,12 @@ actor _Run is net.TCPListenerActor
     env: Env,
     label: String,
     config: _Endpoints,
-    driver: _Driver iso)
+    input: _PlainInput iso)
   =>
     _env = env
     _label = label
     _config = config
-    _driver = consume driver
+    _input = consume input
     _life = _Lifecycle(_Connecting)
     _sink = _Sink(this, net.TCPConnectAuth(env.root), config)
     _startup.start()
@@ -51,12 +51,12 @@ actor _Run is net.TCPListenerActor
     label: String,
     job: _Job,
     port: U16,
-    driver: _Driver iso)
+    input: _PlainInput iso)
   =>
     _env = env
     _label = label
     _config = job.endpoints
-    _driver = consume driver
+    _input = consume input
     _life = _Lifecycle(_Connecting)
     _sink = _Connect(this, net.TCPConnectAuth(env.root), job, port)
     _startup.start()
@@ -71,7 +71,7 @@ actor _Run is net.TCPListenerActor
     _env = env
     _label = label
     _config = job.endpoints
-    _driver = None
+    _input = None
     _life = _Lifecycle(_Connecting)
     _sink =
       _CoordConnect(
@@ -91,7 +91,7 @@ actor _Run is net.TCPListenerActor
     _env = env
     _label = label
     _config = config
-    _driver = None
+    _input = None
     if session.needs_restore() then
       _life = _Lifecycle(_Restoring)
       _sink = None
@@ -117,7 +117,7 @@ actor _Run is net.TCPListenerActor
     _env = env
     _label = label
     _config = config
-    _driver = None
+    _input = None
     _life = _Lifecycle(_Connecting)
     _sink = _CommittedLaunch
     _source =
@@ -214,8 +214,8 @@ actor _Run is net.TCPListenerActor
       return early
     end
     let source =
-      match (_driver = None, _session = None, _sink)
-      | (let d: _Driver iso, None, let writer: (_Sink | _Connect)) =>
+      match (_input = None, _session = None, _sink)
+      | (let d: _PlainInput iso, None, let writer: (_Sink | _Connect)) =>
         _Source(this, auth, fd, consume d, writer, _config.framing)
       | (None, let local: _ReplaySession iso, let sink: _Sink) =>
         _ReplaySource(this, auth, fd, consume local, sink)

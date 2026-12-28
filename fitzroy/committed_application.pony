@@ -13,6 +13,9 @@ class val CommittedApplication
 
   fun _label(name: String): String => name + " / " + _terminal.source()
 
+  fun _routes(codecs: _Registrations): (_CommittedRoutes | String) =>
+    _terminal.routes(codecs)
+
   fun _spec(name: String, revision: String): (_CommittedSpec | String) =>
     _terminal.spec(name, revision)
 

@@ -36,14 +36,13 @@ class val WorkerConfig
     match \exhaustive\ app._job(name, _revision)
     | let reason: String => _fail(env, label, reason)
     | let job: _Job =>
-      let routes = job.routes
-      let index = routes.preferred()
       try
         if _listen then
-          let receiver = recover iso routes.receiver(index)? end
+          let routes = job.routes
+          let receiver = recover iso routes.receiver(routes.preferred())? end
           _Accept(env, label, job, _port, consume receiver)
         else
-          let sender = recover iso routes.sender(index)? end
+          let sender = recover iso _PlainInput.connect(job)? end
           _Run.connect(env, label, job, _port, consume sender)
         end
       else

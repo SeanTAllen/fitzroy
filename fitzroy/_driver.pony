@@ -79,11 +79,12 @@ class _Driver
 
   new inbound(
     head: _Inbound,
-    checkpoint: (_CheckpointBinding | None) = None)
+    checkpoint: (_CheckpointBinding | None) = None,
+    keep_empty: Bool = false)
   =>
     _head = head
     _inbound = head
-    _keep_empty = false
+    _keep_empty = keep_empty
     _records = 0
     _completed = 0
     _completed_frame = head.original_frame()
@@ -94,6 +95,15 @@ class _Driver
 
   fun original_frame(): U64 =>
     if _inbound isnt None then _completed_frame else _completed end
+
+  // A write can belong to a new frame while the last completed transfer
+  // still belongs to an earlier one.
+  fun output_frame(): U64 =>
+    if (not _waiting) or _stopped then _Unreachable() end
+    match _inbound
+    | let recv: _Inbound box => recv.original_frame()
+    else _records
+    end
 
   fun ref advance_floor(pos: U64) =>
     match _inbound
