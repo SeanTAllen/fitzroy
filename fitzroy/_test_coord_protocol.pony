@@ -1695,6 +1695,11 @@ class \nodoc\ _CoordReplayCtx is (_ReplayContext & _Sender)
   fun ref finish_downstream_commit(cp_id: U64): (U64 | String) =>
     _session.finish_commit(cp_id)
 
+  fun ref stop_replay(reason: (String | None)) =>
+    _ReplayOps.stop_session(this, reason)
+
+  fun ref write_record(record: _WorkerRecord) => _Unreachable()
+
   fun ref dispose_session() =>
     session_disposed = true
     _session.dispose()

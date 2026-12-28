@@ -1,0 +1,71 @@
+use files = "files"
+
+primitive \nodoc\ _TestCommittedHelper
+  fun apply(env: Env, root: files.FilePath, mode: String) ? =>
+    let f = _ReceiverFixture
+    let w = _TestWorkerFixture
+    let worker = f.path(root, "worker")?
+    let ledger = f.path(root, "receiver")?
+    let parts = mode.split(":")
+    let action = parts(0)?
+    let stage = parts(1)?
+    let job = _WorkerFrames.job()?
+    match action
+    | "serve" =>
+      let wrong = stage == "mismatch"
+      let id = if wrong then f.other() else f.id() end
+      if (stage == "genesis") or (stage == "partial") or wrong or
+        (stage == "bind")
+      then
+        if not (ledger.mkdir() and worker.mkdir()) then error end
+        _LedgerStorage.init(ledger, _FixedClusterGen(id)) as _Bytes
+        _CommittedStorage.init(worker, job, w.gen()) as _Bytes
+      end
+      _RunReceiver(
+        env, ledger, _ListenReceiver(id, 0, 4096), _CommandStdout(env.root)?)
+    | "run" =>
+      let port = parts(2)?.u16()?
+      if stage == "lineage" then
+        if not worker.mkdir() then error end
+        _CommittedStorage.init(worker, job, w.gen()) as _Bytes
+      end
+      let lineage = if stage == "lineage" then w.other() else w.id() end
+      let input: U16 = if stage == "bind" then parts(3)?.u16()? else 0 end
+      let config =
+        _Endpoints("Input", "127.0.0.1", input, None, "127.0.0.1", port)
+      _Run.committed(env, "worker", config, worker, job, lineage, 2)
+    | "read" =>
+      _read(env, ledger, job.binding(w.id())?)?
+    else error
+    end
+
+  fun _read(env: Env, path: files.FilePath, binding: _LedgerBinding) ? =>
+    let snapshot = _LedgerSnapshot(path)
+    let text = String
+    try
+      var steps: USize = 0
+      while steps < 512 do
+        steps = steps + 1
+        match \exhaustive\ snapshot.step()
+        | _StepProgress => None
+        | let h: _SnapshotHeader =>
+          if not (h.binding as _LedgerBinding).matches(binding) then error end
+          text.append("head " + h.position.string() + "\n")
+        | let i: _SnapshotInterval =>
+          text.append(
+            "interval " + i.epoch.string() + " " + i.cp_id.string() + " " +
+              i.position.string() + " " + i.count.string() + "\n")
+        | let r: _ProvisionalRecord =>
+          text.append(
+            "record " + r.sequence.string() + " " + r.frame.string() + " " +
+              r.ordinal.string() + "=" + String.from_array(r.payload) + "\n")
+        | _SnapshotEnd =>
+          env.out.print(text.clone() + "end")
+          return
+        | _LedgerClosed | let _: String => error
+        end
+      end
+      error
+    else error
+    then snapshot.dispose()
+    end

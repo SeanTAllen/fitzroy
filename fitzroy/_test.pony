@@ -128,6 +128,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestWorkerRejection)
     test(_TestWorkerReadFaults)
     test(_TestWorkerFrames)
+    test(_TestCommittedReplay)
+    test(_TestCommittedSettlement)
     test(_TestWorkerAgreement)
     test(_TestWorkerExhaustion)
     test(_TestWorkerAdmission)

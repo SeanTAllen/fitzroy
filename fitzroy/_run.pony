@@ -1,5 +1,23 @@
+use files = "files"
 use net = "net"
 use time = "time"
+
+// Startup can fail while the source's terminal report is already queued.
+// Retiring the listener must not discard that report or its close error.
+class _CommittedLaunch
+  var _pending: (None | String | _LedgerClosed) = None
+
+  fun ref stop(reason: String): Bool =>
+    if _pending isnt None then return false end
+    _pending = reason
+    true
+
+  fun ref settle(report: _ReplayResult): (_ReplayResult | None) =>
+    match _pending = _LedgerClosed
+    | _LedgerClosed => None
+    | let first: String => _ReplayResult(first, report.failure)
+    else report
+    end
 
 actor _Run is net.TCPListenerActor
   let _env: Env
@@ -7,7 +25,7 @@ actor _Run is net.TCPListenerActor
   let _config: _Endpoints
   var _driver: (_Driver iso | None)
   embed _startup: _Startup = _Startup(this)
-  var _sink: (_Sink | _Connect | _CoordConnect | None)
+  var _sink: (_Sink | _Connect | _CoordConnect | _CommittedLaunch | None)
   var _socket: net.TCPListener = net.TCPListener.none()
   var _source: (_Source | _ReplaySource | None) = None
   var _session: (_ReplaySession iso | _ConnectorSession iso | None) = None
@@ -86,6 +104,31 @@ actor _Run is net.TCPListenerActor
       _startup.start()
     end
 
+  new committed(
+    env: Env,
+    label: String,
+    config: _Endpoints,
+    path: files.FilePath,
+    spec: _CommittedSpec,
+    lineage: _Bytes,
+    every: U64)
+  =>
+    _env = env
+    _label = label
+    _config = config
+    _driver = None
+    _life = _Lifecycle(_Connecting)
+    _sink = _CommittedLaunch
+    _source =
+      _ReplaySource.committed(
+        this,
+        net.TCPConnectAuth(env.root),
+        config.service,
+        path,
+        spec,
+        lineage,
+        every)
+
   be _step_restore() =>
     if not _life.restoring() then return end
     match _session = None
@@ -109,7 +152,11 @@ actor _Run is net.TCPListenerActor
     end
 
   be connected() =>
-    if _life.connected() then _listen() end
+    if not _life.connected() then return end
+    match _sink
+    | let _: _CommittedLaunch => _startup.start()
+    end
+    _listen()
 
   be recovered(session: _ConnectorSession iso) =>
     if not _life.connected() then
@@ -158,6 +205,12 @@ actor _Run is net.TCPListenerActor
   fun ref _on_accept(fd: U32): (_Source | _ReplaySource) ? =>
     if not _life.accept() then error end
     let auth = net.TCPServerAuth(net.TCPListenAuth(_env.root))
+    match _source
+    | let early: _ReplaySource =>
+      early.attach(auth, fd)
+      dispose()
+      return early
+    end
     let source =
       match (_driver = None, _session = None, _sink)
       | (let d: _Driver iso, None, let writer: (_Sink | _Connect)) =>
@@ -178,7 +231,7 @@ actor _Run is net.TCPListenerActor
     if not _life.starting() then return end
     match \exhaustive\ _sink
     | let peer: (_Connect | _CoordConnect) => peer.input_ready()
-    | let local: _Sink => _ready()
+    | let _: (_Sink | _CommittedLaunch) => _ready()
     | None => _Unreachable()
     end
 
@@ -199,9 +252,30 @@ actor _Run is net.TCPListenerActor
     if not _life.drain() then return end
     _records = count
     match \exhaustive\ _sink
+    | let _: _CommittedLaunch => None
     | let local: _Sink => local.drain(count)
     | let peer: (_Connect | _CoordConnect) => peer.drain(count)
     | None => _Unreachable()
+    end
+
+  be settled(result: _ReplayResult) =>
+    match _sink
+    | let launch: _CommittedLaunch =>
+      match launch.settle(result)
+      | let report: _ReplayResult =>
+        match report.failure
+        | let err: String =>
+          _retire()
+          _report(err)
+        else
+          if _life.drained() then
+            _env.out.print("records " + _records.string())
+          else
+            _retire()
+            _report("output / unexpected settlement")
+          end
+        end
+      end
     end
 
   be drained() =>
@@ -228,11 +302,20 @@ actor _Run is net.TCPListenerActor
 
   be failed(reason: String) => _fail(reason)
 
-  fun ref _fail(reason: String) =>
+  fun ref _retire(): Bool =>
     let listening = _life.listening()
-    if not _life.fail() then return end
+    if not _life.fail() then return false end
     _startup.dispose()
     if listening then _socket.close() end
+    true
+
+  fun ref _fail(reason: String) =>
+    if not _retire() then return end
+    match (_sink, _source)
+    | (let launch: _CommittedLaunch, let source: _ReplaySource) =>
+      if launch.stop(reason) then source.stop(reason) end
+      return
+    end
     match _session = None
     | let session: (_ReplaySession iso | _ConnectorSession iso) =>
       session.dispose()
@@ -243,9 +326,13 @@ actor _Run is net.TCPListenerActor
     | None => None
     end
     match \exhaustive\ _sink
+    | let _: _CommittedLaunch => _Unreachable()
     | let local: _Sink => local.dispose()
     | let peer: (_Connect | _CoordConnect) => peer.dispose()
     | None => None
     end
+    _report(reason)
+
+  fun _report(reason: String) =>
     _env.err.print(_label + " / " + reason)
     _env.exitcode(1)
