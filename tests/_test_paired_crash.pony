@@ -4,18 +4,33 @@ use pt = "pony_test"
 use time = "time"
 
 class \nodoc\ iso _TestPairedCrash is pt.UnitTest
-  fun name(): String => "integration/pair-crash"
+  let _cut: USize
+
+  new iso create(cut: USize) => _cut = cut
+
+  fun name(): String =>
+    if _cut == 1 then "integration/pair-crash"
+    else "integration/pair-crash/cut-" + _cut.string()
+    end
 
   fun apply(h: pt.TestHelper) ? =>
+    let ledger = _PublicationLedger(_PublicationInput())?
+    let scenario = _PairedPublication(_cut, ledger)
     let root = _RecDir.make(files.FileAuth(h.env.root), "fitz-paired-")?
     h.long_test(time.Nanos.from_seconds(60))
-    h.dispose_when_done(_PublicationRun(h, root, _PairedPublication))
+    h.dispose_when_done(_PublicationRun(h, root, consume scenario))
 
 class \nodoc\ iso _PairedPublication
+  let _cut: USize
+  let _ledger: _PublicationLedger
   var _receiver: String = ""
   var _listener: String = ""
   var _connector: String = ""
   var _service: U16 = 0
+
+  new iso create(cut: USize, ledger: _PublicationLedger) =>
+    _cut = cut
+    _ledger = ledger
 
   fun sender(): USize => 3
   fun rounds(): USize => 5
@@ -23,7 +38,7 @@ class \nodoc\ iso _PairedPublication
   fun read(round: USize): String =>
     "read:" + round.string() + ":" + _service.string()
 
-  fun action(): String => "committed-paired:"
+  fun action(): String => "committed-paired-" + _cut.string() + ":"
 
   fun ref reset() =>
     _receiver = ""
@@ -95,7 +110,7 @@ class \nodoc\ iso _PairedPublication
       | 0 => line + "confirmed\n"
       | 1 | 2 => line + ready + "records 7\n"
       | 3 => _sender(round)
-      | 4 => _snapshot(round)
+      | 4 => _ledger.snapshot(round)
       else error
       end
     if out != expected then error end
@@ -108,11 +123,3 @@ class \nodoc\ iso _PairedPublication
       "resume 4 s1\nsubmit 5\nsubmit 6\nack 6\nsubmit 7\nend 7\nack 7\nclosed\n"
     else "resume 7 s1\nend 7\nclosed\n"
     end
-
-  fun _snapshot(round: USize): String =>
-    let seed = "interval 1 1 2 2\nrecord 1 1 1=a=1\nrecord 2 2 1=b=1\n"
-    if round <= 3 then return "head 2\n" + seed + "end\n" end
-    "head 7\n" + seed + "interval 3 2 4 3\n" +
-      "record 1 3 1=b=2\nrecord 2 3 2=a=2\nrecord 3 3 3=a=3\n" +
-      "interval 4 3 6 0\ninterval 4 4 7 2\n" +
-      "record 1 7 1=b=3\nrecord 2 7 2=a=4\nend\n"

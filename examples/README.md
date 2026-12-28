@@ -40,4 +40,4 @@ Uses `Fitzroy.run_receiver` to initialize an output ledger, serve one session or
 
 ## [committed_word_count](committed_word_count/)
 
-Uses `Fitzroy.to_committed_sink` with the Word Count stages and codecs. Provision the worker with `Fitzroy.init_committed_application` and start it with `Fitzroy.build_committed_application`. Run the receiver, worker and replay sender. Restart them with more input and check each count in the receiver ledger.
+Uses `Fitzroy.to_committed_sink` with the Word Count stages and codecs. Run a single worker with `Fitzroy.build_committed_application` or split the pipeline across two workers with `Fitzroy.build_committed_pair`. Restart and verify the saved counts in the receiver ledger.

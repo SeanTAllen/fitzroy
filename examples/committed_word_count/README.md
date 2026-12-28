@@ -111,9 +111,76 @@ interval 2 3 4 0
 end 4
 ```
 
+## Commit with two workers
+
+Use four terminals in the repository root on one trusted host. Build as above. Start a separate job in terminal one. Keep all three directories for the next run.
+
+```sh
+umask 077
+mkdir paired || exit 1
+mkdir paired/output paired/left paired/right || exit 1
+id=$(build/release/receiver init paired/output) || exit 1
+(set -C; printf '%s\n' "$id" >paired/receiver.id) || exit 1
+build/release/receiver read paired/output "$id" || exit 1
+```
+
+Verify the ID, `unbound` and `end 0`. Provision the connector on the left and the listener on the right. The listener adopts the cluster ID the connector generates. The connector sends each input line to the listener before the splitter runs. Fitzroy checks every possible transfer point, including the stream of word totals. The application registers `WordTotalWire` with `with_codec` for that stream.
+
+```sh
+cluster=$(build/release/committed_word_count init-connector paired/left "$id") || exit 1
+(set -C; printf '%s\n' "$cluster" >paired/cluster.id) || exit 1
+saved=$(build/release/committed_word_count init-listener paired/right "$id" "$cluster") || exit 1
+test "$saved" = "$cluster" || exit 1
+printf 'A a\n!\n' >paired/input || exit 1
+```
+
+In terminal one, start the receiver.
+
+```sh
+id=$(cat paired/receiver.id) || exit 1
+build/release/receiver serve paired/output "$id" --port 0 --quota 4096
+```
+
+In terminal two, replace `RECEIVER_PORT` with the port the receiver prints. The listener requests an available peer port with the last argument.
+
+```sh
+id=$(cat paired/receiver.id) || exit 1
+cluster=$(cat paired/cluster.id) || exit 1
+build/release/committed_word_count listen paired/right "$id" "$cluster" RECEIVER_PORT 2 0
+```
+
+Prepare the sender command in terminal four before you start the connector. The connector starts a 30-second input setup timer before it prints `listening`. Start the sender promptly when you see that line.
+
+In terminal three, use the same receiver port. Replace `PEER_PORT` with the port from the listener's `peer` line.
+
+```sh
+id=$(cat paired/receiver.id) || exit 1
+cluster=$(cat paired/cluster.id) || exit 1
+build/release/committed_word_count connect paired/left "$id" "$cluster" RECEIVER_PORT 2 PEER_PORT
+```
+
+In terminal four, replace `INPUT_PORT` with the port from the connector's `listening` line.
+
+```sh
+build/release/replay_sender 127.0.0.1 INPUT_PORT paired/input lines
+```
+
+Check that all four processes exit with status zero. The connector prints `ready` and both workers print `records 2`. The receiver prints `confirmed`. In terminal one, check that frame 1 produced two rows and that the snapshot ends with `end 2`. Append two frames.
+
+```sh
+build/release/receiver read paired/output "$id" || exit 1
+printf 'a b\n!\n' >>paired/input || exit 1
+```
+
+Repeat the four launch commands with the new ports. Change the interval from 2 to 1 on both workers. Both print `records 4`. Read the snapshot again. Its binding contains the cluster ID. Check the four results against the single-worker example. Frame 3 adds `a` with count 3 and `b` with count 1. Frame 4 produces no rows. Repeat without appending any input. Both workers still report 4 and the snapshot stays the same.
+
+If launch fails before the connector dials, the listener can wait indefinitely. Stop and reap all remaining processes. Keep the receiver ID, cluster ID, original input and all three directories. Retry initialization only before the first launch attempt. After that, restart with `serve`, `listen`, `connect` and the sender.
+
 ## Handle failures
 
-Check stderr and the exit status of each process. If the worker fails before it connects, stop the unused receiver and wait for it to exit. If initialization fails, you can repeat it with the same arguments before any launch attempt. A retry returns the same published lineage. After any launch attempt, use `run` with the saved lineage. Even a failed worker launch can reserve an epoch or leave temporary files. Extra launches can change the epoch numbers in the snapshots.
+Check stderr and the exit status of each process. For a pair, follow the restart instructions under [Commit with two workers](#commit-with-two-workers).
+
+For a single worker, use the following procedure. If the worker fails before it connects, stop the unused receiver and wait for it to exit. If initialization fails, you can repeat it with the same arguments before any launch attempt. A retry returns the same published lineage. After any launch attempt, use `run` with the saved lineage. Even a failed worker launch can reserve an epoch or leave temporary files. Extra launches can change the epoch numbers in the snapshots.
 
 For a process crash, stop any remaining processes. Restart the receiver, worker and sender with the same directories, IDs and input. The worker resolves outstanding output before it listens. The sender resumes from the worker's saved position. A failed run can have committed results. Read the [receiver snapshot](../receiver/#interpret-a-snapshot) through its final `end` line and check the exit status. A later snapshot repeats earlier results.
 

@@ -1,10 +1,13 @@
 use net = "net"
 
+primitive \nodoc\ _PublicationInput
+  fun apply(): Array[String] val => ["a"; "b"; "b a a"; ""; ""; ""; "b a"]
+
 // Each restart must use the same frame numbers and payloads.
 actor \nodoc\ _PublicationSender is _RecClientOwner
   let _env: Env
   let _client: _TestReplayClient
-  let _input: Array[String] val = ["a"; "b"; "b a a"; ""; ""; ""; "b a"]
+  let _input: Array[String] val = _PublicationInput()
   let _trace: String ref = String
   var _resumed: Bool = false
   var _waiting: U64 = 0
@@ -73,6 +76,38 @@ actor \nodoc\ _PublicationSender is _RecClientOwner
   fun ref _fail(reason: String) =>
     if _failed then return end
     _failed = true
+    _client.close_client()
+    _env.err.print(reason)
+    _env.exitcode(1)
+
+actor \nodoc\ _EndSender is _RecClientOwner
+  let _env: Env
+  let _client: _TestReplayClient
+  var _resumed: Bool = false
+
+  new create(env: Env, port: U16) =>
+    _env = env
+    _client = _TestReplayClient(this, net.TCPConnectAuth(env.root), port, 0)
+
+  be client_resume(run_id: USize, pos: U64, stream_id: String) =>
+    if _resumed or (stream_id != "lines") or (pos != 4) then
+      _fail("unexpected RESUME")
+      return
+    end
+    _resumed = true
+    _client.send_msg(_RecMsg.finish(pos))
+
+  be client_checkpointed(run_id: USize, pos: U64) =>
+    _fail("unexpected ACK " + pos.string())
+
+  be client_closed(run_id: USize) =>
+    if _resumed then _env.out.print("resume 4 lines\nend 4\nclosed")
+    else _fail("closed before RESUME")
+    end
+
+  be client_failed(run_id: USize, reason: String) => _fail(reason)
+
+  fun ref _fail(reason: String) =>
     _client.close_client()
     _env.err.print(reason)
     _env.exitcode(1)

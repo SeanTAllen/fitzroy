@@ -1,6 +1,7 @@
 use files = "files"
 use proc = "process"
 use pt = "pony_test"
+use signals = "signals"
 use time = "time"
 
 class \nodoc\ iso _TestCommittedLaunch is pt.UnitTest
@@ -12,15 +13,35 @@ class \nodoc\ iso _TestCommittedLaunch is pt.UnitTest
     h.long_test(time.Nanos.from_seconds(45))
     h.dispose_when_done(_LaunchExample(h, root))
 
+class \nodoc\ iso _TestPairLaunch is pt.UnitTest
+  fun name(): String => "integration/committed-launch/pair"
+
+  fun apply(h: pt.TestHelper) ? =>
+    let auth = files.FileAuth(h.env.root)
+    let root = files.FilePath.mkdtemp(auth, "/tmp/fitz-launch-pair-")?
+    h.long_test(time.Nanos.from_seconds(55))
+    h.dispose_when_done(_LaunchExample(h, root, true))
+
 actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   let _h: pt.TestHelper
   let _root: files.FilePath
   let _timers: time.Timers = time.Timers
-  let _plan: Array[String] val =
+  let _paired: Bool
+  let _plan: Array[String] val
+  let _single: Array[String] val =
     [ "receiver"; "verify"; "other"; "parent"; "bad-id"; "closed"
       "init"; "repeat"
       "port"; "interval"; "lineage"; "wrong-id"; "wrong-lineage"
       "mismatch"; "unbound"; "used"; "first"; "snapshot"; "restart"; "final" ]
+  let _pair: Array[String] val =
+    [ "receiver"; "verify"; "cancel"; "closed"; "no-codec"; "no-stdout"
+      "locked"; "connect-init"; "connect-again"
+      "invalid-cluster"
+      "listen-init"; "listen-again"; "zero-peer"; "preflight"
+      "first"; "snapshot"
+      "restart"; "final"; "empty"; "unchanged" ]
+  var _listener: (proc.ProcessMonitor | None) = None
+  var _peer: U16 = 0
   var _index: USize = 0
   var _step: String = ""
   var _id: String = ""
@@ -36,12 +57,16 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   var _uncertain: Bool = false
   var _done: Bool = false
 
-  new create(h: pt.TestHelper, root: files.FilePath) =>
+  new create(h: pt.TestHelper, root: files.FilePath, paired: Bool = false) =>
+    _paired = paired
+    _plan = if paired then _pair else _single end
     _h = h
     _root = root
-    _timers(time.Timer(_PairAlarm(this), time.Nanos.from_seconds(35)))
+    let limit: U64 = if paired then 45 else 35 end
+    _timers(time.Timer(_PairAlarm(this), time.Nanos.from_seconds(limit)))
     try
-      for name in ["receiver"; "other"; "worker"].values() do
+      let extra = if paired then "listener" else "other" end
+      for name in ["receiver"; extra; "worker"].values() do
         if not files.FilePath.from(root, name, root.caps)?.mkdir() then
           error
         end
@@ -54,7 +79,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
 
   fun ref _next() =>
     if _done or (_server isnt None) or (_worker isnt None) or
-      (_sender isnt None)
+      (_sender isnt None) or (_listener isnt None)
     then
       return
     end
@@ -63,7 +88,11 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       return
     end
     if _index == _plan.size() then
-      if _seen != " verify unbound snapshot final" then
+      let expected =
+        if _paired then " verify snapshot final unchanged"
+        else " verify unbound snapshot final"
+        end
+      if _seen != expected then
         _problem = "incomplete snapshot sequence" + _seen
       end
       _finish()
@@ -83,15 +112,25 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     match _step
     | "receiver" => _spawn(1, "receiver", ["init"; r])
     | "other" => _spawn(1, "receiver", ["init"; o])
-    | "verify" | "snapshot" | "final" =>
+    | "verify" | "snapshot" | "final" | "unchanged" =>
       _spawn(1, "receiver", ["read"; r; _id])
     | "unbound" => _spawn(1, "receiver", ["read"; o; _other])
-    | "mismatch" | "first" | "restart" =>
+    | "connect-init" | "connect-again" =>
+      _example(["init-connector"; d; _id])
+    | "invalid-cluster" =>
+      _example(["init-listener"; _path("listener"); _id; "invalid"])
+    | "listen-init" | "listen-again" =>
+      _example(["init-listener"; _path("listener"); _id; _lineage])
+    | "zero-peer" =>
+      _example(["connect"; d; _id; _lineage; "1"; "1"; "0"])
+    | "mismatch" | "preflight" | "first" | "restart" | "empty" =>
+      _peer = 0
       _receiver_port = 0
       _input_port = 0
       let wrong = _step == "mismatch"
-      if not wrong then
-        _append(if _step == "first" then "A a\n!\n" else "a b\n!\n" end)?
+      match _step
+      | "first" => _append("A a\n!\n")?
+      | "restart" => _append(if _paired then "a b b\n!\n" else "a b\n!\n" end)?
       end
       let path = if wrong then o else r end
       let id = if wrong then _other else _id end
@@ -102,11 +141,15 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         true)
     | "parent" => _example(["init"; d + "/../worker"; _id])
     | "bad-id" => _example(["init"; d; "invalid"])
-    | "closed" =>
+    | "locked" | "cancel" | "closed" | "no-codec" | "no-stdout" =>
+      let mode =
+        if _paired then "committed-pair:" + _step
+        else "committed-init:closed"
+        end
       _spawn(
         2,
         "tests",
-        ["--fitzroy-storage-helper"; "committed-init:closed"; _root.path])
+        ["--fitzroy-storage-helper"; mode; _root.path])
     | "init" | "repeat" | "used" => _example(["init"; d; _id])
     | "port" => _example(["run"; d; _id; _lineage; "01"; "1"])
     | "interval" => _example(["run"; d; _id; _lineage; "1"; "0"])
@@ -135,31 +178,57 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     args: Array[String] val,
     listen: Bool = false)
   =>
-    match \exhaustive\ _RecSpawn(_h.env, binary, args, this, role, listen)
+    match \exhaustive\
+      _RecSpawn(_h.env, binary, args, this, role, listen, role == 4)
     | let p: proc.ProcessMonitor =>
       match role
       | 1 => _server = p
       | 2 => _worker = p
       | 3 => _sender = p
+      | 4 => _listener = p
       end
     | let _: proc.ProcessError => _fail("cannot spawn " + binary)
     end
 
   be proc_listening(run_id: USize, port: U16) =>
     if _done or (_problem isnt None) then return end
+    let every = if _step == "restart" then "1" else "2" end
     if port == 0 then
       _fail("zero port")
     elseif (run_id == 1) and (_receiver_port == 0) then
       _receiver_port = port
-      let every = if _step == "restart" then "1" else "2" end
+      if _paired then
+        _spawn(
+          4,
+          "committed_word_count",
+          [ "listen"; _path("listener"); _id; _lineage; port.string(); every
+            "0" ],
+          true)
+      else
+        _example(
+          ["run"; _path("worker"); _id; _lineage; port.string(); every], true)
+      end
+    elseif (run_id == 4) and (_peer == 0) and (_receiver_port != 0) then
+      _peer = port
+      let id = if _step == "preflight" then "invalid" else _lineage end
       _example(
-        ["run"; _path("worker"); _id; _lineage; port.string(); every], true)
+        [ "connect"; _path("worker"); _id; id; _receiver_port.string()
+          every; port.string() ],
+        true)
     elseif (run_id == 2) and (_input_port == 0) and (_step != "mismatch") then
+      if _step == "preflight" then
+        _fail("invalid connector listened")
+        return
+      end
       _input_port = port
-      _spawn(
-        3,
-        "replay_sender",
-        ["127.0.0.1"; port.string(); _path("input"); "lines"])
+      if _step == "empty" then
+        _spawn(3, "tests", ["--fitzroy-end-sender"; port.string()])
+      else
+        _spawn(
+          3,
+          "replay_sender",
+          ["127.0.0.1"; port.string(); _path("input"); "lines"])
+      end
     else _fail("unexpected listener")
     end
 
@@ -174,6 +243,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | 1 => _server = None
     | 2 => _worker = None
     | 3 => _sender = None
+    | 4 => _listener = None
     end
     match status
     | let e: proc.ProcessError if e.error_type is proc.WaitpidError =>
@@ -182,6 +252,11 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     if _problem is None then
       try
         if overflow then error end
+        if _step == "preflight" then
+          _preflight(run_id, status, out, err)?
+          _next()
+          return
+        end
         let code = (status as proc.Exited).exit_code()
         (let stdout, let stderr) = _expect(run_id, out)?
         let expected: I32 = if stderr == "" then 0 else 1 end
@@ -195,6 +270,34 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     end
     _next()
 
+  fun ref _preflight(role: USize, status: _Status, out: String, err: String)
+    ?
+  =>
+    if (_peer == 0) or (_receiver_port == 0) then error end
+    if role == 2 then
+      if ((status as proc.Exited).exit_code() != 1) or (out != "") or
+        (err != "Word Count / Input / config / invalid cluster ID\n")
+      then
+        error
+      end
+      (_listener as proc.ProcessMonitor).dispose()
+      (_server as proc.ProcessMonitor).dispose()
+      return
+    end
+    let signal = (status as proc.Signaled).signal()
+    if (_worker isnt None) or (err != "") or
+      ((signal != signals.Sig.term()) and (signal != signals.Sig.kill()))
+    then
+      error
+    end
+    let expected =
+      match role
+      | 1 => _listening(_receiver_port)
+      | 4 => "peer 127.0.0.1 " + _peer.string() + "\n"
+      else error
+      end
+    if out != expected then error end
+
   fun ref _expect(role: USize, out: String): (String, String) ? =>
     let prefix = "Word Count / Input / "
     let config = prefix + "config / "
@@ -204,22 +307,30 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | "other" =>
       _other = _CommandScript.id(out)?
       if _other == _id then error end
-    | "init" =>
+    | "init" | "connect-init" =>
       _lineage = _CommandScript.id(out)?
       if _lineage == _other then error end
-    | "repeat" => return (_lineage + "\n", "")
-    | "verify" | "unbound" | "snapshot" | "final" =>
+    | "invalid-cluster" => return ("", config + "invalid cluster ID\n")
+    | "repeat" | "connect-again" | "listen-init" | "listen-again" =>
+      return (_lineage + "\n", "")
+    | "verify" | "unbound" | "snapshot" | "final" | "unchanged" =>
       _seen = _seen + " " + _step
       return (_snapshot()?, "")
-    | "parent" | "port" | "interval" =>
+    | "parent" | "port" | "interval" | "zero-peer" =>
       return ("", _LaunchUsage())
-    | "closed" =>
+    | "locked" =>
+      return ("", "Job / Input / checkpoint / storage / store locked\n")
+    | "cancel" => return ("", "Job / worker / stdout / write failed\n")
+    | "closed" | "no-codec" | "no-stdout" =>
       let path = files.FilePath.from(_root, "worker", _root.caps)?
       let d = files.Directory(path)?
       try
         if d.entries()?.size() != 0 then error end
       else error
       then d.dispose()
+      end
+      if _step == "no-codec" then
+        return ("", "Job / Input / config / input / missing codec\n")
       end
       return ("", "Job / Input / worker / stdout / open failed\n")
     | "bad-id" => return ("", config + "invalid receiver ID\n")
@@ -235,14 +346,19 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         return (_listening(_receiver_port), "receiver / fence / mismatch\n")
       end
       return ("", prefix + "output / hello / receiver rejected / mismatch\n")
-    | "first" | "restart" =>
+    | "first" | "restart" | "empty" =>
+      if _paired and (_peer == 0) then error end
       if (_receiver_port == 0) or (_input_port == 0) then error end
       let n = if _step == "first" then "2" else "4" end
       match role
       | 1 => return (_listening(_receiver_port) + "confirmed\n", "")
       | 2 =>
         return (_listening(_input_port) + "ready\nrecords " + n + "\n", "")
+      | 3 if _step == "empty" => return ("resume 4 lines\nend 4\nclosed\n", "")
       | 3 => return ("", "")
+      | 4 =>
+        let line = "peer 127.0.0.1 " + _peer.string() + "\n"
+        return (line + "records " + n + "\n", "")
       else error
       end
     else error
@@ -257,15 +373,21 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | "verify" => return _CommandScript.transcript("unbound", _id)?
     | "unbound" => return _CommandScript.transcript("unbound", _other)?
     end
+    let epoch = if _paired then "1" else "2" end
+    let next = if _paired then "2" else "3" end
     let first: String =
       "binding " + _lineage + " 6c696e6573 776f72642d746f74616c2f31\n" +
-        "interval 2 1 2 2\nrecord 1 1 1 000000000000000161\n" +
+        "interval " + epoch + " 1 2 2\nrecord 1 1 1 000000000000000161\n" +
         "record 2 1 2 000000000000000261\n"
     let start: String = "snapshot 1 " + _id + " "
     if _step == "snapshot" then return start + "2\n" + first + "end 2\n" end
+    let rows = if _paired then "3" else "2" end
+    let extra = if _paired then "record 3 3 3 000000000000000262\n" else "" end
     start + "4\n" + first +
-      "interval 3 2 3 2\nrecord 1 3 1 000000000000000361\n" +
-      "record 2 3 2 000000000000000162\ninterval 3 3 4 0\nend 4\n"
+      "interval " + next + " 2 3 " + rows + "\n" +
+      "record 1 3 1 000000000000000361\n" +
+      "record 2 3 2 000000000000000162\n" + extra +
+      "interval " + next + " 3 4 0\nend 4\n"
 
   fun ref _finish() =>
     _done = true
@@ -287,6 +409,9 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     match _worker
     | let w: proc.ProcessMonitor => w.dispose()
     end
+    match _listener
+    | let l: proc.ProcessMonitor => l.dispose()
+    end
     match _sender
     | let r: proc.ProcessMonitor => r.dispose()
     end
@@ -299,7 +424,11 @@ primitive \nodoc\ _LaunchUsage
   fun apply(): String =>
     "usage: committed_word_count init DIR RECEIVER_ID\n" +
       "       committed_word_count run DIR RECEIVER_ID LINEAGE " +
-      "RECEIVER_PORT EVERY_FRAMES\n"
+      "RECEIVER_PORT EVERY_FRAMES\n" +
+      "       committed_word_count init-connector DIR RECEIVER_ID\n" +
+      "       committed_word_count init-listener DIR RECEIVER_ID CLUSTER\n" +
+      "       committed_word_count (listen|connect) DIR RECEIVER_ID " +
+      "CLUSTER RECEIVER_PORT EVERY_FRAMES PEER_PORT\n"
 
   fun tests(test: pt.PonyTest) =>
     let program = "committed_word_count"
@@ -325,3 +454,9 @@ primitive \nodoc\ _LaunchUsage
           ["run"; "."; id; id; "1"; every],
           apply()))
     end
+    test(
+      _TestStartup.with_args(
+        program,
+        "peer-01",
+        ["connect"; "."; id; id; "1"; "1"; "01"],
+        apply()))

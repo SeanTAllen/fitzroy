@@ -2,7 +2,8 @@
 Build an immutable stream processing application in Pony. A TCP source
 decodes one value per frame. Stateless stages can emit zero or more
 values per input. Keyed stages update a separate state for each key.
-The sink encodes each final result for an independent TCP receiver.
+Use a raw TCP sink or commit replay results to a Fitzroy receiver with
+one or two workers on the same host.
 """
 use files = "files"
 
@@ -12,8 +13,9 @@ primitive Fitzroy
   workers with build_application. Start a replayable pipeline with
   replay_source and run it on one or two workers with durable checkpointing and
   recovery using build_recoverable_application. Finish any pipeline with
-  Pipeline.to_sink. For local replay with a cooperating Fitzroy receiver,
-  use to_committed_sink and build_committed_application instead.
+  Pipeline.to_sink. For replay with a cooperating Fitzroy receiver, use
+  to_committed_sink and either build_committed_application for one worker
+  or build_committed_pair for two.
   """
   fun source[A: Any val](
     name: String,
@@ -35,7 +37,8 @@ primitive Fitzroy
     Start a replayable TCP pipeline with this input. Fitzroy records name in
     diagnostics and in the saved checkpoint description. Changing name
     invalidates existing checkpoints. Launch the completed application with
-    build_recoverable_application or build_committed_application.
+    build_recoverable_application, build_committed_application or
+    build_committed_pair.
     """
     Pipeline[A, Replayable]._create_replay(name, config)
 
@@ -88,8 +91,9 @@ primitive Fitzroy
     : CommittedApplication
   =>
     """
-    Finish a replayable pipeline with a local committed sink. Supply the
-    ID from receiver init. Fitzroy saves that ID and the output codec
+    Finish a replayable pipeline with committed output for one or two
+    workers. In a pair, the listener connects to the receiver. Supply
+    the ID from receiver init. Fitzroy saves that ID and the output codec
     schema in the saved job description. Each result produces one record,
     even when the codec returns no bytes. Each encoding must fit in 1 MiB
     across at most 64 buffers, including empty buffers.
@@ -166,6 +170,77 @@ primitive Fitzroy
       env.err.print(label + " / config / " + err)
       env.exitcode(1)
     end
+
+  fun init_committed_connector(
+    env: Env,
+    name: String,
+    app: CommittedApplication,
+    directory: files.FilePath,
+    revision: String)
+  =>
+    """
+    Provision the worker that owns the replay source. Supply an existing,
+    empty private directory. Run once from Main. Reserve POSIX stdout and
+    the exit code for this command. Drain stdout during the call. On exit
+    code zero, save the 32 lowercase hexadecimal digits from the output
+    line outside both worker directories. This is the shared cluster ID.
+
+    Use the same application, name and revision on both workers. Register
+    all custom stream types with CommittedApplication.with_codec first.
+    You can repeat initialization to retrieve the ID before the first
+    launch attempt. After that, restart with build_committed_pair.
+    """
+    _PairCommand.init(env, name, app, directory, revision, None)
+
+  fun init_committed_listener(
+    env: Env,
+    name: String,
+    app: CommittedApplication,
+    directory: files.FilePath,
+    revision: String,
+    cluster_id: String)
+  =>
+    """
+    Provision the worker that commits to the receiver. Use a separate,
+    empty private directory and the ID from init_committed_connector.
+    Follow the same stdout and retry rules as the connector. Check for
+    exit code zero and the same cluster ID on stdout.
+
+    Neither initialization command contacts the receiver. Launch also
+    checks that the settings and codec schemas fit the 1 MiB limit for
+    the description the workers exchange.
+    """
+    _PairCommand.init(env, name, app, directory, revision, cluster_id)
+
+  fun build_committed_pair(
+    env: Env,
+    name: String,
+    app: CommittedApplication,
+    checkpoint: CheckpointConfig,
+    cluster_id: String,
+    receiver_port: U16,
+    peer: PeerConfig)
+  =>
+    """
+    Run one worker of a pair on a trusted host. Start the receiver first.
+    Use its port on 127.0.0.1 and the same checkpoint interval, revision
+    and cluster ID on both workers. Use each worker's own directory.
+    Reserve POSIX stdout and the exit code. Drain stdout during the run.
+
+    Launch the listener with MakePeerConfig.listen. Use the port from its
+    peer line in MakePeerConfig.connect for the connector. Start the
+    replay sender at the address in the connector's listening line.
+    Both workers report records N with the confirmed input position.
+    Check the exit status of all four processes. On failure, stop and
+    reap the remaining processes before restart. The listener can wait
+    indefinitely if the connector fails before it connects.
+
+    Recovery covers process crashes. The guarantee ends at the receiver
+    ledger. Keep the two worker directories and the receiver directory
+    together across restarts.
+    """
+    _PairCommand.run(
+      env, name, app, checkpoint, cluster_id, receiver_port, peer)
 
   fun run_receiver(env: Env) =>
     """

@@ -100,6 +100,14 @@ actor \nodoc\ Main
     let committed: f.CommittedApplication =
       f.Fitzroy.to_committed_sink[U32](
         replay_pipe, _Unexpected(env.err), "72656365697665722d31323334353637")
+    let registered: f.CommittedApplication =
+      committed.with_codec[U32](_Unexpected(env.err))
+    let original: _SingleWorker = f.Fitzroy
+    let start: {(f.CheckpointConfig, String, U16)} val =
+      f.Fitzroy~build_committed_application(env, "Typed", committed)
+    let launch_pair: {(f.CheckpointConfig, String, U16, f.PeerConfig)} val =
+      f.Fitzroy~build_committed_pair(env, "Typed", registered)
+    let _ = (original, start, launch_pair)
     let replay_keyed: f.KeyedPipeline[U32, f.Replayable] =
       replay_pipe.key_by(_BySize)
     let replay_app: f.Application[f.Replayable] =

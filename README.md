@@ -6,7 +6,7 @@ Fitzroy is a stream processing library in Pony. It reads framed TCP records and 
 
 Fitzroy is in development. Run a plain or replayable pipeline in one process or split it across two processes on the same host. A replayable pipeline saves durable checkpoints. Each run handles one input connection and one output connection.
 
-For a single replay worker, use [committed output](#committed-output) to save results in a Fitzroy [receiver](examples/receiver/) ledger. All other modes use raw TCP sinks. A raw TCP sink cannot confirm durable receipt.
+With one or two replay workers, use [committed output](#committed-output) to save results in a Fitzroy [receiver](examples/receiver/) ledger. Plain pipelines use raw TCP sinks. A raw TCP sink cannot confirm durable receipt.
 
 ## Installation
 
@@ -205,9 +205,11 @@ Fitzroy saves a checkpoint after every `every_frames` completed input frames and
 
 #### Committed output
 
-Use a [CommittedApplication](fitzroy/committed_application.pony) with a replay source and one local worker. The [Committed Word Count walkthrough](examples/committed_word_count/) shows how to run all three programs in separate terminals and check the ledger before and after a restart.
+Use a [CommittedApplication](fitzroy/committed_application.pony) with a replay source and one worker or [a pair of workers](#commit-with-two-workers). The [Committed Word Count walkthrough](examples/committed_word_count/) shows both arrangements and how to check the ledger after a restart.
 
 Finish a replayable pipeline with `Fitzroy.to_committed_sink[A](pipeline, codec, receiver_id)`. Supply a [Codec](fitzroy/codec.pony) for the final type `A`. Give it a stable, nonempty schema and change the schema when the encoding changes. Fitzroy stores one record for each result. An empty encoding produces an empty record. An empty iterator produces no records. Each encoding can use up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. An encoding error stops the worker.
+
+For one worker, follow these steps.
 
 1. Create separate empty private directories for the receiver and worker. Keep inputs, logs, IDs and redirected output outside both directories. Follow the checkpoint filesystem requirements above. Both `receiver serve` and `receiver read` reject a ledger directory that contains any of the eight `pair.` filenames listed above. Run `receiver init`. Save the ID outside both directories. Check it with `receiver read` before you provision the worker.
 2. In a separate invocation, call `Fitzroy.init_committed_application(env, name, app, directory, revision)`. This command checks the job offline and writes the worker lineage to POSIX stdout. Reserve stdout and the exit code for it. Drain stdout during the call. Check for exit code zero. Save the lineage outside both directories before any launch. Each ID consists of 32 lowercase hexadecimal digits. Keep durable copies of both IDs.
@@ -225,6 +227,18 @@ For each interval the receiver saves the proposed output. The worker saves the c
 The worker allows 30 seconds to connect to the receiver and 300 seconds for each receiver reply. After the receiver votes YES it allows 300 seconds for COMMIT. The worker must serialize all keyed state and publish the checkpoint during that wait. Increasing `every_frames` reduces checkpoint frequency. Each checkpoint still saves the full state. After reconciliation the worker starts a separate 30-second source setup timer before it prints `listening`.
 
 Recovery covers process crashes on a trusted host with intact storage. The receiver ledger exposes each committed result once. Replay can run computations again. Keep callbacks deterministic and free of external side effects. The protocol cannot protect against host failure, lost files or changes to the earlier input.
+
+##### Commit with two workers
+
+Use one process per role on the same trusted host. See [the four-terminal example](examples/committed_word_count/#commit-with-two-workers). The connector owns the replay source. The listener owns the connection to the receiver. Use the same application name, revision, receiver ID and pipeline in both processes. Call `app.with_codec[A](codec)` for each custom stream type and keep the returned application. Register the transfer codec even when the same codec encodes the output. Both workers use the default [stage placement](#two-workers).
+
+1. Initialize and verify a new receiver as above. Create separate empty private directories for the two workers. In separate invocations, call `Fitzroy.init_committed_connector(env, name, app, directory, revision)` and then `Fitzroy.init_committed_listener(env, name, app, directory, revision, cluster_id)`. Pass the 32 lowercase hexadecimal digits from the connector to the listener. Check that both print the same ID. Save it outside the directories. Retry initialization only before the first launch attempt.
+2. Start the receiver. Call `Fitzroy.build_committed_pair(env, name, app, checkpoint, cluster_id, receiver_port, peer)` on each worker. Use each worker's own directory and the same revision, checkpoint interval and receiver port. Start the listener with `MakePeerConfig.listen(0)`. Use the port from its `peer 127.0.0.1 PORT` line in `MakePeerConfig.connect(port)` for the connector.
+3. Start the replay sender at the connector's `listening HOST PORT` line. The connector prints `ready` when the sender connects. Both workers print `records N` at completion. This is the total input position, including earlier runs and frames that produced no rows. Drain stdout during each command. Check the exit status of every process, even after a success line. Closing stdout can still fail.
+
+Each worker saves its role and job identity. The saved description and the description the workers exchange must each fit in 1 MiB. Launch adds endpoint, interval and transfer codec information to the exchange. Launch can exceed that limit even if initialization succeeds.
+
+The listener saves its checkpoint in `pair.prepared` before the connector saves the commit decision. The connector acknowledges the input after the receiver confirms the commit. If a process fails, stop and reap the others. A listener can wait indefinitely if the connector fails before dialing. Restart with the same cluster ID and each role's original directory. Keep the receiver ledger and both worker directories together. You can change ports and the checkpoint interval on restart.
 
 #### Recover with two workers
 
