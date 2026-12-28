@@ -19,6 +19,10 @@ class \nodoc\ iso _PairedPublication
 
   fun sender(): USize => 3
   fun rounds(): USize => 5
+
+  fun read(round: USize): String =>
+    "read:" + round.string() + ":" + _service.string()
+
   fun action(): String => "committed-paired:"
 
   fun ref reset() =>

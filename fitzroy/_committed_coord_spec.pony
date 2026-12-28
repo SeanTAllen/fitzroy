@@ -1,4 +1,5 @@
 class val _CommittedCoordSpec
+  let identity: _PairIdentity
   let role: _CoordRole
   let endpoints: _Endpoints
   let every_frames: U64
@@ -14,47 +15,37 @@ class val _CommittedCoordSpec
   let cut: _CommittedCut
 
   new val _create(
-    name: String,
-    revision: String,
-    source: String,
-    desc: _ReplaySourceDesc,
-    stages: Array[_CheckpointStage] val,
-    role': _CoordRole,
+    d: _PairDeclaration,
     every_frames': U64,
-    endpoints': _Endpoints,
-    receiver': _Bytes,
-    schema': String,
-    routes: _CommittedRoutes,
-    index: USize)
+    endpoints': _Endpoints)
     ?
   =>
-    role = role'
+    identity = d.identity
+    role = identity.role
     endpoints = endpoints'
     every_frames = every_frames'
-    cut_index = index
-    stream_id = desc.stream_id
-    receiver = receiver'
-    schema = schema'
+    cut_index = d.index
+    stream_id = d.desc.stream_id
+    receiver = d.receiver
+    schema = d.schema
+    description = identity.description
+    spec_digest = identity.spec_digest
     // Peers must agree on endpoints, the checkpoint interval and transfer
     // codec schemas. All three can change on restart.
-    let disk =
-      _CoordinatedDescribe(name, revision, source, desc, role, index, stages)?
-    description = _CommittedDescribe(disk, receiver, schema)?
-    spec_digest = _DigestBytes.sha256(description)?
     let wire =
       _CoordinatedDescribe.wire(
-        name,
-        revision,
-        source,
-        desc,
+        d.name,
+        d.revision,
+        d.source,
+        d.desc,
         every_frames,
-        index,
+        cut_index,
         endpoints,
-        routes.edges,
-        stages)?
+        d.routes.edges,
+        d.stages)?
     wire_description = _CommittedDescribe(wire, receiver, schema)?
-    cut = routes.cut(index)?
-    limits = _CutPartition.limits(stages, role, routes.edges(index)?)
+    cut = d.routes.cut(cut_index)?
+    limits = _CutPartition.limits(d.stages, role, d.routes.edges(cut_index)?)
     one_per_frame = cut.one_per_frame()
 
   fun binding(cluster_id: _Bytes): _LedgerBinding ? =>

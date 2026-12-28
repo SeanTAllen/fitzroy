@@ -60,6 +60,8 @@ class \nodoc\ _SinglePublication
   fun sender(): USize => 2
   fun rounds(): USize => 4
 
+  fun read(round: USize): String => "read:" + round.string()
+
   fun action(): String =>
     if _replies then "committed-replies:" else "committed-crash:" end
 
@@ -254,7 +256,7 @@ actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
     if _problem isnt None then
       _finish()
     elseif _roles == (_width - 1) then
-      _helper(_roles, "read:" + _round.string())
+      _helper(_roles, _scenario.read(_round))
     elseif _roles != _width then
       _fail("missing child")
     elseif _round < _scenario.rounds() then

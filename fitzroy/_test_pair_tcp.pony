@@ -39,8 +39,8 @@ class \nodoc\ val _TCPPaths
     right = _ReceiverFixture.root(h)?
     ledger = _ReceiverFixture.root(h)?
     _LedgerStorage.init(ledger, _ReceiverFixture.gen()) as _Bytes
-    let c = _PairContract(_CutExample(), _CoordConnectorRole, 3)?
-    let l = _PairContract(_CutExample(), _CoordListenerRole, 3)?
+    let c = _PairContract.identity(_CutExample(), _CoordConnectorRole, 3)?
+    let l = _PairContract.identity(_CutExample(), _CoordListenerRole, 3)?
     cluster = _PairStorage.init_connector(left, c) as _Bytes
     _PairStorage.init_listener(right, l, cluster) as _Bytes
 

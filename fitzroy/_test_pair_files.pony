@@ -8,10 +8,12 @@ class \nodoc\ val _TestPairFiles
   let spec: _CommittedCoordSpec
   let names: Array[String] val
   let tag_byte: U8
+  let _identity: _PairIdentity
 
   new val create(role': _CoordRole) ? =>
     role = role'
     spec = _PairContract(_TestDeclaration(), role)?
+    _identity = _PairContract.identity(_TestDeclaration(), role)?
     let marker =
       if role is _CoordConnectorRole then
         other = _CoordListenerRole
@@ -33,8 +35,8 @@ class \nodoc\ val _TestPairFiles
   =>
     let chosen =
       match job
-      | let actual: _CommittedCoordSpec => actual
-      else spec
+      | let actual: _CommittedCoordSpec => actual.identity
+      else _identity
       end
     match \exhaustive\ role
     | _CoordConnectorRole =>
