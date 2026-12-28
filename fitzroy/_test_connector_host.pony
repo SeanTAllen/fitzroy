@@ -77,6 +77,7 @@ class \nodoc\ _TestConnectorHost is
 
   fun ref hard_close() =>
     aborts = aborts + 1
+    if mode == "silent-abort" then return end
     try (owner as _PairConnectorOwner).closed()
     else h.fail("missing connector")
     end

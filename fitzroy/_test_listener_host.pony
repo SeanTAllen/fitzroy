@@ -23,7 +23,8 @@ class \nodoc\ _TestListenerHost is (_PairListenerHost & _ReceiverSocket)
 
   fun ref socket(): _ReceiverSocket => this
 
-  fun ref open(d: _WorkerDecision): _OutputTarget =>
+  fun ref open(d: _WorkerDecision): (_OutputTarget | String) =>
+    if mode == "open-error" then return "output / invalid session" end
     h.assert_true(decision is None)
     decision = d
     target
@@ -60,6 +61,7 @@ class \nodoc\ _TestListenerHost is (_PairListenerHost & _ReceiverSocket)
 
   fun ref hard_close() =>
     aborts = aborts + 1
+    if mode == "silent-abort" then return end
     try (owner as _PairListenerOwner).closed()
     else h.fail("missing listener")
     end
