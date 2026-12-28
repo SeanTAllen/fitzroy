@@ -1,5 +1,5 @@
 class _VerifiedPairStore
-  let _dir: _PairDirectory
+  var _dir: (_PairDirectory | None)
   let spec: _CommittedCoordSpec
   let epoch: _PairEpoch
   let pending: Bool
@@ -21,7 +21,98 @@ class _VerifiedPairStore
     current = current'
     prepared = prepared'
 
-  fun ref dispose() => _dir.dispose()
+  fun ref dispose() =>
+    match (_dir = None)
+    | let d: _PairDirectory => d.dispose()
+    end
+
+  fun cluster(): _Bytes =>
+    match \exhaustive\ epoch
+    | let u: _UnusedPair => u.cluster_id
+    | let r: _EpochRecord => r.cluster_id
+    end
+
+  fun floor(): U64 =>
+    match epoch
+    | let r: _EpochRecord => r.min_peer_epoch
+    else 0
+    end
+
+  fun summary(): (_PairSummary | String) =>
+    if _dir is None then return _PairEpochWrite.closed() end
+    _summary()
+
+  fun _summary(): (_PairSummary | String) =>
+    if spec.role isnt _CoordListenerRole then
+      return _PairStorage._role_error()
+    end
+    let active: U64 =
+      match epoch
+      | let r: _EpochRecord => r.epoch
+      else 0
+      end
+    try
+      _PairSummary(
+        spec.wire_description,
+        cluster(),
+        active,
+        pending,
+        _claim(current)?,
+        _claim(prepared)?)
+    else
+      "checkpoint / inconsistent state"
+    end
+
+  fun _claim(proof: (_PairProof | None)): (_PairClaim | None) ? =>
+    match proof
+    | let p: _PairProof =>
+      let r = p.header as _LedgerReceipt
+      let meta = _ImageMeta(r.cp_id, r.position, r.epoch, _DigestBytes.zero())
+      _PairClaim(meta, p.digest)
+    end
+
+  fun ref reserve(peer: _PairSummary): (_ReservedPair | String) =>
+    let d =
+      match (_dir = None)
+      | let dir: _PairDirectory => dir
+      else return _PairEpochWrite.closed()
+      end
+    match \exhaustive\ _PairAgreement.propose(this, peer)
+    | let err: String =>
+      d.dispose()
+      err
+    | let proposal: _PairProposal =>
+      let active = proposal.recover_msg.active_epoch
+      match \exhaustive\
+        _PairEpochWrite.begin(d, this, active, floor(), "reserve-")
+      | let err: String => err
+      | let installed: _EpochRecord =>
+        _ReservedPair._create(d, this, installed, proposal)
+      end
+    end
+
+  fun ref adopt(message: _PairProposal): (_AdoptedPair | String) =>
+    let d =
+      match (_dir = None)
+      | let dir: _PairDirectory => dir
+      else return _PairEpochWrite.closed()
+      end
+    let result =
+      match \exhaustive\ _summary()
+      | let err: String => err
+      | let local: _PairSummary => _PairAgreement.validate(local, message)
+      end
+    match result
+    | let failure: String =>
+      d.dispose()
+      return failure
+    end
+    let active = message.recover_msg.active_epoch
+    match \exhaustive\ _PairEpochWrite.begin(d, this, active, 0, "adopt-")
+    | let err: String => err
+    | let installed: _EpochRecord =>
+      _AdoptedPair._create(d, this, installed, _PairReady(message))
+    end
 
 class _PairRead
   let inspection: _PairInspection
