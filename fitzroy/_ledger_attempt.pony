@@ -97,7 +97,7 @@ class _AttemptFile
     io.after("attempt-sync")
     if (not close()) or io.fail("attempt-close") then return _error("close") end
     // A published preparation must have a durable name as well as bytes.
-    match _LedgerManifestIO.sync(dir, "attempt-publish")
+    match _StoreFiles.sync(dir, "attempt-publish")
     | let _: String => _error("directory sync")
     end
 

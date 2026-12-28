@@ -62,7 +62,7 @@ primitive _PublishLedgerHead
     | let _: String => return failure
     end
     d.io.after("promote")
-    match _LedgerManifestIO.sync(d, "promoted")
+    match _StoreFiles.sync(d, "promoted")
     | let _: String => step + "directory sync failed"
     end
 
@@ -94,7 +94,7 @@ primitive _PublishAbort
     | false | let _: String =>
       return "receiver / abort / " + receipt.cp_id.string() + " / remove failed"
     end
-    match _LedgerManifestIO.sync(d, "dropped")
+    match _StoreFiles.sync(d, "dropped")
     | let err: String => err
     else next
     end

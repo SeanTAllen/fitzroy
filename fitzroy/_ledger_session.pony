@@ -73,7 +73,7 @@ primitive _FenceLedger
       | let err: String => return err
       end
       // Sync removals before replacing the fence that identifies scratch.
-      _LedgerManifestIO.sync(d, "reclaimed")
+      _StoreFiles.sync(d, "reclaimed")
     end
 
   fun _remove(d: _LedgerDirectory, epoch: U64, cp: U64, point: String)

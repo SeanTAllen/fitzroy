@@ -187,7 +187,9 @@ f.Fitzroy.build_recoverable_application(env, "Word Count", app, checkpoint)
 
 Use a private directory for each worker. The checkpoint directory must already exist, must not be a symlink and must grant `FileLookup`, `FileRead`, `FileWrite`, `FileCreate`, `FileRemove`, `FileRename`, `FileStat`, `FileSync` and `FileChmod`. The filesystem must support non-blocking exclusive `flock` on directories and regular files. For recovery after a crash during lock creation, the process umask must permit owner read and write access.
 
-At startup Fitzroy locks the directory and checks for receiver files. It refuses to start if it finds `receiver`, `receiver.init`, `receiver.lock` or `receiver.tmp`. Fitzroy locks the worker's `lock` file before it releases the directory lock. It holds the file lock until the sink finishes draining. Only one worker can use a checkpoint directory at a time.
+At startup Fitzroy locks the directory and checks for files that belong to other modes. It refuses to start if it finds a receiver file (`receiver`, `receiver.init`, `receiver.lock` or `receiver.tmp`) or a file reserved for committed output (`output.init`, `output.lock`, `output.tmp` or `output.epoch`). Keep older workers out of committed output directories. They can create `lock` or remove `pending` without detecting the conflict.
+
+Fitzroy locks the worker's `lock` file before it releases the directory lock. It holds the file lock until the sink finishes draining. Only one worker can use a checkpoint directory at a time.
 
 Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. A local worker writes `pending`, syncs `pending`, renames `pending` to `current` atomically and syncs the directory. The replay TCP connection runs unencrypted. Use a trusted host and trusted network.
 

@@ -505,7 +505,17 @@ primitive _FileLocks
   fun worker(dir: files.Directory box, fd: _OwnedFD box)
     : (_OwnedFD | _StoreLocked | String)
   =>
-    for name in _LedgerNames.markers().values() do
+    for markers in [_LedgerNames.markers(); _OutputNames.markers()].values() do
+      match _check(dir, markers)
+      | let err: String => return err
+      end
+    end
+    _acquire(dir, fd, "lock", true)
+
+  fun _check(dir: files.Directory box, markers: Array[String] val)
+    : (String | None)
+  =>
+    for name in markers.values() do
       match \exhaustive\ _StorageUtil.stat_at(dir, name)
       | _StatMissing => None
       | _StatError => return "checkpoint / storage / stat failed"
@@ -513,12 +523,12 @@ primitive _FileLocks
         return "checkpoint / storage / incompatible checkpoint format"
       end
     end
-    _acquire(dir, fd, "lock", true)
+    None
 
-  fun receiver(dir: files.Directory box, fd: _OwnedFD box)
+  fun open_existing(dir: files.Directory box, fd: _OwnedFD box, name: String)
     : (_OwnedFD | _StoreLocked | String)
   =>
-    _acquire(dir, fd, _LedgerNames.lock(), false)
+    _acquire(dir, fd, name, false)
 
   fun _acquire(
     dir: files.Directory box,

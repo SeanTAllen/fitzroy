@@ -5,7 +5,25 @@ use @"fdopendir$INODE64"[Pointer[None]](fd: I32) if osx and x86 and lp64
 use @ponyint_unix_readdir[Pointer[U8] iso^](dir: Pointer[None] tag) if posix
 use @closedir[I32](dir: Pointer[None] tag) if posix
 
+type _StoreNames is (_LedgerNames | _OutputNames)
+
+primitive _OutputNames
+  fun marker(): String => "output.init"
+  fun lock(): String => "output.lock"
+  fun temp(): String => "output.tmp"
+  fun manifest(): String => "output.epoch"
+  fun temp_limit(): USize => _WorkerEpochFile.size()
+  fun prefix(): String => "checkpoint / storage / "
+  fun sync_error(): String => "checkpoint / storage / file sync failed"
+  fun document(): String => "output epoch"
+
+  fun markers(): Array[String] val => [marker(); lock(); temp(); manifest()]
+
 primitive _LedgerNames
+  fun temp_limit(): USize => _LedgerManifestFile.unbound_size()
+  fun prefix(): String => "receiver / storage / "
+  fun sync_error(): String => "receiver / storage / file sync failed"
+  fun document(): String => "manifest"
   fun marker(): String => "receiver.init"
   fun lock(): String => "receiver.lock"
   fun temp(): String => "receiver.tmp"
@@ -31,9 +49,15 @@ type _ProvisionStage is
   | _FinishLedger
   | _ExistingLedger )
 
-// Only explicit initialization scans a directory. An error after a valid
-// prefix must never turn a partial listing into permission to initialize.
-primitive _LedgerInventory
+// A partial listing must never authorize initialization or reservation.
+class _StoreInventory
+  let names: _StoreNames
+  let _provision: Bool
+
+  new create(names': _StoreNames, provision: Bool) =>
+    names = names'
+    _provision = provision
+
   fun apply(dir: files.Directory box, fd: _OwnedFD box, io: _LedgerIO)
     : (_ProvisionStage | String)
   =>
@@ -61,14 +85,13 @@ primitive _LedgerInventory
       end
       stage
     else
-      "receiver / storage / unsupported platform"
+      names.prefix() + "unsupported platform"
     end
 
   fun _scan(dir: files.Directory box, handle: Pointer[None], io: _LedgerIO)
     : (_ProvisionStage | String)
   =>
     ifdef posix then
-      let names = _LedgerNames
       var marker = false
       var lock = false
       var temp = false
@@ -99,14 +122,16 @@ primitive _LedgerInventory
           if (name == names.marker()) and (info.size != 0) then
             return _invalid()
           end
-          if (name == names.temp()) and
-            (info.size > _LedgerManifestFile.unbound_size())
-          then
+          if (name == names.temp()) and (info.size > names.temp_limit()) then
             return _invalid()
           end
         else return _error()
         end
       until false end
+      if not _provision then
+        if lock and manifest and (not marker) then return _ExistingLedger end
+        return _invalid()
+      end
       match (marker, lock, temp, manifest)
       | (false, false, false, false) => _StartLedger
       | (true, false, false, false) => _ResumeLedger
@@ -118,17 +143,23 @@ primitive _LedgerInventory
     else _error()
     end
 
-  fun _error(): String => "receiver / storage / directory read failed"
-  fun _invalid(): String => "receiver / storage / incompatible directory"
+  fun _error(): String => names.prefix() + "directory read failed"
+  fun _invalid(): String => names.prefix() + "incompatible directory"
+
+type _LedgerDirectory is _StoreDirectory[_LedgerNames]
+type _OutputDirectory is _StoreDirectory[_OutputNames]
 
 // Acquisition and disposal stay with one owner, including on a failed open.
-class _LedgerDirectory
+class _StoreDirectory[N: _StoreNames]
+  let names: N
   let dir: files.Directory
   let fd: _OwnedFD
   let io: _LedgerIO
   var _lock: (_OwnedFD | None) = None
 
-  new _create(dir': files.Directory, fd': _OwnedFD, io': _LedgerIO) =>
+  new _create(names': N, dir': files.Directory, fd': _OwnedFD, io': _LedgerIO)
+  =>
+    names = names'
     dir = dir'
     fd = fd'
     io = io'
@@ -142,31 +173,41 @@ class _LedgerDirectory
     end
 
   fun _has_lock(): (Bool | String) =>
-    let names = _LedgerNames
-    for name in
-      ["lock"; "current"; "pending"; "epoch"; "epoch.pending"; "prepared"]
-        .values()
-    do
-      match \exhaustive\ _StorageUtil.stat_at(dir, name)
-      | _StatMissing => None
-      | _StatError => return "receiver / storage / stat failed"
-      | let _: files.FileInfo => return _LedgerInventory._invalid()
+    if names is _LedgerNames then
+      match _foreign(_OutputNames.markers())
+      | let err: String => return err
+      end
+      match _foreign(
+        ["lock"; "current"; "pending"; "epoch"; "epoch.pending"; "prepared"])
+      | let err: String => return err
       end
     end
     match \exhaustive\ _StorageUtil.stat_at(dir, names.lock())
     | let info: files.FileInfo =>
       if (not _StorageUtil.is_regular(info)) or (info.size != 0) then
-        return _LedgerInventory._invalid()
+        return _invalid()
       end
       true
     | _StatMissing => false
-    | _StatError => "receiver / storage / stat failed"
+    | _StatError => names.prefix() + "stat failed"
     end
+
+  fun _foreign(files': Array[String] val): (String | None) =>
+    for name in files'.values() do
+      match \exhaustive\ _StorageUtil.stat_at(dir, name)
+      | _StatMissing => None
+      | _StatError => return names.prefix() + "stat failed"
+      | let _: files.FileInfo => return _invalid()
+      end
+    end
+    None
+
+  fun _invalid(): String => names.prefix() + "incompatible directory"
 
   fun ref check_snapshot(): (String | None) =>
     match \exhaustive\ _has_lock()
     | let err: String => return err
-    | false => return "receiver / storage / missing lock"
+    | false => return names.prefix() + "missing lock"
     | true => None
     end
     match _stage(false)
@@ -181,7 +222,7 @@ class _LedgerDirectory
       | let failure: (String | _StoreLocked) => return failure
       end
     | false =>
-      if not provision then return "receiver / storage / missing lock" end
+      if not provision then return names.prefix() + "missing lock" end
     end
     let stage =
       match \exhaustive\ _stage(provision)
@@ -199,36 +240,38 @@ class _LedgerDirectory
       end
     end
     if (_lock is None) or (not _FileLocks.release(fd, io)) then
-      return "receiver / storage / directory unlock failed"
+      return names.prefix() + "directory unlock failed"
     end
     stage
 
   fun ref _stage(provision: Bool): (_ProvisionStage | String) =>
-    if provision then return _LedgerInventory(dir, fd, io) end
-    match \exhaustive\ _StorageUtil.stat_at(dir, _LedgerNames.marker())
-    | _StatMissing => None
-    | _StatError => return "receiver / storage / stat failed"
-    | let _: files.FileInfo =>
-      return "receiver / storage / incomplete initialization"
+    if provision or (names is _OutputNames) then
+      return _StoreInventory(names, provision)(dir, fd, io)
     end
-    match \exhaustive\ _StorageUtil.stat_at(dir, _LedgerNames.temp())
+    match \exhaustive\ _StorageUtil.stat_at(dir, names.marker())
     | _StatMissing => None
-    | _StatError => return "receiver / storage / stat failed"
+    | _StatError => return names.prefix() + "stat failed"
+    | let _: files.FileInfo =>
+      return names.prefix() + "incomplete initialization"
+    end
+    match \exhaustive\ _StorageUtil.stat_at(dir, names.temp())
+    | _StatMissing => None
+    | _StatError => return names.prefix() + "stat failed"
     | let info: files.FileInfo =>
       if not _StorageUtil.is_regular(info) then
-        return _LedgerInventory._invalid()
+        return _invalid()
       end
     end
     _ExistingLedger
 
   fun ref _create_marker(): (String | None) =>
-    if io.fail("marker") then return "receiver / storage / marker failed" end
+    if io.fail("marker") then return names.prefix() + "marker failed" end
     match \exhaustive\
-      _StorageUtil.open_private_create(dir, fd, _LedgerNames.marker())
-    | let _: String => "receiver / storage / marker failed"
+      _StorageUtil.open_private_create(dir, fd, names.marker())
+    | let _: String => names.prefix() + "marker failed"
     | let marker: _OwnedFD =>
       if (not marker.close_checked()) or io.fail("marker-close") then
-        return "receiver / storage / marker close failed"
+        return names.prefix() + "marker close failed"
       end
       io.after("marker")
       None
@@ -238,11 +281,12 @@ class _LedgerDirectory
     if io.fail("create-lock") then return _lock_error() end
     let file =
       match \exhaustive\
-        _StorageUtil.open_private_create(dir, fd, _LedgerNames.lock())
+        _StorageUtil.open_private_create(dir, fd, names.lock())
       | let _: String => return _lock_error()
       | let f: _OwnedFD => f
       end
     _lock = file
+    if names is _OutputNames then io.after("created-lock") end
     if io.fail("lock") then return _lock_error() end
     match \exhaustive\ _FileLocks.exclusive(file.fd())
     | _StoreLocked => _StoreLocked
@@ -254,7 +298,7 @@ class _LedgerDirectory
 
   fun ref _existing_lock(): (String | _StoreLocked | None) =>
     if io.fail("lock") then return _lock_error() end
-    match \exhaustive\ _FileLocks.receiver(dir, fd)
+    match \exhaustive\ _FileLocks.open_existing(dir, fd, names.lock())
     | _StoreLocked => _StoreLocked
     | let _: String => _lock_error()
     | let file: _OwnedFD =>
@@ -263,4 +307,4 @@ class _LedgerDirectory
       None
     end
 
-  fun _lock_error(): String => "receiver / storage / lock failed"
+  fun _lock_error(): String => names.prefix() + "lock failed"

@@ -70,18 +70,7 @@ primitive _LedgerStorage
   fun _open(path: files.FilePath, provision: Bool, ops: (_LedgerOps | None))
     : ((_LedgerDirectory, _ProvisionStage) | _StoreLocked | String)
   =>
-    match \exhaustive\ _StorageUtil.reserve(path)
-    | _StoreLocked => _StoreLocked
-    | let _: String => "receiver / storage / directory reservation failed"
-    | (let dir: files.Directory, let fd: _OwnedFD) =>
-      let directory = _LedgerDirectory._create(dir, fd, _LedgerIO(ops))
-      match \exhaustive\ directory._claim(provision)
-      | let stage: _ProvisionStage => (directory, stage)
-      | let err: (_StoreLocked | String) =>
-        directory.dispose()
-        err
-      end
-    end
+    _StoreFiles.open(path, _LedgerNames, provision, ops)
 
   fun _provision(
     d: _LedgerDirectory,
@@ -98,7 +87,7 @@ primitive _LedgerStorage
         | let fresh: _UnboundLedger =>
           // A process can exit after rename or marker removal but
           // before it syncs the directory.
-          match _LedgerManifestIO.sync(d, "publish")
+          match _StoreFiles.sync(d, "publish")
           | let failure: String => return failure
           end
           fresh
@@ -116,16 +105,7 @@ primitive _LedgerStorage
         end
         fresh
       end
-    if stage isnt _ExistingLedger then
-      if d.io.fail("remove") then return _remove_error() end
-      match _StorageUtil.remove_regular(d.dir, d.fd, _LedgerNames.marker())
-      | true => d.io.after("remove")
-      else return _remove_error()
-      end
-      match _LedgerManifestIO.sync(d, "confirm")
-      | let err: String => return err
-      end
+    match _StoreFiles.confirm(d, stage)
+    | let err: String => return err
     end
     unbound.receiver
-
-  fun _remove_error(): String => "receiver / storage / marker removal failed"

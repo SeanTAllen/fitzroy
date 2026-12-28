@@ -271,7 +271,7 @@ class _OpenLedger
     : (_VerifiedLedger | String)
   =>
     // A previous process could have died between rename and directory sync.
-    match _LedgerManifestIO.sync(slot.dir, "verified")
+    match _StoreFiles.sync(slot.dir, "verified")
     | let err: String => return err
     end
     _phase = _LedgerClosed

@@ -360,7 +360,8 @@ class \nodoc\ iso _TestLedgerIsolation is pt.UnitTest
       "receiver / storage / directory reservation failed",
       _LedgerStorage.init(missing, f.gen()) as String)
     for file in
-      ["receiver"; "receiver.lock"; "receiver.tmp"; "receiver.init"].values()
+      [ "receiver"; "receiver.lock"; "receiver.tmp"; "receiver.init"
+        "output.init"; "output.lock"; "output.tmp"; "output.epoch" ].values()
     do
       let d = _SubDir(h, root, file)?
       let lock = f.path(d, "lock")?
@@ -515,18 +516,28 @@ class \nodoc\ iso _TestLedgerLocks is pt.UnitTest
       [ files.FileLookup; files.FileRead; files.FileWrite; files.FileCreate
         files.FileRemove; files.FileRename; files.FileStat; files.FileSync
         files.FileChmod ]
+    let job = _TestWorkerFixture.spec()?
+    let out = f.root(h)?
+    let id = _CommittedStorage.init(out, job) as _Bytes
     for missing in required.values() do
       let caps = recover trn files.FileCaps end
       for cap in required.values() do
         if cap isnt missing then caps.set(cap) end
       end
-      let limited = files.FilePath.from(d, ".", consume caps)?
+      let subset: files.FileCaps val = consume caps
+      let output = files.FilePath.from(out, ".", subset)?
+      _CommittedStorage.init(output, job) as String
+      _TestWorkerFixture.reject(_CommittedStorage.reserve(output, job, id))?
+      let limited = files.FilePath.from(d, ".", subset)?
       f.reject(h, _LedgerStorage.load(limited, f.id()))
       _LedgerStorage.init(limited, f.gen()) as String
     end
     let exact = recover trn files.FileCaps end
     for cap in required.values() do exact.set(cap) end
     let all: files.FileCaps val = consume exact
+    let permitted = files.FilePath.from(out, ".", all)?
+    h.assert_array_eq[U8](id, _CommittedStorage.init(permitted, job) as _Bytes)
+    _TestWorkerFixture.reserved(h, permitted, job, id, 1)?
     let path = files.FilePath.from(f.root(h)?, ".", all)?
     _LedgerStorage.init(path, f.gen()) as _Bytes
     (_LedgerStorage.load(path, f.id()) as _LockedLedger).dispose()
