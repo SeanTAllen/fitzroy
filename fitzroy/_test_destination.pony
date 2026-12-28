@@ -16,8 +16,9 @@ class \nodoc\ _TestDestination
   new create(
     h': pt.TestHelper,
     index: USize = 0,
-    old: (_TestReconciliationFixture | None) = None,
-    fault: String = "")
+    old: (_TestReconciliationFixture | _TestPairRoots | None) = None,
+    fault: String = "",
+    epoch: U64 = 8)
     ?
   =>
     h = h'
@@ -27,13 +28,17 @@ class \nodoc\ _TestDestination
         left = f.c
         right = f.l
         f.store
+      | let f: _TestPairRoots =>
+        left = f.c
+        right = f.l
+        f.store
       else
         let roots = _TestPairRoots(h, index)?
         left = roots.c
         right = roots.l
         roots.store
       end
-    client = _TestOutputPair(h, store, 8, 4096)?
+    client = _TestOutputPair(h, store, epoch, 4096)?
     io = _TestPublishProbe(h, right.dir, fault, "prepare-", "pair.lock")
     let verified = right.run(io)? as _VerifiedPairStore
     s = _TestListenerHost(h)
@@ -135,17 +140,7 @@ class \nodoc\ _TestDestination
       | let chunks: Array[ByteSeq] val =>
         let bytes = _Join(chunks)
         owner.receive(recover iso bytes.clone() end)
-        s.run()?
-        while s.target.commands.size() > 0 do
-          let r = s.target.commands.shift()? as _WorkerRecord
-          h.assert_true(r.turn is last)
-          records.push((r.frame, String.from_array(_Join(r.chunks))))
-          h.assert_eq[USize](0, s.sent.size())
-          if pulse then s.tick(8, sequence)? end
-          let msg = client.peer.worker.record(r.frame, r.chunks)
-          progress(_OutputTurn(client.answer(msg)? as _OutputCredited))
-          s.run()?
-        end
+        records_for_transfer(pulse)?
         sequence = sequence + 1
         let credit = s.reply()? as _CoordCredit
         h.assert_eq[U64](sequence, credit.sequence)
@@ -158,14 +153,30 @@ class \nodoc\ _TestDestination
     end
     error
 
+  fun ref records_for_transfer(pulse: Bool = false) ? =>
+    s.run()?
+    while s.target.commands.size() > 0 do
+      let r = s.target.commands.shift()? as _WorkerRecord
+      h.assert_true(r.turn is last)
+      records.push((r.frame, String.from_array(_Join(r.chunks))))
+      h.assert_eq[USize](0, s.sent.size())
+      if pulse then s.tick(8, sequence)? end
+      let msg = client.peer.worker.record(r.frame, r.chunks)
+      progress(_OutputTurn(client.answer(msg)? as _OutputCredited))
+      s.run()?
+    end
+
   fun ref prepare() ? =>
     let c = source as _PairConnector
     feed(c.prepare() as _CoordPrepare)?
+    vote()?
+
+  fun ref vote() ? =>
     let p = s.target.commands.shift()? as _WorkerPrepare
     h.assert_true(p.turn is last)
-    let vote = client.peer.worker.prepare(p.cp, p.position)
+    let ballot = client.peer.worker.prepare(p.cp, p.position)
     h.assert_eq[USize](0, s.sent.size())
-    progress(_OutputTurn(client.answer(vote)? as _OutputPrepared))
+    progress(_OutputTurn(client.answer(ballot)? as _OutputPrepared))
     h.assert_true(s.task isnt None)
     h.assert_eq[USize](0, s.sent.size())
 
@@ -181,11 +192,7 @@ class \nodoc\ _TestDestination
       match c.step()
       | let commit: _CoordCommit =>
         feed(commit)?
-        let k = s.target.commands.shift()? as _WorkerCommit
-        h.assert_true(k.turn is last)
-        let msg = client.peer.worker.commit(k.decision)
-        h.assert_eq[USize](0, s.sent.size())
-        progress(_OutputTurn(client.answer(msg)? as _OutputCommitted))
+        promote()?
         c.committed(s.reply()? as _CoordCommitted) as U64
         return
       | let err: String => h.fail(err); error
@@ -193,12 +200,22 @@ class \nodoc\ _TestDestination
     end
     error
 
+  fun ref promote() ? =>
+    let k = s.target.commands.shift()? as _WorkerCommit
+    h.assert_true(k.turn is last)
+    let msg = client.peer.worker.commit(k.decision)
+    h.assert_eq[USize](0, s.sent.size())
+    progress(_OutputTurn(client.answer(msg)? as _OutputCommitted))
+
   fun ref finish() ? =>
     let c = source as _PairConnector
     feed(c.finish() as _CoordEnd)?
+    complete_output()?
+
+  fun ref complete_output() ? =>
     let cmd = s.target.commands.shift()? as _WorkerFinish
     h.assert_true(cmd.turn is last)
-    s.tick(8, sequence)?
+    s.tick(client.peer.epoch, sequence)?
     let confirm = client.answer(client.peer.worker.finish(cmd.position))?
     client.send(confirm)? as _ReceiverConfirmed
     client.peer.worker.sent() as _OutputClose

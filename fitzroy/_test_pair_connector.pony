@@ -36,25 +36,34 @@ class \nodoc\ iso _TestPairConnector is pt.UnitTest
 
 primitive \nodoc\ _TestPairVisible
   fun apply(f: _TestListenerRun, position: U64, epoch: U64 = 8) ? =>
-    let h = f.h
+    check(f.client, position, epoch, f.epoch)?
+
+  fun check(
+    client: _TestOutputPair,
+    position: U64,
+    epoch: U64,
+    active: U64)
+    ?
+  =>
+    let h = client.h
     let probe = _SnapshotProbe
-    let snapshot = _LedgerSnapshot(f.client.store.dir, probe)
+    let snapshot = _LedgerSnapshot(client.store.dir, probe)
     try
       let pull = _PullSnapshot(h, snapshot, probe)
       let hdr = pull() as _SnapshotHeader
       h.assert_eq[U64](position, hdr.position)
       if position >= 5 then
         _interval(h, pull, epoch, 1, 5, 4)?
-        f.client._read(pull, 1, 2, 1, "")?
-        f.client._read(pull, 2, 2, 2, "")?
-        f.client._read(pull, 3, 2, 3, "\x00z=1")?
-        f.client._read(pull, 4, 4, 1, "\x00x=3")?
+        client._read(pull, 1, 2, 1, "")?
+        client._read(pull, 2, 2, 2, "")?
+        client._read(pull, 3, 2, 3, "\x00z=1")?
+        client._read(pull, 4, 4, 1, "\x00x=3")?
       end
       if position == 7 then _interval(h, pull, 8, 2, 6, 0)? end
       if position > 5 then
         let cp: U64 = if position == 7 then 3 else 2 end
-        _interval(h, pull, f.epoch, cp, position, 1)?
-        f.client._read(pull, 1, position, 1, "\x00x=4")?
+        _interval(h, pull, active, cp, position, 1)?
+        client._read(pull, 1, position, 1, "\x00x=4")?
       end
       pull() as _SnapshotEnd
       pull.retired()
