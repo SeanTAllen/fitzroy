@@ -8,11 +8,16 @@ class \nodoc\ _TestPublicationFiles
     worker: files.FilePath,
     ledger: files.FilePath,
     round: U64,
+    replies: Bool,
     spec: _CommittedSpec,
     binding: _LedgerBinding)
     ?
   =>
-    _markers(root, round)?
+    if replies then
+      _markers(root, round, "at-head-publish", "at-worker-confirmed")?
+    else
+      _markers(root, round, "at-publish-close", "at-publish-confirm")?
+    end
     stage = "worker epoch"
     let f = _TestWorkerFixture
     let data = _ReadAllBytes(f.file(worker)?)?
@@ -30,11 +35,11 @@ class \nodoc\ _TestPublicationFiles
     let seed = first.finish(2) as _LedgerReceipt
     let records: Array[_Bytes] val =
       ["b=2".array(); "a=2".array(); "a=3".array()]
-    // The first restart replays frames 3 and 4. The second commits the
-    // receipt from epoch 2.
+    // Recovery preserves the epoch 2 receipt for frames 3 and 4.
     let vote = _Live.seal(binding, round.min(2), seed, 3, 4, records)?
     let head =
-      if round < 3 then seed
+      if replies and (round == 2) then vote
+      elseif round < 3 then seed
       else
         let empty = _Live.seal(binding, 3, vote, 6, 6, [])?
         _Live.seal(binding, 3, empty, 7, 7, ["b=3".array(); "a=4".array()])?
@@ -51,7 +56,7 @@ class \nodoc\ _TestPublicationFiles
       error
     end
     stage = "prepared receipt"
-    if round < 3 then
+    if (not replies) and (round < 3) then
       let prepared = state.next as _LedgerPrepared
       if not prepared.receipt.matches(vote) then error end
     elseif state.next isnt None then error
@@ -59,21 +64,27 @@ class \nodoc\ _TestPublicationFiles
 
     let decision = if round == 2 then vote else head end
     _image(worker, "output.current", spec, epoch, decision)?
-    if round == 1 then
+    if (not replies) and (round == 1) then
       _image(worker, "output.pending", spec, epoch, vote)?
     else
       stage = "output.pending removal"
       _missing(worker, "output.pending")?
     end
 
-  fun _markers(root: files.FilePath, round: U64) ? =>
-    let close = files.FilePath.from(root, "at-publish-close", root.caps)?
-    if not files.FileInfo(close)?.directory then error end
+  fun _markers(
+    root: files.FilePath,
+    round: U64,
+    first: String,
+    second: String)
+    ?
+  =>
+    let a = files.FilePath.from(root, first, root.caps)?
+    if not files.FileInfo(a)?.directory then error end
     if round == 1 then
-      _missing(root, "at-publish-confirm")?
+      _missing(root, second)?
     else
-      let sync = files.FilePath.from(root, "at-publish-confirm", root.caps)?
-      if not files.FileInfo(sync)?.directory then error end
+      let b = files.FilePath.from(root, second, root.caps)?
+      if not files.FileInfo(b)?.directory then error end
     end
 
   fun _missing(path: files.FilePath, name: String) ? =>

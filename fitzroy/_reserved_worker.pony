@@ -106,6 +106,7 @@ class _ReservedWorker
         _confirmed =
           _WorkerDecision.checkpoint(_confirmed.binding, _confirmed.session, r)
         _phase = _WorkerAvailable(ack.ready, turn)
+        _dir.io.after("worker-confirmed")
         return _WorkerConfirmed(r)
       end
     end

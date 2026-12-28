@@ -4,35 +4,54 @@ use pt = "pony_test"
 use time = "time"
 
 class \nodoc\ iso _TestCommittedCrash is pt.UnitTest
-  fun name(): String => "integration/committed-crash/publication"
+  let _replies: Bool
+
+  new iso create(replies: Bool) => _replies = replies
+
+  fun name(): String =>
+    if _replies then "integration/committed-crash/replies"
+    else "integration/committed-crash/publication"
+    end
 
   fun apply(h: pt.TestHelper) ? =>
     let root = _RecDir.make(files.FileAuth(h.env.root), "fitz-publication-")?
     h.long_test(time.Nanos.from_seconds(60))
-    h.dispose_when_done(_PublicationRun(h, root))
+    h.dispose_when_done(_PublicationRun(h, root, _replies))
 
 primitive \nodoc\ _PublicationTrace
-  fun sender(): Array[String] val =>
-    [ "resume 0 s1\nsubmit 1\nsubmit 2\nack 2\nsubmit 3\nsubmit 4\nclosed\n"
+  fun sender(replies: Bool): Array[String] val =>
+    let start = "resume 0 s1\nsubmit 1\nsubmit 2\n"
+    let first: String =
+      if replies then start + "closed\n"
+      else start + "ack 2\nsubmit 3\nsubmit 4\nclosed\n"
+      end
+    [ first
       "resume 2 s1\nsubmit 3\nsubmit 4\nclosed\n"
       "resume 4 s1\nsubmit 5\nsubmit 6\nack 6\nsubmit 7\nend 7\nack 7\nclosed\n"
       "resume 7 s1\nend 7\nclosed\n" ]
 
-  fun snapshots(): Array[String] val =>
+  fun snapshots(replies: Bool): Array[String] val =>
     let seed = "interval 1 1 2 2\nrecord 1 1 1=a=1\nrecord 2 2 1=b=1\n"
     let prefix: String = "head 2\n" + seed + "end\n"
-    let full: String = "head 7\n" + seed +
+    let through_four: String = seed +
       "interval 2 2 4 3\nrecord 1 3 1=b=2\nrecord 2 3 2=a=2\n" +
-      "record 3 3 3=a=3\ninterval 3 3 6 0\ninterval 3 4 7 2\n" +
+      "record 3 3 3=a=3\n"
+    let second: String =
+      if replies then "head 4\n" + through_four + "end\n"
+      else prefix
+      end
+    let full: String = "head 7\n" + through_four +
+      "interval 3 3 6 0\ninterval 3 4 7 2\n" +
       "record 1 7 1=b=3\nrecord 2 7 2=a=4\nend\n"
-    [prefix; prefix; full; full]
+    [prefix; second; full; full]
 
 actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
   let _h: pt.TestHelper
   let _root: files.FilePath
   let _timers: time.Timers = time.Timers
-  let _senders: Array[String] val = _PublicationTrace.sender()
-  let _snapshots: Array[String] val = _PublicationTrace.snapshots()
+  let _replies: Bool
+  let _senders: Array[String] val
+  let _snapshots: Array[String] val
   // Roles within each round are receiver, worker, sender and inspector.
   let _children: Array[(proc.ProcessMonitor | None)] =
     Array[(proc.ProcessMonitor | None)].init(None, 4)
@@ -44,7 +63,10 @@ actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
   var _uncertain: Bool = false
   var _done: Bool = false
 
-  new create(h: pt.TestHelper, root: files.FilePath) =>
+  new create(h: pt.TestHelper, root: files.FilePath, replies: Bool) =>
+    _replies = replies
+    _senders = _PublicationTrace.sender(replies)
+    _snapshots = _PublicationTrace.snapshots(replies)
     _h = h
     _root = root
     _timers(time.Timer(_PairAlarm(this), time.Nanos.from_seconds(50)))
@@ -58,9 +80,9 @@ actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
     _helper(0, "serve:" + _round.string())
 
   fun ref _helper(role: USize, mode: String) =>
-    _spawn(
-      role,
-      ["--fitzroy-storage-helper"; "committed-crash:" + mode; _root.path])
+    let action =
+      if _replies then "committed-replies:" else "committed-crash:" end
+    _spawn(role, ["--fitzroy-storage-helper"; action + mode; _root.path])
 
   fun ref _spawn(role: USize, args: Array[String] val) =>
     if role != _roles then
@@ -128,6 +150,24 @@ actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
     _advance()
 
   fun _check(role: USize, status: _Status, out: String, err: String) ? =>
+    if _replies and (_round == 1) then
+      if role == 0 then
+        if ((status as proc.Signaled).signal() != 9) or (_server == "") or
+          (out != _server) or (err != "")
+        then
+          error
+        end
+        return
+      elseif role == 1 then
+        if ((status as proc.Exited).exit_code() != 1) or (_worker == "") or
+          (out != (_worker + "ready\n")) or
+          (err != "Job / Input / output / connection lost\n")
+        then
+          error
+        end
+        return
+      end
+    end
     let crash = _round <= 2
     if (role == 1) and crash then
       if ((status as proc.Signaled).signal() != 9) or (_worker == "") or
