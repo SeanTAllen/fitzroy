@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a Pony program. Start with passthrough, then try a custom header, keyed state, a computation with multiple outputs and finally checkpointing with the replay sender.
+Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -10,9 +10,17 @@ Reads length-prefixed records from a sender and forwards the bodies in order to 
 
 Uses `TCPSourceConfig.framed` with a `FramedSourceHandler` to read a marker and a one-byte length. The receiver gets a newline after each body. An empty body produces a blank line.
 
+## [alerts_stateless](alerts_stateless/)
+
+Uses `Pipeline.to` to filter amounts. The computation returns an empty iterator for an amount between −1000 and 1000 inclusive. Each other amount produces one alert. The worker counts every input frame.
+
 ## [alphabet](alphabet/)
 
 Keeps a running total for each lowercase ASCII letter. Use this example to see how `key_by` selects state and how `to` changes the pipeline's output type from `Votes` to `LetterTotal`. The example registers a worker codec for each type.
+
+## [alerts_stateful](alerts_stateful/)
+
+Changes the key between two state computations on one worker. The first `key_by` groups transactions by user and account. The second groups them by user. Each output shows both running totals.
 
 ## [word_count](word_count/)
 

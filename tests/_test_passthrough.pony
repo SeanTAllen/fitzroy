@@ -228,6 +228,8 @@ actor \nodoc\ _Probe is
     match files.Path.base(_path.path)
     | "word_count" => "Word Count / Input / "
     | "alphabet" => "Alphabet / Input / "
+    | "alerts_stateless" => "Alerts / Transactions / "
+    | "alerts_stateful" => "Totals / Transactions / "
     | "typed" => "Typed / Input / "
     | "short_frames" => "ShortFrames / Input / "
     else "Passthrough / Input / "
