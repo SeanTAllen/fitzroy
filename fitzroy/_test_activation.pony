@@ -17,9 +17,13 @@ class \nodoc\ _TestActivation
     l = right
     let source = left.run(a)? as _VerifiedPairStore
     let dest = right.run(b)? as _VerifiedPairStore
-    let r = source.reserve(dest.summary() as _PairSummary) as _ReservedPair
-    listener = dest.adopt(r.message) as _AdoptedPair
-    connector = r.confirm(listener.ready) as _ConfirmedPair
+    let summary = dest.summary() as _PairSummary
+    let remote = _TestPairWire.reply(summary)? as _PairSummary
+    let r = source.reserve(remote) as _ReservedPair
+    let proposal = _TestPairWire.request(r.message)? as _PairProposal
+    listener = dest.adopt(proposal) as _AdoptedPair
+    let ready = _TestPairWire.reply(listener.ready)? as _PairReady
+    connector = r.confirm(ready) as _ConfirmedPair
 
   fun ref dispose() =>
     connector.dispose()

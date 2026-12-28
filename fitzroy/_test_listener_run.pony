@@ -44,14 +44,16 @@ class \nodoc\ _TestListenerRun
         (x, y, roots.store)
       end
     let w = a.authorize() as _WaitingConnector
-    let l = b.reconcile(w.message) as _ReconcilingListener
+    let auth = _TestPairWire.request(w.message)? as _PairAuthorization
+    let l = b.reconcile(auth) as _ReconcilingListener
     client = _TestOutputPair(h, store, epoch, 4096)?
     let hello = client.send(client.peer.worker.start(l.decision))?
       as _ReceiverOffer
     let resolve = client.peer.respond(hello.chunks, true)?
     turn = _OutputTurn(client.answer(resolve)? as _OutputReady)
     let active = l.output(turn) as _ReconciledListener
-    let peer = w.accept(active.reply) as _ReconciledConnector
+    let reply = _TestPairWire.reply(active.reply)? as _PairReconciled
+    let peer = w.accept(reply) as _ReconciledConnector
     source =
       match saved
       | let _: _TestPairRoots =>

@@ -111,21 +111,21 @@ class val _CoordCommitted
     epoch = epoch'
     cp_id = cp_id'
 
-type _CoordBufferedControl is
-  ( _CoordHello
-  | _CoordReady
-  | _CoordStarted
-  | _CoordEnd
+type _CoordStartup is
+  (_CoordHello | _CoordReady | _CoordStarted | _CoordRecover)
+
+type _CoordBufferedLive is
+  ( _CoordEnd
   | _CoordDrained
   | _CoordConfirm
-  | _CoordRecover
   | _CoordReject
   | _CoordPrepare
   | _CoordPrepared
   | _CoordCommit
   | _CoordCommitted )
 
-type _CoordControl is (_CoordCredit | _CoordBusy | _CoordBufferedControl)
+type _CoordLive is (_CoordCredit | _CoordBusy | _CoordBufferedLive)
+type _CoordControl is (_CoordStartup | _CoordLive)
 
 type _CoordMessage is (_CoordControl | _CoordMismatch | _CoordData)
 
@@ -201,16 +201,22 @@ primitive _CoordSignals
     : Array[ByteSeq] val ?
   =>
     match \exhaustive\ signal
+    | let live: _CoordLive => _encode_live(live)?
+    | let startup: _CoordStartup => _encode_startup(startup, job)?
+    end
+
+  fun _encode_live(signal: _CoordLive): Array[ByteSeq] val ? =>
+    match \exhaustive\ signal
     | let c: _CoordCredit =>
       if (c.epoch == 0) or (c.sequence == 0) then error end
       _encode_two_u64(6, c.epoch, c.sequence)
     | let b: _CoordBusy =>
       if (b.epoch == 0) and (b.sequence != 0) then error end
       _encode_two_u64(5, b.epoch, b.sequence)
-    | let ctrl: _CoordBufferedControl => _encode_buffered(ctrl, job)?
+    | let ctrl: _CoordBufferedLive => _encode_buffered(ctrl)?
     end
 
-  fun _encode_buffered(signal: _CoordBufferedControl, job: _CoordPeerJob)
+  fun _encode_startup(signal: _CoordStartup, job: _CoordPeerJob)
     : Array[ByteSeq] val ?
   =>
     let body: buffered.Writer = buffered.Writer
@@ -233,6 +239,14 @@ primitive _CoordSignals
       if s.epoch == 0 then error end
       _start(body, 3, 4)
       m.MessagePackEncoder.uint(body, s.epoch)
+    | let rv: _CoordRecover =>
+      _encode_recover(body, rv.msg)?
+    end
+    _frame(body)?
+
+  fun _encode_buffered(signal: _CoordBufferedLive): Array[ByteSeq] val ? =>
+    let body: buffered.Writer = buffered.Writer
+    match \exhaustive\ signal
     | let e: _CoordEnd =>
       if e.epoch == 0 then error end
       _encode_totals(body, 7, e.epoch, e.sequence, e.count)
@@ -242,8 +256,6 @@ primitive _CoordSignals
     | let cf: _CoordConfirm =>
       if cf.epoch == 0 then error end
       _encode_totals(body, 9, cf.epoch, cf.sequence, cf.count)
-    | let rv: _CoordRecover =>
-      _encode_recover(body, rv.msg)?
     | let rj: _CoordReject =>
       if not valid_reject_reason(rj.reason) then error end
       _start(body, 3, 11)
@@ -275,6 +287,9 @@ primitive _CoordSignals
       m.MessagePackEncoder.uint(body, cd.epoch)
       m.MessagePackEncoder.uint(body, cd.cp_id)
     end
+    _frame(body)?
+
+  fun _frame(body: buffered.Writer): Array[ByteSeq] val ? =>
     let size = body.size()
     if size > _Wire.limit_v2() then error end
     let len = size.u32()
@@ -457,17 +472,19 @@ primitive _CoordSignals
     input: m.ZeroCopyReader = m.ZeroCopyReader)
     : _CoordMessage ?
   =>
+    _load(data, input)?
+    try
+      _decode_body(input, job)?
+    else
+      error
+    then
+      _clear_reader(input)
+    end
+
+  fun _load(data: _Bytes, input: m.ZeroCopyReader) ? =>
     _clear_reader(input)
     if (data.size() == 0) or (data.size() > _Wire.limit_v2()) then error end
     input.append(data)
-    try
-      let msg = _decode_body(input, job)?
-      _clear_reader(input)
-      msg
-    else
-      _clear_reader(input)
-      error
-    end
 
   fun _clear_reader(input: m.ZeroCopyReader) =>
     let rem = input.size()
@@ -480,19 +497,41 @@ primitive _CoordSignals
   fun _decode_body(input: m.ZeroCopyReader, job: _CoordPeerJob)
     : _CoordMessage ?
   =>
+    (let kind, let size) = _header(input)?
+    let signal =
+      match (kind, size)
+      | (2, 6) => _decode_hello(input, job)?
+      | (3, 3) => _CoordReady(_positive(input)?)
+      | (4, 3) => _CoordStarted(_positive(input)?)
+      | (10, _) => _decode_recover(input, size)?
+      else return _decode_live(input, kind, size)?
+      end
+    if input.size() != 0 then error end
+    signal
+
+  fun _header(input: m.ZeroCopyReader): (U64, U32) ? =>
     let size = m.MessagePackZeroCopyDecoder.array(input)?
     if m.MessagePackZeroCopyDecoder.uint(input)? != _Wire.version_v2() then
       error
     end
     let kind = m.MessagePackZeroCopyDecoder.uint(input)?
+    (kind, size)
+
+  fun _decode_recover(input: m.ZeroCopyReader, size: U32): _CoordRecover ? =>
+    match size
+    | 5 => _decode_recover_fresh(input)?
+    | 9 => _decode_recover_restore(input)?
+    else error
+    end
+
+  fun _decode_live(input: m.ZeroCopyReader, kind: U64, size: U32)
+    : (_CoordLive | _CoordData) ?
+  =>
     // The receiving driver validates the rest of a data record against its
     // active epoch, transfer count, frame bounds, and selected edge.
     if (kind == _Wire.data()) and (size == 7) then return _CoordData end
-    let signal: (_CoordControl | _CoordMismatch) =
+    let signal: _CoordLive =
       match (kind, size)
-      | (2, 6) => _decode_hello(input, job)?
-      | (3, 3) => _CoordReady(_positive(input)?)
-      | (4, 3) => _CoordStarted(_positive(input)?)
       | (5, 4) =>
         let ep = m.MessagePackZeroCopyDecoder.uint(input)?
         let seq = m.MessagePackZeroCopyDecoder.uint(input)?
@@ -514,8 +553,6 @@ primitive _CoordSignals
         let seq = m.MessagePackZeroCopyDecoder.uint(input)?
         let cnt = m.MessagePackZeroCopyDecoder.uint(input)?
         _CoordConfirm(ep, seq, cnt)
-      | (10, 5) => _decode_recover_fresh(input)?
-      | (10, 9) => _decode_recover_restore(input)?
       | (11, 3) =>
         let bytes = m.MessagePackZeroCopyDecoder.byte_array(input)?
         let reason = String.from_array(bytes)
@@ -586,6 +623,7 @@ primitive _CoordSignals
   fun _decode_recover_fresh(input: m.ZeroCopyReader): _CoordRecover ? =>
     let cid = m.MessagePackZeroCopyDecoder.byte_array(input)?
     let ep = _positive(input)?
+    if not _ClusterIdBytes.valid(cid) then error end
     let tag' = m.MessagePackZeroCopyDecoder.uint(input)?
     let action: _RecoveryAction =
       match tag'
@@ -600,11 +638,13 @@ primitive _CoordSignals
   fun _decode_recover_restore(input: m.ZeroCopyReader): _CoordRecover ? =>
     let cid = m.MessagePackZeroCopyDecoder.byte_array(input)?
     let ep = _positive(input)?
+    if not _ClusterIdBytes.valid(cid) then error end
     let tag' = m.MessagePackZeroCopyDecoder.uint(input)?
     let cp_id = _positive(input)?
     let pos = _positive(input)?
     let commit_ep = _positive(input)?
     let dig = m.MessagePackZeroCopyDecoder.byte_array(input)?
+    if dig.size() != 32 then error end
     let owned_dig = _clone_bytes(dig)
     let action: _RecoveryAction =
       match tag'
