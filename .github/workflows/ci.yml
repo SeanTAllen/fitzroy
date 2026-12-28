@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Build, lint and test
         env:
-          IMAGE: ${{ github.event_name == 'schedule' && 'ghcr.io/ponylang/shared-docker-ci-standard-builder:nightly' || 'ghcr.io/ponylang/ponyc:0.78.2' }}
+          IMAGE: ghcr.io/ponylang/shared-docker-ci-standard-builder:nightly
           CONFIG: ${{ matrix.config }}
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src "$IMAGE" \
