@@ -75,7 +75,8 @@ actor _RunReceiver is _ReceiverObserver
     env: Env,
     dir: files.FilePath,
     listen: _ListenReceiver,
-    output: _ReceiverStdout iso)
+    output: _ReceiverStdout iso,
+    ops: (_LedgerOps iso | None) = None)
   =>
     _env = env
     _status = _ReceiverStatus(consume output)
@@ -86,7 +87,8 @@ actor _RunReceiver is _ReceiverObserver
         listen.id,
         listen.port,
         listen.quota,
-        this)
+        this,
+        consume ops)
 
   be listening(port: U16) =>
     if not _status.ready(port) then _service.dispose() end

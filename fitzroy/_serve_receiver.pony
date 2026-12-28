@@ -17,13 +17,15 @@ actor _ServeReceiver is (net.TCPListenerActor & _ReceiverService)
     expected: _Bytes,
     port: U16,
     quota: U64,
-    observer: _ReceiverObserver)
+    observer: _ReceiverObserver,
+    ops: (_LedgerOps iso | None) = None)
   =>
     _auth = auth
     _port = port
     _quota = quota
     _observer = observer
-    _phase = _ServiceOpen(recover iso _OpenLedger(dir, expected) end)
+    let opening = recover iso _OpenLedger(dir, expected, consume ops) end
+    _phase = _ServiceOpen(consume opening)
     _advance()
 
   fun ref phase(): _ServicePhase => _phase

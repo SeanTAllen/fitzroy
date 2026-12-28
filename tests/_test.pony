@@ -40,7 +40,8 @@ actor \nodoc\ Main is pt.TestList
     _WordTests(test)
     _LaunchUsage.tests(test)
     test(_TestCommittedLaunch)
-    test(_TestCommittedCrash)
+    test(_TestCommittedCrash(false))
+    test(_TestCommittedCrash(true))
     for mode in ["genesis"; "partial"; "mismatch"; "lineage"; "bind"]
       .values()
     do

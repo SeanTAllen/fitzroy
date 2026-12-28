@@ -1,5 +1,5 @@
-// Test observers run inside a storage operation. They must not advance
-// or dispose its owner. Cancellation belongs between steps.
+// Test observers run during storage operations and worker confirmation.
+// They must not advance or dispose the owner. Cancel between steps.
 interface ref _LedgerOps is _LockObserver
   fun ref fail(point: String): Bool
   fun ref after(point: String)

@@ -9,6 +9,7 @@ primitive \nodoc\ _TestPublicationRun
     args: Array[String] val)
     ?
   =>
+    let replies = args(0)? == "replies"
     let round = args(2)?.u64()?
     if (round < 1) or (round > 4) then error end
     let app = _app()
@@ -22,19 +23,27 @@ primitive \nodoc\ _TestPublicationRun
         _LedgerStorage.init(ledger, f.gen()) as _Bytes
         _CommittedStorage.init(worker, spec, w.gen()) as _Bytes
       end
+      let hook =
+        if replies and (round == 1) then
+          recover iso _KillLedger(root, "head-publish") end
+        end
       _RunReceiver(
         env,
         ledger,
         _ListenReceiver(f.id(), 0, 4096),
-        _CommandStdout(env.root)?)
+        _CommandStdout(env.root)?,
+        consume hook)
     | ("run", 4) =>
       let port = args(3)?.u16()?
       let lineage = _TestDeclaration.lineage()
-      if round <= 2 then
+      if (round == 2) or ((round == 1) and (not replies)) then
         (let job, let config, let id) =
           app._prepare("Job", "1", lineage, port)
             as (_CommittedSpec, _Endpoints, _Bytes)
-        let observer = recover iso _PublicationCrash(root, round == 1) end
+        let observer: _LedgerOps iso =
+          if replies then recover iso _KillLedger(root, "worker-confirmed") end
+          else recover iso _PublicationCrash(root, round == 1) end
+          end
         _Run.committed(
           env, app._label("Job"), config, worker, job, id, 2, consume observer)
       else
@@ -45,7 +54,7 @@ primitive \nodoc\ _TestPublicationRun
       let spec = app._spec("Job", "1") as _CommittedSpec
       let binding = spec.binding(w.id())?
       let check = _TestPublicationFiles
-      try check(root, worker, ledger, round, spec, binding)?
+      try check(root, worker, ledger, round, replies, spec, binding)?
       else
         env.err.print("inspection failed / " + check.stage)
         error
