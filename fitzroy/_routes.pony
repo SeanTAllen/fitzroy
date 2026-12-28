@@ -16,12 +16,19 @@ primitive _RouteEdges
     coverage.edges
 
   fun preferred(edges: Array[_Edge] val): USize =>
-    // Avoid a round trip per child of the first expansion. If the first
-    // stage selects a key, send that key to the state owner.
+    // A local prefix stays with the source through filters and expansions.
+    // Without one, split before the first expansion or after key selection.
+    var local_prefix = false
     for (i, edge) in edges.pairs() do
       match edge.kind
-      | _Selected => return i
-      | let stage: _Computed => return i - 1
+      | let stage: _Computed =>
+        match stage.scope
+        | _WorkerLocal => local_prefix = true
+        | _Global =>
+          if local_prefix or (edge.position == 1) then return i - 1 end
+          return 1
+        end
+      | _Encoded if local_prefix => return i
       end
     end
     1

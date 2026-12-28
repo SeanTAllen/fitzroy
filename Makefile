@@ -23,6 +23,7 @@ integration: build
 EXAMPLE := examples/passthrough
 SHORT := examples/short_frames
 ALERTS := examples/alerts_stateless
+PAIRS := examples/alerts_local_aggregations
 TOTALS := examples/alerts_stateful
 ALPHABET := examples/alphabet
 WORDS := examples/word_count
@@ -30,7 +31,7 @@ COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
 EXAMPLES := $(EXAMPLE) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
-            $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
+            $(PAIRS) $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
@@ -56,6 +57,9 @@ $(BUILD_DIR)/alerts_stateless: $(ALERTS) $(wildcard $(ALERTS)/*.pony) $(LIB)
 
 $(BUILD_DIR)/alerts_stateful: $(TOTALS) $(wildcard $(TOTALS)/*.pony) $(LIB)
 	$(PONYC) $(TOTALS)
+
+$(BUILD_DIR)/alerts_local_aggregations: $(PAIRS) $(wildcard $(PAIRS)/*.pony) $(LIB)
+	$(PONYC) $(PAIRS)
 
 $(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
 	$(PONYC) $(ALPHABET)

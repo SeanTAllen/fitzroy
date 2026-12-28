@@ -18,6 +18,17 @@ class val Pipeline[A: Any val, R: SourceMode = Plain]
     _name = name
     _path = path
 
+  fun local_key_by(key: KeyExtractor[A]): KeyedPipeline[A, R] =>
+    """
+    Keep state on the worker that receives the input. With one TCP
+    source, the source worker runs the local stages and any following
+    stateless computations until key_by selects a global key. After
+    a global selection, local stages stay on the sink worker.
+
+    Use a plain TCP source. Replayable runs reject local state at startup.
+    """
+    KeyedPipeline[A, R]._create(_name, _path, key, _WorkerLocal)
+
   fun key_by(key: KeyExtractor[A]): KeyedPipeline[A, R] =>
     """
     Select a key for the next state computation.

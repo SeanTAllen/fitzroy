@@ -83,6 +83,12 @@ let app = totals.to_sink(output)
 
 `key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Call `to` with a [StateComputation](fitzroy/state_computation.pony) before you attach a sink. Each successful call to the computation returns one value. An array or `None` also counts as one value.
 
+Use `local_key_by` with a plain TCP source to keep a keyed computation on the worker that receives its input. It returns the same `KeyedPipeline` as `key_by`. With two workers, Fitzroy keeps the stages through the local computation and subsequent filters on the source worker. The next `key_by` sends the selected key and value to the sink worker. If you attach a sink directly, only the encoded output crosses the connection. After a global `key_by`, all subsequent stages stay on the sink worker.
+
+If a local stage expands one frame into several values, each retained value needs a separate transfer. The source worker waits for each transfer to finish before it sends the next value.
+
+The [worker-local Alerts example](examples/alerts_local_aggregations/) counts transactions in complete pairs. It sends one update for every two transactions from the same user. Fitzroy has one input connection, so only one worker receives source frames. Replayable pipelines reject `local_key_by` at startup.
+
 `AddVotes` declares `is f.StateComputation[Votes, LetterTotal, LetterState]`. This lets Pony infer the output and state types. If you implement the methods without that declaration, use `.to[LetterTotal, LetterState](AddVotes where max_keys = 26)`.
 
 Fitzroy compares the bytes of the key strings. Each stage calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A plain run starts with empty tables, even when you reuse an application. A recoverable run restores saved tables when a checkpoint exists. Fitzroy retries a blocked write with the same encoded buffers.
@@ -124,7 +130,7 @@ f.Fitzroy.build_application(env, "Word Count", app, worker)
 
 The peer connection uses plaintext TCP on IPv4 loopback. Fitzroy does not authenticate the processes. After each worker validates its configuration and binds its stages, it has 30 seconds to complete network setup. This includes the connection from the input sender.
 
-Before opening either application socket, the workers compare the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, codec schemas for the stream types in the pipeline and where the pipeline splits. Use the same spelling for addresses. Each encoded job description can use up to 1 MiB, excluding the handshake header.
+Before opening either application socket, the workers compare the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, whether each keyed stage is local or global, codec schemas for the stream types in the pipeline and where the pipeline splits. Use the same spelling for addresses. Each encoded job description can use up to 1 MiB, excluding the handshake header.
 
 Give both workers the same nonempty application revision. Change it when you change callback behavior. For example, two handlers can interpret the same four header bytes differently. Fitzroy cannot detect that change from the header length.
 

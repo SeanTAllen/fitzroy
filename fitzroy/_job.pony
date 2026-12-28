@@ -65,7 +65,7 @@ primitive _Describe
       | _Body => 1
       | _Decoded => 2
       | _Selected => 3
-      | let stage: _Computed => 4
+      | let stage: _Computed => if stage.scope is _WorkerLocal then 6 else 4 end
       | _Encoded => 5
       end
     m.MessagePackEncoder.array(out, if edge.computed() then 5 else 3 end)

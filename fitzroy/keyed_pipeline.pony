@@ -5,8 +5,15 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
   let _name: String
   let _path: _Path[A]
   let _key: KeyExtractor[A]
+  let _scope: _Scope
 
-  new val _create(name: String, path: _Path[A], key: KeyExtractor[A]) =>
+  new val _create(
+    name: String,
+    path: _Path[A],
+    key: KeyExtractor[A],
+    scope: _Scope = _Global)
+  =>
+    _scope = scope
     _name = name
     _path = path
     _key = key
@@ -26,4 +33,5 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     call state_codec in runs without checkpoints.
     """
     Pipeline[B, R]._from(
-      _name, _Via[A, B, S](_path, _key, computation, max_keys, state_codec))
+      _name,
+      _Via[A, B, S](_path, _key, computation, max_keys, state_codec, _scope))
