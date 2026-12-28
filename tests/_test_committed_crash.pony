@@ -16,7 +16,7 @@ class \nodoc\ iso _TestCommittedCrash is pt.UnitTest
   fun apply(h: pt.TestHelper) ? =>
     let root = _RecDir.make(files.FileAuth(h.env.root), "fitz-publication-")?
     h.long_test(time.Nanos.from_seconds(60))
-    h.dispose_when_done(_PublicationRun(h, root, _replies))
+    h.dispose_when_done(_PublicationRun(h, root, _SinglePublication(_replies)))
 
 primitive \nodoc\ _PublicationTrace
   fun sender(replies: Bool): Array[String] val =>
@@ -45,112 +45,51 @@ primitive \nodoc\ _PublicationTrace
       "record 1 7 1=b=3\nrecord 2 7 2=a=4\nend\n"
     [prefix; second; full; full]
 
-actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
-  let _h: pt.TestHelper
-  let _root: files.FilePath
-  let _timers: time.Timers = time.Timers
+class \nodoc\ _SinglePublication
   let _replies: Bool
   let _senders: Array[String] val
   let _snapshots: Array[String] val
-  // Roles within each round are receiver, worker, sender and inspector.
-  let _children: Array[(proc.ProcessMonitor | None)] =
-    Array[(proc.ProcessMonitor | None)].init(None, 4)
-  var _round: USize = 0
-  var _roles: USize = 0
   var _server: String = ""
   var _worker: String = ""
-  var _problem: (String | None) = None
-  var _uncertain: Bool = false
-  var _done: Bool = false
 
-  new create(h: pt.TestHelper, root: files.FilePath, replies: Bool) =>
+  new iso create(replies: Bool) =>
     _replies = replies
     _senders = _PublicationTrace.sender(replies)
     _snapshots = _PublicationTrace.snapshots(replies)
-    _h = h
-    _root = root
-    _timers(time.Timer(_PairAlarm(this), time.Nanos.from_seconds(50)))
-    _start()
 
-  fun ref _start() =>
-    _round = _round + 1
-    _roles = 0
+  fun sender(): USize => 2
+  fun rounds(): USize => 4
+
+  fun action(): String =>
+    if _replies then "committed-replies:" else "committed-crash:" end
+
+  fun ref reset() =>
     _server = ""
     _worker = ""
-    _helper(0, "serve:" + _round.string())
 
-  fun ref _helper(role: USize, mode: String) =>
-    let action =
-      if _replies then "committed-replies:" else "committed-crash:" end
-    _spawn(role, ["--fitzroy-storage-helper"; action + mode; _root.path])
-
-  fun ref _spawn(role: USize, args: Array[String] val) =>
-    if role != _roles then
-      _fail("unexpected launch")
-      return
-    end
-    let id = (_round * 4) + role
-    match \exhaustive\ _RecSpawn(_h.env, "tests", args, this, id, role < 2)
-    | let p: proc.ProcessMonitor =>
-      _roles = _roles + 1
-      try _children(role)? = p
-      else
-        p.dispose()
-        _uncertain = true
-        _fail("invalid child index")
-        return
-      end
-      p.done_writing()
-    | let e: proc.ProcessError => _fail(e.string())
-    end
-
-  be proc_listening(run_id: USize, port: U16) =>
-    if _done or (_problem isnt None) then return end
+  fun ref listening(round: USize, role: USize, port: U16)
+    : (String | None) ?
+  =>
     let line: String = "listening 127.0.0.1 " + port.string() + "\n"
-    if (port == 0) or ((run_id / 4) != _round) then
-      _fail("invalid listener")
-    elseif (run_id % 4) == 0 then
+    match role
+    | 0 =>
       _server = line
-      _helper(1, "run:" + _round.string() + ":" + port.string())
-    elseif (run_id % 4) == 1 then
+      "run:" + round.string() + ":" + port.string()
+    | 1 =>
       _worker = line
-      _spawn(2, ["--fitzroy-publication-sender"; port.string()])
-    else _fail("unexpected listener")
+      None
+    else error
     end
 
-  be proc_done(
-    run_id: USize,
+  fun check(
+    round: USize,
+    role: USize,
     status: _Status,
     out: String,
-    err: String,
-    overflow: Bool)
+    err: String)
+    ?
   =>
-    let role = run_id % 4
-    try
-      if ((run_id / 4) != _round) or (_children(role)? is None) then error end
-      _children(role)? = None
-    else
-      _fail("unexpected exit")
-      return
-    end
-    match status
-    | let e: proc.ProcessError if e.error_type is proc.WaitpidError =>
-      _uncertain = true
-    end
-    if _problem is None then
-      try
-        if overflow then error end
-        _check(role, status, out, err)?
-      else
-        _fail(
-          "role " + role.string() + " / " + status.string() + "\n" + out + err)
-        return
-      end
-    end
-    _advance()
-
-  fun _check(role: USize, status: _Status, out: String, err: String) ? =>
-    if _replies and (_round == 1) then
+    if _replies and (round == 1) then
       if role == 0 then
         if ((status as proc.Signaled).signal() != 9) or (_server == "") or
           (out != _server) or (err != "")
@@ -168,7 +107,7 @@ actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
         return
       end
     end
-    let crash = _round <= 2
+    let crash = round <= 2
     if (role == 1) and crash then
       if ((status as proc.Signaled).signal() != 9) or (_worker == "") or
         (err != "")
@@ -193,11 +132,119 @@ actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
       match role
       | 0 => _server + "confirmed\n"
       | 1 => _worker + "ready\nrecords 7\n"
-      | 2 => _senders(_round - 1)?
-      | 3 => _snapshots(_round - 1)?
+      | 2 => _senders(round - 1)?
+      | 3 => _snapshots(round - 1)?
       else error
       end
     if out != expected then error end
+
+actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
+  let _h: pt.TestHelper
+  let _root: files.FilePath
+  let _timers: time.Timers = time.Timers
+  let _scenario: (_SinglePublication | _PairedPublication)
+  let _children: Array[(proc.ProcessMonitor | None)]
+  let _width: USize
+  var _round: USize = 0
+  var _roles: USize = 0
+  var _problem: (String | None) = None
+  var _uncertain: Bool = false
+  var _done: Bool = false
+
+  new create(
+    h: pt.TestHelper,
+    root: files.FilePath,
+    scenario: (_SinglePublication iso | _PairedPublication iso))
+  =>
+    _scenario = consume scenario
+    // The sender and inspector follow all the processes with listening ports.
+    _width = _scenario.sender() + 2
+    _children = Array[(proc.ProcessMonitor | None)].init(None, _width)
+    _h = h
+    _root = root
+    _timers(time.Timer(_PairAlarm(this), time.Nanos.from_seconds(50)))
+    _start()
+
+  fun ref _start() =>
+    _round = _round + 1
+    _roles = 0
+    _scenario.reset()
+    _helper(0, "serve:" + _round.string())
+
+  fun ref _helper(role: USize, mode: String) =>
+    let action = _scenario.action()
+    _spawn(role, ["--fitzroy-storage-helper"; action + mode; _root.path])
+
+  fun ref _spawn(role: USize, args: Array[String] val) =>
+    if role != _roles then
+      _fail("role " + role.string() + " / unexpected launch")
+      return
+    end
+    let id = (_round * _width) + role
+    let listen = role < _scenario.sender()
+    match \exhaustive\ _RecSpawn(_h.env, "tests", args, this, id, listen)
+    | let p: proc.ProcessMonitor =>
+      _roles = _roles + 1
+      try _children(role)? = p
+      else
+        p.dispose()
+        _uncertain = true
+        _fail("role " + role.string() + " / invalid child index")
+        return
+      end
+      p.done_writing()
+    | let e: proc.ProcessError =>
+      _fail("role " + role.string() + " / " + e.string())
+    end
+
+  be proc_listening(run_id: USize, port: U16) =>
+    if _done or (_problem isnt None) then return end
+    let role = run_id % _width
+    try
+      if (port == 0) or ((run_id / _width) != _round) or
+        ((role + 1) != _roles) or (_children(role)? is None)
+      then
+        error
+      end
+      match _scenario.listening(_round, role, port)?
+      | let next: String => _helper(_roles, next)
+      else _spawn(_roles, ["--fitzroy-publication-sender"; port.string()])
+      end
+    else _fail("role " + role.string() + " / invalid listener")
+    end
+
+  be proc_done(
+    run_id: USize,
+    status: _Status,
+    out: String,
+    err: String,
+    overflow: Bool)
+  =>
+    let role = run_id % _width
+    try
+      if ((run_id / _width) != _round) or (_children(role)? is None) then
+        error
+      end
+      _children(role)? = None
+    else
+      _fail("role " + role.string() + " / unexpected exit")
+      return
+    end
+    match status
+    | let e: proc.ProcessError if e.error_type is proc.WaitpidError =>
+      _uncertain = true
+    end
+    if _problem is None then
+      try
+        if overflow then error end
+        _scenario.check(_round, role, status, out, err)?
+      else
+        _fail(
+          "role " + role.string() + " / " + status.string() + "\n" + out + err)
+        return
+      end
+    end
+    _advance()
 
   fun ref _advance() =>
     if _done then return end
@@ -206,11 +253,11 @@ actor \nodoc\ _PublicationRun is (_RecProcOwner & _PairDeadline)
     end
     if _problem isnt None then
       _finish()
-    elseif _roles == 3 then
-      _helper(3, "read:" + _round.string())
-    elseif _roles != 4 then
+    elseif _roles == (_width - 1) then
+      _helper(_roles, "read:" + _round.string())
+    elseif _roles != _width then
       _fail("missing child")
-    elseif _round < 4 then
+    elseif _round < _scenario.rounds() then
       _start()
     else
       _finish()

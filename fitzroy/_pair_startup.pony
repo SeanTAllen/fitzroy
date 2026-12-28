@@ -19,7 +19,8 @@ class _PairStartup
     dir: files.FilePath,
     spec: _CommittedCoordSpec,
     cluster: _Bytes,
-    port: U16)
+    port: U16,
+    ops: (_LedgerOps iso | None) = None)
   =>
     if spec.role isnt _role then
       _finish(h, _PairStorage._role_error())
@@ -29,7 +30,7 @@ class _PairStartup
       _finish(h, "peer / port must be nonzero")
       return
     end
-    let result = recover _PairStorage.open(dir, spec, cluster) end
+    let result = recover _PairStorage.open(dir, spec, cluster, consume ops) end
     match \exhaustive\ consume result
     | let op: _OpeningPair iso =>
       _opening = consume op

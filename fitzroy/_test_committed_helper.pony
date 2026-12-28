@@ -9,6 +9,10 @@ primitive \nodoc\ _TestCommittedHelper
     let parts: Array[String] val = mode.split(":")
     let action = parts(0)?
     let stage = parts(1)?
+    if action == "paired" then
+      _TestPairRun(env, root, ledger, parts)?
+      return
+    end
     if (action == "crash") or (action == "replies") then
       _TestPublicationRun(env, root, worker, ledger, parts)?
       return
