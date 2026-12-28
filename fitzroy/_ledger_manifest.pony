@@ -25,7 +25,8 @@ primitive _LedgerManifestFile
   fun unbound_size(): USize => 54
 
   // A bound manifest has 88 fixed bytes. Each receipt adds 104 bytes.
-  fun max_size(): USize => 88 + (2 * 104) + (2 * _Limits.bytes())
+  fun max_size(): USize =>
+    88 + (2 * _ReceiptBytes.size()) + (2 * _Limits.bytes())
 
   fun encode(manifest: _LedgerManifest): (_Bytes | _ManifestError) =>
     let w: buffered.Writer = buffered.Writer
@@ -52,16 +53,16 @@ primitive _LedgerManifestFile
       | None => w.u8(0)
       | let h: _LedgerReceipt =>
         w.u8(1)
-        _write_receipt(w, h)
+        _ReceiptBytes.write(w, h)
       end
       match \exhaustive\ s.next
       | None => w.u8(0)
       | let p: _LedgerPrepared =>
         w.u8(1)
-        _write_receipt(w, p.receipt)
+        _ReceiptBytes.write(w, p.receipt)
       | let a: _LedgerAborted =>
         w.u8(2)
-        _write_receipt(w, a.receipt)
+        _ReceiptBytes.write(w, a.receipt)
       end
     end
     try
@@ -76,15 +77,6 @@ primitive _LedgerManifestFile
       result.array()
     else _ManifestDigestError
     end
-
-  fun _write_receipt(w: buffered.Writer, r: _LedgerReceipt) =>
-    w.u64_be(r.epoch)
-    w.u64_be(r.cp_id)
-    w.u64_be(r.base)
-    w.write(r.previous)
-    w.u64_be(r.position)
-    w.u64_be(r.count)
-    w.write(r.digest)
 
   fun decode(bytes: _Bytes): (_LedgerManifest | _ManifestError) =>
     if (bytes.size() < unbound_size()) or (bytes.size() > max_size()) then
@@ -130,14 +122,14 @@ primitive _LedgerManifestFile
     let head =
       match r.u8()?
       | 0 => None
-      | 1 => _receipt(r, b)?
+      | 1 => _ReceiptBytes.read(r, b)?
       else error
       end
     let next =
       match r.u8()?
       | 0 => None
-      | 1 => _LedgerPrepared(_receipt(r, b)?)
-      | 2 => _LedgerAborted(_receipt(r, b)?)
+      | 1 => _LedgerPrepared(_ReceiptBytes.read(r, b)?)
+      | 2 => _LedgerAborted(_ReceiptBytes.read(r, b)?)
       else error
       end
     _RestoreLedger(b, fence, head, next) as _LedgerState
@@ -147,7 +139,20 @@ primitive _LedgerManifestFile
     if (size == 0) or (size > _Limits.bytes()) then error end
     String.from_array(r.block(size)?)
 
-  fun _receipt(r: buffered.Reader, b: _LedgerBinding): _LedgerReceipt ? =>
+// Callers supply the binding and validate the decoded receipt in context.
+primitive _ReceiptBytes
+  fun size(): USize => 104
+
+  fun write(w: buffered.Writer, r: _LedgerReceipt) =>
+    w.u64_be(r.epoch)
+    w.u64_be(r.cp_id)
+    w.u64_be(r.base)
+    w.write(r.previous)
+    w.u64_be(r.position)
+    w.u64_be(r.count)
+    w.write(r.digest)
+
+  fun read(r: buffered.Reader, b: _LedgerBinding): _LedgerReceipt ? =>
     _LedgerReceipt(
       b,
       r.u64_be()?,
