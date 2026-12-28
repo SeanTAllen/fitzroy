@@ -91,7 +91,7 @@ class _OutputWait
     | let h: _OutputHello =>
       match next
       | let pending: _OutputResolve => pending.checkpoint
-      else _OutputCheckpoint(h.decision.receipt)
+      else _OutputCheckpoint.startup(h.decision)
       end
     | let r: _OutputResolve => r.checkpoint
     | let d: _OutputData box => d.interval.key.cp_id
@@ -101,6 +101,9 @@ class _OutputWait
     end
 
 primitive _OutputCheckpoint
+  fun startup(d: _WorkerDecision): (U64 | None) =>
+    apply(d.receipt, apply(d.discard))
+
   fun apply(value: (_LedgerReceipt | None), preferred: (U64 | None) = None)
     : (U64 | None)
   =>

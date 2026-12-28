@@ -7,8 +7,14 @@ class val _OutputReady
   let state: _LedgerState
   let quota: U64
   let _can_advance: Bool
+  let startup: (_WorkerDecision | None)
 
-  new val create(state': _LedgerState, quota': U64) =>
+  new val create(
+    state': _LedgerState,
+    quota': U64,
+    startup': (_WorkerDecision | None) = None)
+  =>
+    startup = startup'
     state = state'
     quota = quota'
     _can_advance =
