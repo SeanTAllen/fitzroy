@@ -1,6 +1,11 @@
 primitive _ReplayWaitDownstream
+primitive _ReplayWaitRecord
+primitive _ReplayWaitCommit
 
-type _ReplayAction is (_Action | _WorkerRecord)
+type _ReplayCheckpointStart is
+  (_ReplayWaitDownstream | _ReplayWaitCommit | _DriverBusy | String | None)
+
+type _ReplayAction is (_Action | _WorkerRecord | _ReplayWaitRecord)
 
 interface ref _ReplayContext
   fun ref set_phase(next: _ReplayPhase)
@@ -31,8 +36,7 @@ interface ref _ReplayContext
   fun ref driver_written(): Bool
   fun ref driver_close(): (String | None)
 
-  fun ref start_checkpoint()
-    : (_ReplayWaitDownstream | _DriverBusy | String | None)
+  fun ref start_checkpoint(): _ReplayCheckpointStart
 
   fun ref start_local_commit(cp_id: U64, digest: _Bytes): (String | None)
 

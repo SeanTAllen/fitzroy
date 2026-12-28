@@ -66,11 +66,11 @@ class \nodoc\ _TestOrigin
     send()?
     h.assert_eq[USize](0, s.opens)
 
-  fun ref authorize(delay: Bool = false, restore: Bool = false) ? =>
+  fun ref authorize(delay: Bool = false, keyed: Bool = false) ? =>
     inject(_CoordBusy(epoch, 0))?
     receive()?
     h.assert_eq[USize](0, s.sent.size())
-    if restore then
+    if keyed then
       s.step()?
       h.assert_true(s.task isnt None)
       h.assert_eq[USize](0, s.sent.size())
@@ -84,9 +84,9 @@ class \nodoc\ _TestOrigin
     d.progress(d.ready()?)
     h.assert_eq[USize](0, s.opens)
 
-  fun ref connect(position: U64 = 0) ? =>
+  fun ref connect(position: U64 = 0, keyed: Bool = false) ? =>
     propose()?
-    authorize(true, position > 0)?
+    authorize(true, keyed)?
     receive()?
     h.assert_eq[USize](0, s.opens)
     s.mode = "inline"
@@ -100,6 +100,9 @@ class \nodoc\ _TestOrigin
     let count = s.completions
     if delay then s.mode = "delay" end
     owner.record(h, before, text.array())
+    transfer(before, count, delay)?
+
+  fun ref transfer(before: _InputTurn, count: USize, delay: Bool) ? =>
     var steps: USize = 0
     while steps < 64 do
       steps = steps + 1
@@ -144,6 +147,9 @@ class \nodoc\ _TestOrigin
   fun ref prepare() ? =>
     let before = s.current()?
     owner.checkpoint(h, before)
+    vote(before)?
+
+  fun ref vote(before: _InputTurn) ? =>
     _duplicate(before)
     send()?
     d.vote()?
@@ -190,6 +196,9 @@ class \nodoc\ _TestOrigin
 
   fun ref finish() ? =>
     owner.settled(h, s.current()?)
+    end_input()?
+
+  fun ref end_input() ? =>
     send()?
     d.sequence = sequence
     d.complete_output()?
@@ -197,6 +206,9 @@ class \nodoc\ _TestOrigin
 
   fun ref drain() ? =>
     finish()?
+    confirm()?
+
+  fun ref confirm() ? =>
     s.mode = "delay"
     s.close_now = false
     receive()?

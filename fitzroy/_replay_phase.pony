@@ -24,6 +24,7 @@ primitive _ReplayOps
     | None =>
       ctx.set_phase(_ReplayCheckpointing(ending))
       ctx.schedule_checkpoint_step()
+    | _ReplayWaitCommit => ctx.set_phase(_ReplayCommittingDownstream(ending))
     | _ReplayWaitDownstream =>
       ctx.set_phase(_ReplayPreparingDownstream(ending))
     | _DriverBusy =>
@@ -312,6 +313,7 @@ primitive _ReplayReading is _ReplayPhase
 
   fun _dispatch(ctx: _ReplayContext, action: _ReplayAction) =>
     match \exhaustive\ action
+    | _ReplayWaitRecord => ctx.set_phase(_ReplayWaitingSink)
     | let r: _WorkerRecord =>
       ctx.set_phase(_ReplayWaitingSink)
       ctx.write_record(r)

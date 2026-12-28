@@ -2,16 +2,17 @@ use files = "files"
 use m = "msgpack"
 use net = "net"
 
-type _ReplayHandler is (_ReplaySession | _ConnectorSession | _CommittedReplay)
+type _ReplayHandler is
+  (_ReplaySession | _ConnectorSession | _CommittedReplay | _PairedReplay)
 
 type _ReplayRoute is
-  ( (_ReplaySession, _Sink)
-  | (_ConnectorSession, _CoordConnect)
-  | (_CommittedReplay, None) )
+  ( (_ReplaySession, _Sink, _Run)
+  | (_ConnectorSession, _CoordConnect, _Run)
+  | (_CommittedReplay, None, _Run)
+  | (_PairedReplay, None, None) )
 
 actor _ReplaySource is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver & _OutputObserver)
-  let _run: _Run
   let _route: _ReplayRoute
   var _attached: Bool = false
   var _socket: net.TCPConnection = net.TCPConnection.none()
@@ -28,8 +29,7 @@ actor _ReplaySource is
     session: _ReplaySession iso,
     sink: _Sink)
   =>
-    _run = run
-    _route = (consume session, sink)
+    _route = (consume session, sink, run)
     _attached = true
     _frames = _Frames(_ReplayWire.limit())
     _socket = net.TCPConnection.server(auth, fd, this, this)
@@ -41,8 +41,7 @@ actor _ReplaySource is
     session: _ConnectorSession iso,
     sink: _CoordConnect)
   =>
-    _run = run
-    _route = (consume session, sink)
+    _route = (consume session, sink, run)
     _attached = true
     _frames = _Frames(_ReplayWire.limit())
     _socket = net.TCPConnection.server(auth, fd, this, this)
@@ -57,16 +56,37 @@ actor _ReplaySource is
     every: U64,
     ops: (_LedgerOps iso | None) = None)
   =>
-    _run = run
     let observer: (_LedgerOps | None) = consume ops
     let opening = _CommittedStorage.open(path, spec, lineage, observer)
-    _route = (_CommittedReplay(every, opening), None)
+    _route = (_CommittedReplay(every, opening), None, run)
     _frames = _Frames(_ReplayWire.limit())
     _step_open(auth, port)
 
+  new paired(
+    observer: _InputObserver,
+    stream: String,
+    every: U64,
+    turn: _InputTurn)
+  =>
+    _frames = _Frames(_ReplayWire.limit())
+    let port = _SenderPort(this, observer)
+    _route = (_PairedReplay(port, stream, every, turn), None, None)
+
+  be input_completed(old: _InputTurn, next: _InputTurn) =>
+    match _route
+    | (let s: _PairedReplay, _, _) =>
+      s.accept(this, _phase, old, next, _ReplayWaitRecord)
+    end
+
+  be input_committed(old: _InputTurn, next: _InputTurn) =>
+    match _route
+    | (let s: _PairedReplay, _, _) =>
+      s.accept(this, _phase, old, next, _ReplayWaitCommit)
+    end
+
   be _step_open(auth: net.TCPConnectAuth, port: U16) =>
     match _route
-    | (let s: _CommittedReplay, None) =>
+    | (let s: _CommittedReplay, None, _) =>
       match \exhaustive\ s.step_open()
       | _StepProgress => _step_open(auth, port)
       | let d: _WorkerDecision =>
@@ -89,9 +109,9 @@ actor _ReplaySource is
 
   be output(client: _OutputClient, turn: _OutputTurn) =>
     match _route
-    | (let s: _CommittedReplay, None) =>
+    | (let s: _CommittedReplay, None, let run: _Run) =>
       match \exhaustive\ s.output(client, turn)
-      | _ReplayListen => _run.connected()
+      | _ReplayListen => run.connected()
       | let reply: _WorkerReply => _ReplayOps.progress(this, _phase, reply)
       | None => None
       end
@@ -99,11 +119,11 @@ actor _ReplaySource is
 
   be output_finished(client: _OutputClient, result: _OutputResult) =>
     match _route
-    | (let s: _CommittedReplay, None) =>
+    | (let s: _CommittedReplay, None, let run: _Run) =>
       match s.settled(client, result)
       | let report: _ReplayResult =>
         _ReplayOps.retire(this, _phase, _attached)
-        _run.settled(report)
+        run.settled(report)
       end
     end
 
@@ -111,7 +131,7 @@ actor _ReplaySource is
 
   fun ref stop_replay(reason: (String | None)) =>
     match _route
-    | (let s: _CommittedReplay, None) =>
+    | (let s: _CommittedReplay, None, let run: _Run) =>
       _ReplayOps.retire(this, _phase, _attached)
       let first =
         match reason
@@ -119,8 +139,9 @@ actor _ReplaySource is
         else "input / cancelled"
         end
       match s.stop(first)
-      | let report: _ReplayResult => _run.settled(report)
+      | let report: _ReplayResult => run.settled(report)
       end
+    | (let p: _PairedReplay, _, _) => p.stop(this, _phase, _attached, reason)
     else _ReplayOps.stop_session(this, reason)
     end
 
@@ -180,7 +201,7 @@ actor _ReplaySource is
 
   be dispose() =>
     match _route
-    | (let _: _CommittedReplay, None) => stop_replay(None)
+    | (let _: (_CommittedReplay | _PairedReplay), _, _) => stop_replay(None)
     else _phase.dispose(this)
     end
 
@@ -225,12 +246,12 @@ actor _ReplaySource is
 
   fun _view(): _ReplayHandler box =>
     match \exhaustive\ _route
-    | (let s: _ReplayHandler box, _) => s
+    | (let s: _ReplayHandler box, _, _) => s
     end
 
   fun ref _session(): _ReplayHandler =>
     match \exhaustive\ _route
-    | (let s: _ReplayHandler, _) => s
+    | (let s: _ReplayHandler, _, _) => s
     end
 
   fun stream_id(): String => _view().stream_id()
@@ -252,13 +273,12 @@ actor _ReplaySource is
 
   fun ref driver_close(): (String | None) => _session().driver_close()
 
-  fun ref start_checkpoint()
-    : (_ReplayWaitDownstream | _DriverBusy | String | None)
-  =>
+  fun ref start_checkpoint(): _ReplayCheckpointStart =>
     match \exhaustive\ _route
-    | (let local: _ReplaySession, _) => local.start_checkpoint()
-    | (let s: _CommittedReplay, _) => s.start_checkpoint()
-    | (let session: _ConnectorSession, let peer: _CoordConnect) =>
+    | (let local: _ReplaySession, _, _) => local.start_checkpoint()
+    | (let s: _CommittedReplay, _, _) => s.start_checkpoint()
+    | (let s: _PairedReplay, _, _) => s.start_checkpoint()
+    | (let session: _ConnectorSession, let peer: _CoordConnect, _) =>
       match \exhaustive\ session.begin_prepare()
       | (let cp_id: U64, let pos: U64) =>
         peer.prepare(cp_id, pos, this)
@@ -279,9 +299,10 @@ actor _ReplaySource is
     : (_StepProgress | U64 | _ReplayWaitDownstream | String)
   =>
     match \exhaustive\ _route
-    | (let local: _ReplaySession, _) => local.step_checkpoint()
-    | (let s: _CommittedReplay, _) => s.step_checkpoint()
-    | (let session: _ConnectorSession, let peer: _CoordConnect) =>
+    | (let local: _ReplaySession, _, _) => local.step_checkpoint()
+    | (let s: _CommittedReplay, _, _) => s.step_checkpoint()
+    | (let _: _PairedReplay, _, _) => _invalid()
+    | (let session: _ConnectorSession, let peer: _CoordConnect, _) =>
       match \exhaustive\ session.step_local_commit()
       | _StepProgress => _StepProgress
       | (let _: U64, let _: U64) =>
@@ -315,13 +336,34 @@ actor _ReplaySource is
 
   fun ref write_sink(chunks: Array[ByteSeq] val) =>
     match _route
-    | (_, let writer: (_Sink | _CoordConnect)) => writer.write(chunks, this)
+    | (_, let writer: (_Sink | _CoordConnect), _) =>
+      writer.write(chunks, this)
     else _Unreachable()
     end
 
   fun ref schedule_resume() => _resume()
   fun ref schedule_checkpoint_step() => _step_checkpoint()
-  fun ref notify_ready() => _run.ready()
-  fun ref notify_end_input(count: U64) => _run.end_input(count)
-  fun ref notify_store_released() => _run.store_released()
-  fun ref notify_failed(reason: String) => _run.failed(reason)
+
+  fun ref notify_ready() =>
+    match \exhaustive\ _route
+    | (let s: _PairedReplay, _, _) => s.ready()
+    | (_, _, let run: _Run) => run.ready()
+    end
+
+  fun ref notify_end_input(count: U64) =>
+    match \exhaustive\ _route
+    | (let s: _PairedReplay, _, _) => s.finish(this)
+    | (_, _, let run: _Run) => run.end_input(count)
+    end
+
+  fun ref notify_store_released() =>
+    match _route
+    | (_, _, let run: _Run) => run.store_released()
+    else _Unreachable()
+    end
+
+  fun ref notify_failed(reason: String) =>
+    match _route
+    | (_, _, let run: _Run) => run.failed(reason)
+    else _Unreachable()
+    end
