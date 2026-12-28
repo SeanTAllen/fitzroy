@@ -8,6 +8,15 @@ use w = "../examples/word_count"
 actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
+      if env.args(1)? == "--fitzroy-publication-sender" then
+        try
+          let port = env.args(2)?.u16()?
+          if (port == 0) or (env.args.size() != 3) then error end
+          _PublicationSender(env, port)
+        else env.exitcode(2)
+        end
+        return
+      end
       if (env.args.size() == 8) and (env.args(2)? == "checkpoint") then
         let dir = files.FilePath(files.FileAuth(env.root), env.args(3)?)
         w.Main(f.Main.make().observe_locks(env, dir))
@@ -31,6 +40,7 @@ actor \nodoc\ Main is pt.TestList
     _WordTests(test)
     _LaunchUsage.tests(test)
     test(_TestCommittedLaunch)
+    test(_TestCommittedCrash)
     for mode in ["genesis"; "partial"; "mismatch"; "lineage"; "bind"]
       .values()
     do

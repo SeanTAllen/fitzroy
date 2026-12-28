@@ -6,9 +6,13 @@ primitive \nodoc\ _TestCommittedHelper
     let w = _TestWorkerFixture
     let worker = f.path(root, "worker")?
     let ledger = f.path(root, "receiver")?
-    let parts = mode.split(":")
+    let parts: Array[String] val = mode.split(":")
     let action = parts(0)?
     let stage = parts(1)?
+    if action == "crash" then
+      _TestPublicationRun(env, root, worker, ledger, parts)?
+      return
+    end
     let job = _WorkerFrames.job()?
     match action
     | "init" if stage == "closed" =>

@@ -54,10 +54,12 @@ actor _ReplaySource is
     path: files.FilePath,
     spec: _CommittedSpec,
     lineage: _Bytes,
-    every: U64)
+    every: U64,
+    ops: (_LedgerOps iso | None) = None)
   =>
     _run = run
-    let opening = _CommittedStorage.open(path, spec, lineage)
+    let observer: (_LedgerOps | None) = consume ops
+    let opening = _CommittedStorage.open(path, spec, lineage, observer)
     _route = (_CommittedReplay(every, opening), None)
     _frames = _Frames(_ReplayWire.limit())
     _step_open(auth, port)
