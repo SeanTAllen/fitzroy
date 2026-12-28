@@ -35,3 +35,11 @@ class val _CommittedSpec
 
   fun binding(lineage: _Bytes): _LedgerBinding ? =>
     _LedgerBinding(receiver, lineage, replay.stream_id, schema)?
+
+  fun bind(): _Driver iso^ =>
+    let driver = _bind_at(0)
+    driver._seal_restore()
+    consume driver
+
+  fun _bind_at(position: U64): _Driver iso^ =>
+    replay._bind_at(position where keep_empty = true)

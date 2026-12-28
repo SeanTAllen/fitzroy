@@ -143,14 +143,14 @@ class val _CheckpointSpec
     driver._seal_restore()
     consume driver
 
-  fun val _bind_at(position: U64): _Driver iso^ =>
+  fun val _bind_at(position: U64, keep_empty: Bool = false): _Driver iso^ =>
     let spec: _CheckpointSpec = this
     let launch = _launch
     let expected = limits.size()
     recover iso
       let slots = Array[_StateSlot](expected)
       let head = launch.bind_checkpoint(slots)
-      _Driver(head, position, _CheckpointBinding(spec, slots))
+      _Driver(head, position, _CheckpointBinding(spec, slots), keep_empty)
     end
 
 primitive _StepProgress

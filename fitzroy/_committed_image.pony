@@ -96,7 +96,7 @@ primitive _CommittedImage
       | let problem: _ImageError =>
         return _CheckpointError.image("checkpoint / read", problem)
       end
-    let driver = spec.replay._bind_at(reader.position())
+    let driver = spec._bind_at(reader.position())
     let loading =
       _RestoreLoading(consume driver, reader, spec.replay.limits.size())
     let job = _Restore._create(loading, max_entries, max_bytes)

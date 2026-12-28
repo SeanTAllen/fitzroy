@@ -6,10 +6,14 @@ class val _OutputOffer
 class val _OutputReady
   let state: _LedgerState
   let quota: U64
+  let _can_advance: Bool
 
   new val create(state': _LedgerState, quota': U64) =>
     state = state'
     quota = quota'
+    _can_advance =
+      (state.fence != U64.max_value()) and
+        (_Segment._check_head(state.binding, state.head) is None)
 
   fun position(): U64 =>
     match \exhaustive\ state.head
@@ -19,9 +23,7 @@ class val _OutputReady
 
   // A final session can resolve a previous attempt and drain. Starting
   // another attempt would require a higher fence to recover it.
-  fun can_advance(): Bool =>
-    (state.fence != U64.max_value()) and
-      (_Segment._check_head(state.binding, state.head) is None)
+  fun can_advance(): Bool => _can_advance
 
 primitive _OutputCredited
 

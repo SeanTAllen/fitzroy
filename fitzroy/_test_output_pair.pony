@@ -16,7 +16,7 @@ class \nodoc\ _TestOutputPair
   =>
     h = h'
     store = store'
-    peer = _TestOutputFixture(h, epoch, U64.max_value())?
+    peer = _TestOutputFixture(h, epoch, U64.max_value(), store.binding)?
     io = _ResolutionProbe(store.dir)
     receiver = _ReceiverSession(_Resolution.open(store.dir, io)?, quota)
 

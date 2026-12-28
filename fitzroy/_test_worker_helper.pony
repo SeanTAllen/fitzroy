@@ -6,6 +6,10 @@ primitive \nodoc\ _TestWorkerHelper
     let spec = f.spec()?
     let dir = f.file(root, "data")?
     let store = _CommittedStorage
+    if mode.at("publish-") then
+      _PublishWorkerProcess(env, root, dir, mode.substring(8))?
+      return
+    end
     if mode.at("recover-") then
       _RecoverWorkerProcess(env, root, dir, mode.substring(8))?
       return
@@ -19,10 +23,10 @@ primitive \nodoc\ _TestWorkerHelper
         end
       let w = _TestReserve(dir, spec, id)? as _ReservedWorker
       w.dispose()
-      let lineage = w.decision.binding.lineage
-      f.verify(dir, f.bytes(spec, lineage, w.decision.session)?)?
+      let lineage = w.decision().binding.lineage
+      f.verify(dir, f.bytes(spec, lineage, w.decision().session)?)?
       env.out.print(
-        String.from_array(lineage) + " " + w.decision.session.string())
+        String.from_array(lineage) + " " + w.decision().session.string())
       return
     end
     if mode == "repeat-init" then
@@ -101,4 +105,26 @@ primitive \nodoc\ _RecoverWorkerProcess
     let work = x.open(dir, _KillLedger(root, hook)) as _OpeningWorker
     (let unexpected, _) = x.finish(work)?
     unexpected.dispose()
+    error
+
+primitive \nodoc\ _PublishWorkerProcess
+  fun apply(env: Env, root: files.FilePath, dir: files.FilePath, point: String)
+    ?
+  =>
+    let x = _TestPublication()?
+    if point.at("check-") then
+      let cut: String = point.substring(6)
+      let published = (cut == "rename") or (cut == "confirm")
+      let pending: (_Bytes | None) =
+        if not published then
+          if (cut == "create") or (cut == "step") then [] else x.next end
+        end
+      x.check(dir, published, pending)?
+      env.out.print(x.reopen(dir, published)?)
+      return
+    end
+    let run = x.start(dir, _KillLedger(root, "publish-" + point))?
+    run.begin(x.vote where bytes = 1)?
+    run.publish()?
+    run.worker.dispose()
     error

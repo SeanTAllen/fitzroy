@@ -220,6 +220,7 @@ actor \nodoc\ _CrashSequence is _StepSink
         end
         let phase =
           if _mode.at("worker-recover-") then "recover"
+          elseif _mode.at("worker-publish-") then "publish"
           elseif _mode.at("worker-") then "worker"
           elseif _mode.at("receiver-writer-") then "writer"
           elseif _mode.at("receiver-live-") then "live"
@@ -261,6 +262,14 @@ actor \nodoc\ _CrashSequence is _StepSink
     end
     if _done then return end
     match tag_name
+    | "publish" =>
+      let cut: String = _mode.substring(7)
+      if not _ExpectExit.killed(_h, cut, status, out, err, overflow, "") then
+        _finish(false)
+        return
+      end
+      if not _witness(cut) then return end
+      _launch("verify", "worker-publish-check-" + _mode.substring(15))
     | "recover" | "repeat-recovery" =>
       let point: String = _mode.substring(15)
       let cut: String =
