@@ -1,6 +1,6 @@
 interface _PairListenerHost
   fun ref socket(): _ReceiverSocket
-  fun ref open(decision: _WorkerDecision): _OutputTarget
+  fun ref open(decision: _WorkerDecision): (_OutputTarget | String)
   fun ref schedule(task: _ListenerTask)
   fun ref finished(result: _ReplayResult)
 

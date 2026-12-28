@@ -154,7 +154,10 @@ class _PairListenerOwner
       match \exhaustive\ listener.reconcile(restore.auth)
       | let r: _ReconcilingListener =>
         _resource = r
-        _target = _host.open(r.decision)
+        match \exhaustive\ _host.open(r.decision)
+        | let target: _OutputTarget => _target = target
+        | let err: String => _fail(err)
+        end
       | let err: String => _fail(err)
       end
     | let other: _RestoredConnector =>

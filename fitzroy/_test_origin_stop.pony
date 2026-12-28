@@ -24,6 +24,8 @@ class \nodoc\ iso _TestOriginStop is pt.UnitTest
     let h = f.h
     let s = f.s
     f.connect()?
+    h.assert_true(f.owner.input_active(h))
+    h.assert_false(f.owner.input_active(s))
     f.input("/x")?
     let prior = s.current()?
     s.mode = "delay"
@@ -31,6 +33,8 @@ class \nodoc\ iso _TestOriginStop is pt.UnitTest
     f.owner.checkpoint(h, prior)
     f.request()? as _CoordPrepare
     f.inject(_CoordReject("peer stopped"))?
+    h.assert_false(f.owner.input_active(h))
+    h.assert_false(f.owner.input_active(s))
     h.assert_eq[USize](1, s.cancelled)
     h.assert_eq[USize](0, s.closes)
     f.held()
@@ -49,6 +53,8 @@ class \nodoc\ iso _TestOriginStop is pt.UnitTest
     end
     f.owner.closed()
     f.owner.settled(h, "late")
+    h.assert_false(f.owner.input_active(h))
+    h.assert_false(f.owner.input_active(s))
     h.assert_eq[USize](1, s.cancelled)
     h.assert_eq[USize](0, s.sent.size())
     h.assert_eq[String]("peer stopped", f.result()?.failure as String)

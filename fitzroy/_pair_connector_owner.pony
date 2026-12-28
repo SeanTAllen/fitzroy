@@ -199,6 +199,9 @@ class _PairConnectorOwner
     else _Unreachable()
     end
 
+  fun input_active(source: Any tag): Bool =>
+    (_failure is None) and _current(source)
+
   fun _current(source: Any tag): Bool =>
     match _target
     | let target: _InputTarget box => target.identity() is source
