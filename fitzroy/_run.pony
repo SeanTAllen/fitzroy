@@ -111,7 +111,8 @@ actor _Run is net.TCPListenerActor
     path: files.FilePath,
     spec: _CommittedSpec,
     lineage: _Bytes,
-    every: U64)
+    every: U64,
+    ops: (_LedgerOps iso | None) = None)
   =>
     _env = env
     _label = label
@@ -127,7 +128,8 @@ actor _Run is net.TCPListenerActor
         path,
         spec,
         lineage,
-        every)
+        every,
+        consume ops)
 
   be _step_restore() =>
     if not _life.restoring() then return end
