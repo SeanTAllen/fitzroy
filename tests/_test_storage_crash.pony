@@ -213,20 +213,21 @@ actor \nodoc\ _CrashSequence is _StepSink
     _dir = dir
     _mode = mode
     _expected = expected
-    if _mode.at("receiver-") then
+    if _mode.at("receiver-") or _mode.at("worker-") then
       try
         if not files.FilePath.from(_dir, "data", _dir.caps)?.mkdir() then
           error
         end
         let phase =
-          if _mode.at("receiver-writer-") then "writer"
+          if _mode.at("worker-") then "worker"
+          elseif _mode.at("receiver-writer-") then "writer"
           elseif _mode.at("receiver-live-") then "live"
           elseif _mode.at("receiver-resolve-") then "resolve"
           else "init"
           end
         _launch(phase, _mode)
       else
-        _h.fail("failed to create receiver directory")
+        _h.fail("failed to create storage directory")
         _finish(false)
       end
     else
@@ -259,6 +260,28 @@ actor \nodoc\ _CrashSequence is _StepSink
     end
     if _done then return end
     match tag_name
+    | "worker" | "repeat-init" | "repeat-reserve" =>
+      let cut: String =
+        match tag_name
+        | "repeat-init" => "remove"
+        | "repeat-reserve" => "reserve-publish"
+        else _mode.substring(7)
+        end
+      if not _ExpectExit.killed(_h, cut, status, out, err, overflow, "") then
+        _finish(false)
+        return
+      end
+      if not _witness(cut) then return end
+      match cut
+      | "init-rename" => _launch("repeat-init", "worker-repeat-init")
+      | "reserve-rename" => _launch("repeat-reserve", "worker-repeat-reserve")
+      else
+        let check =
+          if tag_name == "repeat-reserve" then "reserve-twice"
+          else cut
+          end
+        _launch("verify", "worker-check-" + check)
+      end
     | "live" | "resolve" | "repeat" =>
       let live = tag_name == "live"
       let point: String = _mode.substring(if live then 14 else 17 end)
@@ -272,14 +295,7 @@ actor \nodoc\ _CrashSequence is _StepSink
         _finish(false)
         return
       end
-      try
-        let mark = files.FilePath.from(_dir, "at-" + target, _dir.caps)?
-        if not files.FileInfo(mark)?.directory then error end
-      else
-        _h.fail("missing crash witness at " + target)
-        _finish(false)
-        return
-      end
+      if not _witness(target) then return end
       if live then
         _launch("verify", "receiver-live-check-" + point)
       elseif (tag_name == "resolve") and
@@ -368,6 +384,17 @@ actor \nodoc\ _CrashSequence is _StepSink
       let ok = _ExpectExit(_h, tag_name, status, out, err, overflow, _expected)
       _finish(ok and ((not _mode.at("receiver-writer-")) or
         _writer_files("restart")))
+    end
+
+  fun ref _witness(point: String): Bool =>
+    try
+      let mark = files.FilePath.from(_dir, "at-" + point, _dir.caps)?
+      if not files.FileInfo(mark)?.directory then error end
+      true
+    else
+      _h.fail("missing crash witness at " + point)
+      _finish(false)
+      false
     end
 
   fun _writer_files(stage: String): Bool =>

@@ -117,7 +117,7 @@ class _LedgerSnapshot
       match \exhaustive\ _StorageUtil.open_directory(_path)
       | let _: String => return "receiver / snapshot / directory open failed"
       | (let d: files.Directory, let raw: _OwnedFD) =>
-        _LedgerDirectory._create(d, raw, _io)
+        _LedgerDirectory._create(_LedgerNames, d, raw, _io)
       end
     match \exhaustive\ _pin(dir)
     | let err: String =>
