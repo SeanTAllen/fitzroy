@@ -70,7 +70,7 @@ class \nodoc\ iso _TestOriginRestart is pt.UnitTest
       try
         let pos: U64 = if published then 5 else 0 end
         let epoch: U64 = if published then 8 else 9 end
-        g.connect(pos)?
+        g.connect(pos, published)?
         _TestPairVisible.check(g.d.client, pos, epoch, 9)?
         if not published then
           g.first()?

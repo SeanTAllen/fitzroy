@@ -1147,12 +1147,14 @@ primitive \nodoc\ _ReplayTestMsg
     chunks.push(body)
     _Join(consume chunks)
 
+type _TestInputSession is (_ReplaySession | _CommittedReplay | _PairedReplay)
+
 class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
   var phase: _ReplayPhase = _ReplayConnecting
   embed _frames: _Frames = _Frames(_ReplayWire.limit())
   embed _reader: m.ZeroCopyReader = m.ZeroCopyReader
   embed _send: _Send = _Send
-  let _session: (_ReplaySession | _CommittedReplay | None)
+  let _session: (_TestInputSession | None)
   let _stream_id: String
   let _every_frames: U64
   let _emit: Bool
@@ -1241,7 +1243,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     _completed = 0
     _last_saved = 0
 
-  new committed(s: _CommittedReplay) =>
+  new committed(s: (_CommittedReplay | _PairedReplay)) =>
     _session = s
     _stream_id = s.stream_id()
     _every_frames = 0
@@ -1336,19 +1338,19 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun stream_id(): String =>
     match _session
-    | let s: (_ReplaySession box | _CommittedReplay box) => s.stream_id()
+    | let s: _TestInputSession box => s.stream_id()
     else _stream_id
     end
 
   fun completed(): U64 =>
     match _session
-    | let s: (_ReplaySession box | _CommittedReplay box) => s.completed()
+    | let s: _TestInputSession box => s.completed()
     else _completed
     end
 
   fun should_checkpoint(): Bool =>
     match _session
-    | let s: (_ReplaySession box | _CommittedReplay box) =>
+    | let s: _TestInputSession box =>
       s.should_checkpoint()
     else
       (not _waiting) and (_completed > _last_saved) and
@@ -1357,13 +1359,13 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun has_unsaved_work(): Bool =>
     match _session
-    | let s: (_ReplaySession box | _CommittedReplay box) => s.has_unsaved_work()
+    | let s: _TestInputSession box => s.has_unsaved_work()
     else _completed > _last_saved
     end
 
   fun driver_pending(): Bool =>
     match _session
-    | let s: (_ReplaySession box | _CommittedReplay box) => s.driver_pending()
+    | let s: _TestInputSession box => s.driver_pending()
     else false
     end
 
@@ -1372,7 +1374,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     | let err: String => return err
     end
     match _session
-    | let s: (_ReplaySession | _CommittedReplay) => s.driver_start(payload)
+    | let s: _TestInputSession => s.driver_start(payload)
     else
       if _emit then
         _waiting = true
@@ -1385,7 +1387,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun ref driver_resume(): _ReplayAction =>
     match _session
-    | let s: (_ReplaySession | _CommittedReplay) => s.driver_resume()
+    | let s: _TestInputSession => s.driver_resume()
     else None
     end
 
@@ -1401,19 +1403,18 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun ref driver_close(): (String | None) =>
     match _session
-    | let s: (_ReplaySession | _CommittedReplay) => s.driver_close()
+    | let s: _TestInputSession => s.driver_close()
     else None
     end
 
-  fun ref start_checkpoint()
-    : (_ReplayWaitDownstream | _DriverBusy | String | None)
-  =>
+  fun ref start_checkpoint(): _ReplayCheckpointStart =>
     match fail_start_cp
     | let err: String => return err
     end
     match _session
     | let s: _ReplaySession => s.start_checkpoint()
     | let s: _CommittedReplay => s.start_checkpoint()
+    | let s: _PairedReplay => s.start_checkpoint()
     else None
     end
 
@@ -1442,6 +1443,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
       | let err: String => s.stop(err)
       else s.stop("input / cancelled")
       end
+    | let s: _PairedReplay => s.stop(this, phase, true, reason)
     else _ReplayOps.stop_session(this, reason)
     end
 
@@ -1460,8 +1462,18 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
   fun ref write_sink(output: Array[ByteSeq] val) => sink_writes.push(output)
   fun ref schedule_resume() => scheduled_resumes = scheduled_resumes + 1
   fun ref schedule_checkpoint_step() => scheduled_steps = scheduled_steps + 1
-  fun ref notify_ready() => ready_count = ready_count + 1
-  fun ref notify_end_input(count: U64) => ended_count = count
+
+  fun ref notify_ready() =>
+    ready_count = ready_count + 1
+    match _session
+    | let s: _PairedReplay => s.ready()
+    end
+
+  fun ref notify_end_input(count: U64) =>
+    ended_count = count
+    match _session
+    | let s: _PairedReplay => s.finish(this)
+    end
 
   fun ref notify_store_released() =>
     store_released_count = store_released_count + 1
