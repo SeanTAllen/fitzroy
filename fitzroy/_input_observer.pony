@@ -1,8 +1,10 @@
-interface tag _InputObserver
+interface tag _InputLifecycle
   be input_ready(source: _ReplaySource)
+  be input_settled(source: _ReplaySource, result: (_InputTurn | String))
+
+interface tag _InputObserver is _InputLifecycle
   be input_record(source: _ReplaySource, turn: _InputTurn, body: _Bytes)
   be input_checkpoint(source: _ReplaySource, turn: _InputTurn)
-  be input_settled(source: _ReplaySource, result: (_InputTurn | String))
 
 class _SourceTarget is _InputTarget
   let _source: _ReplaySource

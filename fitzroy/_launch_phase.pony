@@ -1,4 +1,4 @@
-// Both listeners accept one connection. Ignore late callbacks, including
+// Each listener accepts one connection. Ignore late callbacks, including
 // timer cancellation after the worker has started.
 class _Lifecycle
   var _phase: _LaunchPhase
