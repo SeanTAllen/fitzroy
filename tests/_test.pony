@@ -248,6 +248,12 @@ actor \nodoc\ Main is pt.TestList
     end
     test(_TestStorageCrash("worker-reserve-publish", "lineage-12345678 3\n"))
     test(_TestStorageCrash("worker-reserve-rename", "lineage-12345678 4\n"))
+    for point in ["step"; "close"; "clean"; "sync"].values() do
+      test(_TestStorageCrash("worker-recover-" + point, "a=30 b:3=10 8\n"))
+    end
+    for point in ["rename"; "publish"].values() do
+      test(_TestStorageCrash("worker-recover-" + point, "a=30 b:3=10 9\n"))
+    end
     for point in
       ["marker"; "lock"; "create"; "write"; "sync"; "close"].values()
     do

@@ -1,4 +1,3 @@
-use files = "files"
 use pt = "pony_test"
 
 class \nodoc\ iso _TestWorkerIsolation is pt.UnitTest
@@ -10,7 +9,8 @@ class \nodoc\ iso _TestWorkerIsolation is pt.UnitTest
     let job = f.spec()?
     let root = r.root(h)?
     for marker in
-      ["output.init"; "output.lock"; "output.tmp"; "output.epoch"].values()
+      [ "output.init"; "output.lock"; "output.tmp"; "output.epoch"
+        "output.current"; "output.pending" ].values()
     do
       let d = _SubDir(h, root, marker)?
       let id = _LedgerStorage.init(d, r.gen()) as _Bytes
@@ -38,7 +38,7 @@ class \nodoc\ iso _TestWorkerIsolation is pt.UnitTest
       h.assert_false(f.file(d, "output.lock")?.exists())
       h.assert_false(f.file(d, "output.init")?.exists())
       f.seed(d, data, 14)?
-      f.reject(_CommittedStorage.reserve(d, job, f.id()))?
+      f.reject(_TestReserve(d, job, f.id())?)?
       h.assert_array_eq[U8]("keep".array(), _ReadAllBytes(path)?)
       h.assert_true(path.remove())
       f.check(h, d, data, 14)?

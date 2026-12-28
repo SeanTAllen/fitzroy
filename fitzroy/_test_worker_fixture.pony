@@ -43,13 +43,17 @@ primitive \nodoc\ _TestWorkerFixture
     d: files.FilePath,
     data: _Bytes,
     mask: USize = 10,
-    temp: _Bytes = "torn".array())
+    temp: _Bytes = "torn".array(),
+    current: _Bytes = [],
+    pending: _Bytes = [])
     ?
   =>
     for (i, name) in _names().pairs() do
       if (mask and (USize(1) << i)) != 0 then
         let contents: _Bytes =
           match i
+          | 5 => pending
+          | 4 => current
           | 3 => data
           | 2 => temp
           else []
@@ -63,10 +67,12 @@ primitive \nodoc\ _TestWorkerFixture
     d: files.FilePath,
     data: _Bytes,
     mask: USize = 10,
-    temp: _Bytes = "torn".array())
+    temp: _Bytes = "torn".array(),
+    current: _Bytes = [],
+    pending: _Bytes = [])
     ?
   =>
-    try verify(d, data, mask, temp)?
+    try verify(d, data, mask, temp, current, pending)?
     else
       h.fail("unexpected worker files in " + d.path)
       error
@@ -76,7 +82,9 @@ primitive \nodoc\ _TestWorkerFixture
     d: files.FilePath,
     data: _Bytes,
     mask: USize = 10,
-    temp: _Bytes = "torn".array())
+    temp: _Bytes = "torn".array(),
+    current: _Bytes = [],
+    pending: _Bytes = [])
     ?
   =>
     var count: USize = 0
@@ -90,6 +98,8 @@ primitive \nodoc\ _TestWorkerFixture
         if (not info.file) or info.symlink then error end
         let want: _Bytes =
           match i
+          | 5 => pending
+          | 4 => current
           | 3 => data
           | 2 => temp
           else []
@@ -107,7 +117,8 @@ primitive \nodoc\ _TestWorkerFixture
     end
 
   fun _names(): Array[String] val =>
-    ["output.init"; "output.lock"; "output.tmp"; "output.epoch"]
+    [ "output.init"; "output.lock"; "output.tmp"; "output.epoch"
+      "output.current"; "output.pending" ]
 
   fun reserved(
     h: pt.TestHelper,
@@ -117,10 +128,10 @@ primitive \nodoc\ _TestWorkerFixture
     session: U64)
     ?
   =>
-    let worker = _CommittedStorage.reserve(d, job, lineage) as _ReservedWorker
+    let worker = _TestReserve(d, job, lineage)? as _ReservedWorker
     worker.dispose()
-    h.assert_eq[U64](session, worker.session)
-    let b = worker.binding
+    h.assert_eq[U64](session, worker.decision.session)
+    let b = worker.decision.binding
     h.assert_array_eq[U8](job.receiver, b.receiver)
     h.assert_array_eq[U8](lineage, b.lineage)
     h.assert_eq[String](job.replay.stream_id, b.stream)

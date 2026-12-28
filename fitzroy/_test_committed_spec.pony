@@ -86,7 +86,7 @@ class \nodoc\ iso _TestCommittedSpec is pt.UnitTest
       do
         let other = _variant(field, id)?
         if mask == 14 then
-          f.reject(_CommittedStorage.reserve(d, other, f.id()))?
+          f.reject(_TestReserve(d, other, f.id())?)?
         else _CommittedStorage.init(d, other, f.gen()) as String
         end
         f.check(h, d, data, mask)?
