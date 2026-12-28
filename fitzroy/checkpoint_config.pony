@@ -52,7 +52,8 @@ class val CheckpointConfig
   or committed output (output.init, output.lock, output.tmp, output.epoch,
   output.current, output.pending). It also rejects files reserved for a
   pair of workers with committed output (pair.connector.init,
-  pair.listener.init, pair.lock, pair.tmp, pair.epoch).
+  pair.listener.init, pair.lock, pair.tmp, pair.epoch, pair.current,
+  pair.pending, pair.prepared).
   A single worker with a committed sink uses the prefix "output."
   for its files.
   Provision its directory with Fitzroy.init_committed_application.

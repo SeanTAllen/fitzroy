@@ -31,7 +31,12 @@ primitive _PairMarkers
   fun apply(): Array[String] val =>
     let c = _PairNames(_CoordConnectorRole)
     let l = _PairNames(_CoordListenerRole)
-    [c.marker(); l.marker(); c.lock(); c.temp(); c.manifest()]
+    [ c.marker(); l.marker(); c.lock(); c.temp(); c.manifest()
+      current(); pending(); prepared() ]
+
+  fun current(): String => "pair.current"
+  fun pending(): String => "pair.pending"
+  fun prepared(): String => "pair.prepared"
 
 primitive _OutputNames
   fun marker(): String => "output.init"
@@ -87,7 +92,17 @@ class val _WorkerImages
     current = current'
     pending = pending'
 
-type _StoreStage is (_ProvisionStage | _WorkerImages)
+class val _PairImages
+  let current: Bool
+  let pending: Bool
+  let prepared: Bool
+
+  new val create(current': Bool, pending': Bool, prepared': Bool) =>
+    current = current'
+    pending = pending'
+    prepared = prepared'
+
+type _StoreStage is (_ProvisionStage | _WorkerImages | _PairImages)
 
 // A partial listing must never authorize initialization or reservation.
 class _StoreInventory
@@ -138,6 +153,10 @@ class _StoreInventory
       var manifest = false
       var current = false
       var pending = false
+      var prepared = false
+      let pair =
+        (not _provision) and (names isnt _LedgerNames) and
+          (names isnt _OutputNames)
       let worker = (names is _OutputNames) and (not _provision)
       repeat
         let failed = io.fail("entry")
@@ -159,6 +178,9 @@ class _StoreInventory
         | names.manifest() if not manifest => manifest = true
         | _OutputNames.current() if worker and not current => current = true
         | _OutputNames.pending() if worker and not pending => pending = true
+        | _PairMarkers.current() if pair and not current => current = true
+        | _PairMarkers.pending() if pair and not pending => pending = true
+        | _PairMarkers.prepared() if pair and not prepared => prepared = true
         else return _invalid()
         end
         match _StorageUtil.stat_at(dir, name)
@@ -175,12 +197,18 @@ class _StoreInventory
       until false end
       if not _provision then
         // Recovery removes pending before it creates the epoch temp.
-        if (not worker) or marker or (not lock) or (not manifest) or
-          (temp and pending)
-        then
+        if marker or (not lock) or (not manifest) or (temp and pending) then
           return _invalid()
         end
-        return _WorkerImages(current, pending)
+        if worker then return _WorkerImages(current, pending) end
+        match names
+        | let p: _PairNames =>
+          if prepared and (pending or (p.role is _CoordConnectorRole)) then
+            return _invalid()
+          end
+          return _PairImages(current, pending, prepared)
+        else return _invalid()
+        end
       end
       match (marker, lock, temp, manifest)
       | (false, false, false, false) => _StartLedger
@@ -299,10 +327,9 @@ class _StoreDirectory[N: _StoreNames]
     stage
 
   fun ref _stage(provision: Bool): (_StoreStage | String) =>
-    if provision or (names is _OutputNames) then
+    if provision or (names isnt _LedgerNames) then
       return _StoreInventory(names, provision)(dir, fd, io)
     end
-    if names isnt _LedgerNames then return _invalid() end
     match \exhaustive\ _StorageUtil.stat_at(dir, names.marker())
     | _StatMissing => None
     | _StatError => return names.prefix() + "stat failed"
