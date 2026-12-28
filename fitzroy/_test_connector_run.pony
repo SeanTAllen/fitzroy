@@ -43,8 +43,10 @@ class \nodoc\ _TestConnectorRun
       steps = steps + 1
       match \exhaustive\ action
       | let chunks: Array[ByteSeq] val =>
-        let credit = l.transfer(_CutExample.unpack(chunks)?)?
-        action = c.credit(credit)
+        let busy = _CoordBusy(l.epoch, l.sequence)
+        let body = _TestPairWire.transfer(chunks, busy)?
+        let credit = l.transfer(body)?
+        action = c.credit(_TestPairWire.reply(credit)? as _CoordCredit)
       | _WorkerPending => action = c.resume()
       | let idle: _WorkerIdle =>
         position = position + 1
@@ -63,10 +65,11 @@ class \nodoc\ _TestConnectorRun
     h.assert_eq[U64](l.epoch, msg.epoch)
     h.assert_eq[U64](cp, msg.cp_id)
     h.assert_eq[U64](position, msg.position)
-    let yes = l.request_vote(msg)?
+    let request = _TestPairWire.request(msg)? as _CoordPrepare
+    let yes = l.request_vote(request)?
     l.worker.output(l.turn, 1, 1) as _StepProgress
     (let p, let bytes) = l.complete(cp)?
-    (yes, p, bytes)
+    (yes, _TestPairWire.reply(p)? as _CoordPrepared, bytes)
 
   fun ref decide(msg: _CoordPrepared): (_CoordCommit | String) ? =>
     let before = c.saved()
@@ -101,10 +104,11 @@ class \nodoc\ _TestConnectorRun
     let before = c.saved()
     (let yes, let p, let image) = prepare(cp)?
     let commit = decide(p)? as _CoordCommit
-    let ack = l.promote(commit, image, yes)?
+    let request = _TestPairWire.request(commit)? as _CoordCommit
+    let ack = l.promote(request, image, yes)?
     let done = l.worker.output(l.turn) as _CoordCommitted
     h.assert_eq[U64](before, c.saved())
-    (done, ack.receipt)
+    (_TestPairWire.reply(done)? as _CoordCommitted, ack.receipt)
 
   fun ref barrier(cp: U64): _LedgerReceipt ? =>
     (let done, let receipt) = publish(cp)?
@@ -117,7 +121,9 @@ class \nodoc\ _TestConnectorRun
     h.assert_eq[U64](l.epoch, msg.epoch)
     h.assert_eq[U64](l.sequence, msg.sequence)
     h.assert_eq[U64](position, msg.count)
-    let done = l.finish(msg)?
+    let drained = l.finish(_TestPairWire.request(msg)? as _CoordEnd)?
+    let done = _TestPairWire.reply(drained)? as _CoordDrained
     let reply = c.drained(done) as _CoordConfirm
-    l.worker.confirm(reply) as _StepDone
+    let confirm = _TestPairWire.request(reply)? as _CoordConfirm
+    l.worker.confirm(confirm) as _StepDone
     c.drained(done) as String

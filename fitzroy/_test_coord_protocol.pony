@@ -712,8 +712,20 @@ class \nodoc\ _RawPack
     elseif v <= 0xff then
       _buf.push(0xcc)
       _buf.push(v.u8())
+    elseif v <= 0xffff then
+      _buf.push(0xcd)
+      _buf.push((v >> 8).u8())
+      _buf.push(v.u8())
     else
-      _buf.push(0xce)
+      if v > U32.max_value().u64() then
+        _buf.push(0xcf)
+        _buf.push((v >> 56).u8())
+        _buf.push((v >> 48).u8())
+        _buf.push((v >> 40).u8())
+        _buf.push((v >> 32).u8())
+      else
+        _buf.push(0xce)
+      end
       _buf.push((v >> 24).u8())
       _buf.push((v >> 16).u8())
       _buf.push((v >> 8).u8())
