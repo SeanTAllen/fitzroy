@@ -47,10 +47,12 @@ class val CheckpointConfig
   The filesystem must support non-blocking exclusive flock on directories
   and regular files. For recovery after a crash during lock creation,
   the process umask must permit owner read and write access.
-  Fitzroy rejects a checkpoint directory that contains files reserved
+  For a raw TCP sink, Fitzroy rejects a directory with files reserved
   for the receiver (receiver, receiver.init, receiver.lock, receiver.tmp)
   or committed output (output.init, output.lock, output.tmp, output.epoch,
-  output.current, output.pending).
+  output.current, output.pending). A committed sink uses the output
+  files. Provision its directory with Fitzroy.init_committed_application.
+  Keep receiver, raw checkpoint and committed worker directories separate.
 
   Fitzroy saves a checkpoint after every every_frames completed input frames.
   On each checkpoint, Fitzroy serializes all keyed state and syncs both the
@@ -85,6 +87,10 @@ primitive MakeCheckpointConfig
   lists as reserved for the receiver or committed output. If Fitzroy finds
   any of these files, it stops before it acquires the worker's file lock.
   Otherwise it acquires that lock before it releases the directory lock.
+
+  For a committed sink, use the directory and revision from initialization.
+  Fitzroy.build_committed_application checks the stored job and lineage.
+  You can change every_frames on restart.
   """
   fun apply(
     directory: files.FilePath,

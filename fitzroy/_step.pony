@@ -204,7 +204,20 @@ class _Write[A: Any val] is _Step[A]
 
   fun ref apply(value: A, frame: U64): (Array[ByteSeq] val | String) =>
     // An encoder can return its own buffers without draining the writer.
-    let chunks = _encoder(value, buffered.Writer)
+    _OutputBuffers(_encoder(value, buffered.Writer))
+
+class _CommittedWrite[A: Any val] is _Step[A]
+  let _codec: Codec[A]
+
+  new create(codec: Codec[A]) => _codec = codec
+
+  fun ref apply(value: A, frame: U64): (Array[ByteSeq] val | String) =>
+    try _OutputBuffers(_codec.encode(value, buffered.Writer)?)
+    else "output / encode failed"
+    end
+
+primitive _OutputBuffers
+  fun apply(chunks: Array[ByteSeq] val): (Array[ByteSeq] val | String) =>
     (_, let empty, let failure) = _Measure(chunks, "output")
     match failure
     | let reason: String => return reason

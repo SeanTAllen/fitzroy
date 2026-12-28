@@ -44,7 +44,7 @@ primitive _ReceiverArgs
       if part == ".." then return bad end
     end
     if verb == "init" then return (path, _InitReceiver) end
-    let id = try _id(args(3)?)? else return "receiver / invalid ID" end
+    let id = try _ParseId(args(3)?)? else return "receiver / invalid ID" end
     if verb == "read" then return (path, _ReadReceiver(id)) end
     let p = args(5)?
     let q = args(7)?
@@ -54,7 +54,8 @@ primitive _ReceiverArgs
     if q != quota.string() then return "receiver / invalid quota" end
     (path, _ListenReceiver(id, port, quota))
 
-  fun _id(text: String): _Bytes ? =>
+primitive _ParseId
+  fun apply(text: String): _Bytes ? =>
     if text.size() != 32 then error end
     let bytes: _Bytes =
       recover val

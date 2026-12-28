@@ -89,6 +89,18 @@ actor Main
         f.Fitzroy.replay_source[U32]("Input", input)
         f.ReplaySourceConfig[U32].framed(_Size, "127.0.0.1", 0, "s1")
         f.ReplaySourceConfig[Array[U8]](_Mutable, "127.0.0.1", 0, "s1")
+        let job = f.Fitzroy.to_committed_sink[U32](replay_pipe, _GoodCodec, "")
+        f.Fitzroy.to_committed_sink[U32](pipeline, _GoodCodec, "")
+        f.Fitzroy.to_committed_sink[U32](replay_pipe, _WrongEncode, "")
+        f.Fitzroy.to_committed_sink[U32](replay_pipe, _WrongDecode, "")
+        f.Fitzroy.init_committed_application(env, "", replay_app, ckpt_dir, "")
+        f.Fitzroy.build_committed_application(
+          env, "", replay_app, checkpoint, "", 1)
+        f.Fitzroy.build_application(env, "", job)
+        f.Fitzroy.build_recoverable_application(env, "", job, checkpoint)
+        f.Fitzroy.build_recoverable_application(env, "", job, checkpoint, peer)
+        f.Fitzroy.build_committed_application(
+          env, "", job, checkpoint, "", 1, peer)
         let bad_mode: (f.Application[String] | None) = None
         let either: (f.Application[f.SourceMode] | None) = None
         match either

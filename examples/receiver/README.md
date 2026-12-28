@@ -1,6 +1,6 @@
 # Receiver
 
-Create an output ledger and inspect its first snapshot. The receiver keeps committed records in checkpoint order. It can also serve one worker that uses the Fitzroy commit protocol. The current application examples send raw TCP output. Use netcat for those examples.
+Create an output ledger and inspect its first snapshot. The receiver keeps committed records in checkpoint order. It can also serve one worker that uses the Fitzroy commit protocol. Use it with [Committed Word Count](../committed_word_count/). The other application examples use raw TCP output.
 
 ## Create and read a ledger
 
@@ -38,7 +38,7 @@ Both `read` and `serve` check the ID. Keep all redirected output outside the led
 
 ## Serve one connection
 
-This command waits for a compatible worker. No application worker in this version supports the commit protocol yet.
+This command waits for a compatible worker. Use the port it prints when you start the committed worker.
 
 ```sh
 id=$(cat job/receiver.id) || exit 1

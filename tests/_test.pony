@@ -29,6 +29,8 @@ actor \nodoc\ Main is pt.TestList
     _short_frames(test)
     _keyed(test)
     _WordTests(test)
+    _LaunchUsage.tests(test)
+    test(_TestCommittedLaunch)
     for mode in ["genesis"; "partial"; "mismatch"; "lineage"; "bind"]
       .values()
     do

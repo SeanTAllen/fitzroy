@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a standalone Pony program. Start with passthrough, then try a custom header, keyed state, a computation with multiple outputs and finally checkpointing with the replay sender.
+Each directory contains a Pony program. Start with passthrough, then try a custom header, keyed state, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -24,4 +24,8 @@ Sends newline-delimited frames from a file to a recoverable Fitzroy worker using
 
 ## [receiver](receiver/)
 
-Uses `Fitzroy.run_receiver` to initialize an output ledger, serve one session or read a snapshot. The walkthrough saves the ledger ID and prints the initial snapshot. The server requires a worker that uses the commit protocol. The application examples above still use raw TCP receivers.
+Uses `Fitzroy.run_receiver` to initialize an output ledger, serve one session or read a snapshot. The walkthrough saves the ledger ID and prints the initial snapshot. The server requires a worker that uses the commit protocol. Use it with committed_word_count.
+
+## [committed_word_count](committed_word_count/)
+
+Uses `Fitzroy.to_committed_sink` with the Word Count stages and codecs. Provision the worker with `Fitzroy.init_committed_application` and start it with `Fitzroy.build_committed_application`. Run the receiver, worker and replay sender. Restart them with more input and check each count in the receiver ledger.

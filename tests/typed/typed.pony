@@ -97,6 +97,9 @@ actor \nodoc\ Main
     let replay_in = f.ReplaySourceConfig[U32](_Size, "127.0.0.1", 0, "typed")
     let replay_pipe: f.Pipeline[U32, f.Replayable] =
       f.Fitzroy.replay_source[U32]("Input", replay_in)
+    let committed: f.CommittedApplication =
+      f.Fitzroy.to_committed_sink[U32](
+        replay_pipe, _Unexpected(env.err), "72656365697665722d31323334353637")
     let replay_keyed: f.KeyedPipeline[U32, f.Replayable] =
       replay_pipe.key_by(_BySize)
     let replay_app: f.Application[f.Replayable] =

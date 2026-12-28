@@ -111,7 +111,7 @@ class val _CheckpointSpec
   let description: String
   let limits: Array[USize] val
   let stream_id: String
-  let _launch: _Launch
+  let _launch: _CheckpointBinder
 
   new val create(
     name: String,
@@ -119,7 +119,7 @@ class val _CheckpointSpec
     source: String,
     desc: _SourceDesc,
     stages: Array[_CheckpointStage] val,
-    launch: _Launch)
+    launch: _CheckpointBinder)
     ?
   =>
     description = _CheckpointDescribe(name, revision, source, desc, stages)?

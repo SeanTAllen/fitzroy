@@ -5,7 +5,9 @@ interface val Codec[A: Any val]
   Convert one immutable value to bytes and back. Decoding must preserve
   the fields and key bytes that downstream stages observe. Do not rely on
   object identity or on earlier calls.
-  Local and recoverable single-worker runs ignore worker codec registrations.
+  Single-worker runs ignore worker codec registrations. A committed
+  sink takes its own codec. Fitzroy calls schema and encode on that
+  codec. It stores the encoded bytes without calling decode.
   """
   fun schema(): String
     """
