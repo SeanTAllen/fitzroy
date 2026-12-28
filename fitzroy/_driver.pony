@@ -11,11 +11,17 @@ class val _DriverPause
 
   new val _create(position': U64) => position = position'
 
+// A numeric epoch alone would let the raw writer omit the output receipt.
+class val _CommittedCoordEpoch
+  let value: U64
+
+  new val create(value': U64) => value = value'
+
 class _CheckpointBinding
   let description: String
   let limits: Array[USize] val
   let slots: Array[_StateSlot]
-  let epoch: (U64 | None)
+  let epoch: (U64 | _CommittedCoordEpoch | None)
 
   new create(spec': _CheckpointSpec, slots': Array[_StateSlot]) =>
     description = spec'.description
@@ -33,6 +39,17 @@ class _CheckpointBinding
     limits = spec'.limits
     slots = slots'
     epoch = active_epoch
+    _verify(limits, slots)
+
+  new committed(
+    spec': _CommittedCoordSpec,
+    slots': Array[_StateSlot],
+    active_epoch: U64)
+  =>
+    description = spec'.description
+    limits = spec'.limits
+    slots = slots'
+    epoch = _CommittedCoordEpoch(active_epoch)
     _verify(limits, slots)
 
   fun _verify(expected: Array[USize] val, actual: Array[_StateSlot] box) =>

@@ -11,6 +11,10 @@ class val _CommittedRoutes
   fun cut(index: USize): _CommittedCut ? =>
     _CommittedCut(_terminal, _Cut(edges, index)?)
 
+// Unbound cuts register slots with the caller. A checkpointed driver
+// must own its slots for its entire lifetime.
+type _CutTarget is (Array[_StateSlot] | _CommittedCoordSpec)
+
 class val _CommittedCut
   let _terminal: _CommittedDefinition
   let _cut: _Cut
@@ -19,18 +23,47 @@ class val _CommittedCut
     _terminal = terminal
     _cut = cut
 
-  fun connector(epoch: U64, base_frame: U64, slots: Array[_StateSlot])
-    : _Driver ?
-  =>
-    if epoch == 0 then error end
-    _Driver(_terminal.before(_cut, slots, epoch)?, base_frame)
+  fun one_per_frame(): Bool => _cut.one_per_frame
 
-  fun listener(epoch: U64, base_frame: U64, slots: Array[_StateSlot])
+  fun connector(
+    epoch: U64,
+    base_frame: U64,
+    target: _CutTarget)
     : _Driver ?
   =>
-    if epoch == 0 then error end
+    let slots = _slots(epoch, target, _CoordConnectorRole)?
+    let head = _terminal.before(_cut, slots, epoch)?
+    _Driver(head, base_frame, _binding(target, slots, epoch))
+
+  fun listener(
+    epoch: U64,
+    base_frame: U64,
+    target: _CutTarget)
+    : _Driver ?
+  =>
+    let slots = _slots(epoch, target, _CoordListenerRole)?
     let head = _terminal.after(_cut, slots, base_frame, epoch)?
-    _Driver.inbound(head where keep_empty = true)
+    _Driver.inbound(head, _binding(target, slots, epoch), true)
+
+  fun _slots(epoch: U64, target: _CutTarget, role: _CoordRole)
+    : Array[_StateSlot] ?
+  =>
+    if epoch == 0 then error end
+    match \exhaustive\ target
+    | let slots: Array[_StateSlot] => slots
+    | let job: _CommittedCoordSpec =>
+      if (job.cut isnt this) or (job.role isnt role) then error end
+      Array[_StateSlot](job.limits.size())
+    end
+
+  fun _binding(target: _CutTarget, slots: Array[_StateSlot], epoch: U64)
+    : (_CheckpointBinding | None)
+  =>
+    match \exhaustive\ target
+    | let job: _CommittedCoordSpec =>
+      _CheckpointBinding.committed(job, slots, epoch)
+    | let _: Array[_StateSlot] => None
+    end
 
 class _PackCommitted[A: Any val] is _Step[A]
   embed _send: _Transfer

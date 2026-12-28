@@ -129,6 +129,8 @@ type _CoordControl is (_CoordCredit | _CoordBusy | _CoordBufferedControl)
 
 type _CoordMessage is (_CoordControl | _CoordMismatch | _CoordData)
 
+type _CoordPeerJob is (_CoordinatedJob | _CommittedCoordSpec)
+
 primitive _CoordSignals
   fun max_reject_bytes(): USize => 4096
 
@@ -189,7 +191,13 @@ primitive _CoordSignals
     if not valid_reject_reason(result) then error end
     result
 
-  fun encode(signal: _CoordControl, job: _CoordinatedJob)
+  fun _description(job: _CoordPeerJob): String =>
+    match \exhaustive\ job
+    | let raw: _CoordinatedJob => raw.wire_description
+    | let committed: _CommittedCoordSpec => committed.wire_description
+    end
+
+  fun encode(signal: _CoordControl, job: _CoordPeerJob)
     : Array[ByteSeq] val ?
   =>
     match \exhaustive\ signal
@@ -202,19 +210,18 @@ primitive _CoordSignals
     | let ctrl: _CoordBufferedControl => _encode_buffered(ctrl, job)?
     end
 
-  fun _encode_buffered(signal: _CoordBufferedControl, job: _CoordinatedJob)
+  fun _encode_buffered(signal: _CoordBufferedControl, job: _CoordPeerJob)
     : Array[ByteSeq] val ?
   =>
     let body: buffered.Writer = buffered.Writer
     match \exhaustive\ signal
     | let h: _CoordHello =>
-      if (job.wire_description.size() == 0) or
-        (job.wire_description.size() > _Limits.description())
-      then
+      let desc = _description(job)
+      if (desc.size() == 0) or (desc.size() > _Limits.description()) then
         error
       end
       _start(body, 6, 2)
-      m.MessagePackEncoder.bin(body, job.wire_description)?
+      m.MessagePackEncoder.bin(body, desc)?
       _encode_epoch_opt(body, h.state.epoch)?
       _encode_meta_opt(body, h.state.current)?
       _encode_meta_opt(body, h.state.prepared)?
@@ -446,7 +453,7 @@ primitive _CoordSignals
 
   fun decode(
     data: _Bytes,
-    job: _CoordinatedJob,
+    job: _CoordPeerJob,
     input: m.ZeroCopyReader = m.ZeroCopyReader)
     : _CoordMessage ?
   =>
@@ -470,7 +477,7 @@ primitive _CoordSignals
 
   fun _clone_bytes(b: _Bytes): _Bytes => recover val b.clone() end
 
-  fun _decode_body(input: m.ZeroCopyReader, job: _CoordinatedJob)
+  fun _decode_body(input: m.ZeroCopyReader, job: _CoordPeerJob)
     : _CoordMessage ?
   =>
     let size = m.MessagePackZeroCopyDecoder.array(input)?
@@ -536,7 +543,7 @@ primitive _CoordSignals
 
   fun _decode_hello(
     input: m.ZeroCopyReader,
-    job: _CoordinatedJob)
+    job: _CoordPeerJob)
     : (_CoordHello | _CoordMismatch) ?
   =>
     let desc_bytes = m.MessagePackZeroCopyDecoder.byte_array(input)?
@@ -547,7 +554,7 @@ primitive _CoordSignals
     let ep = _decode_epoch_opt(input)?
     let cur = _decode_meta_opt(input)?
     let prep = _decode_meta_opt(input)?
-    if String.from_array(desc_bytes) == job.wire_description then
+    if String.from_array(desc_bytes) == _description(job) then
       _CoordHello(_ListenerDiskState(ep, cur, prep))
     else
       _CoordMismatch
@@ -613,9 +620,9 @@ primitive _CoordSignals
     _CoordRecover(msg)
 
 class val _CoordLinkCodec is _LinkCodec[_CoordControl, _CoordMessage]
-  let _job: _CoordinatedJob
+  let _job: _CoordPeerJob
 
-  new val create(job': _CoordinatedJob) => _job = job'
+  new val create(job': _CoordPeerJob) => _job = job'
 
   fun limit(): USize => _Wire.limit_v2()
 

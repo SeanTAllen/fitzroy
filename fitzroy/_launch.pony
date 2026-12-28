@@ -111,24 +111,7 @@ class val _Direct[A: Any val] is _Launch
   fun val coordinated_parts(revision: String)
     : ((String, _ReplaySourceDesc, Array[_CheckpointStage] val) | String)
   =>
-    if revision.size() == 0 then return "empty application revision" end
-    match _input.issue()
-    | let reason: String => return reason
-    end
-    let desc =
-      try
-        match \exhaustive\ _input.source_desc()?
-        | let replay: _ReplaySourceDesc => replay
-        | _PlainU32 | let _: _PlainFramed =>
-          return "input / coordinated recovery requires replay source"
-        end
-      else
-        return "header size must be 1 to " + _Limits.bytes().string()
-      end
-    match \exhaustive\ _DeclareCheckpoint.stages[A](_input)
-    | let list: Array[_CheckpointStage] val => (_name, desc, list)
-    | let reason: String => reason
-    end
+    _DeclareCheckpoint.coordinated[A](revision, _name, _input)
 
   fun val bind_checkpoint(slots: Array[_StateSlot]): _Head =>
     _input.bind(_Write[A](_output._encode_with()) where slots = slots)
@@ -154,6 +137,28 @@ class val _Direct[A: Any val] is _Launch
     env.exitcode(1)
 
 primitive _DeclareCheckpoint
+  fun coordinated[A: Any val](revision: String, source: String, input: _Path[A])
+    : ((String, _ReplaySourceDesc, Array[_CheckpointStage] val) | String)
+  =>
+    if revision.size() == 0 then return "empty application revision" end
+    match input.issue()
+    | let reason: String => return reason
+    end
+    let desc =
+      try
+        match \exhaustive\ input.source_desc()?
+        | let replay: _ReplaySourceDesc => replay
+        | _PlainU32 | let _: _PlainFramed =>
+          return "input / coordinated recovery requires replay source"
+        end
+      else
+        return "header size must be 1 to " + _Limits.bytes().string()
+      end
+    match \exhaustive\ stages[A](input)
+    | let list: Array[_CheckpointStage] val => (source, desc, list)
+    | let reason: String => reason
+    end
+
   fun stages[A: Any val](input: _Path[A])
     : (Array[_CheckpointStage] val | String)
   =>

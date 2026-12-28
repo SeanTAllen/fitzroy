@@ -19,6 +19,19 @@ class val CommittedApplication
   fun _spec(name: String, revision: String): (_CommittedSpec | String) =>
     _terminal.spec(name, revision)
 
+  fun _coordinated(
+    name: String,
+    revision: String,
+    role: _CoordRole,
+    every_frames: U64,
+    receiver_port: U16,
+    codecs: _Registrations,
+    cut: (USize | None) = None)
+    : (_CommittedCoordSpec | String)
+  =>
+    _terminal.coordinated(
+      name, revision, role, every_frames, receiver_port, codecs, cut)
+
   fun _provision(
     name: String,
     directory: files.FilePath,

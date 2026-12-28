@@ -30,6 +30,27 @@ primitive _CutPartition
     (stage_pos < cut_edge.position) or
       ((stage_pos == cut_edge.position) and cut_edge.computed())
 
+  fun limits(
+    stages: Array[_CheckpointStage] val,
+    role: _CoordRole,
+    cut_edge: _Edge)
+    : Array[USize] val
+  =>
+    let want_connector = role is _CoordConnectorRole
+    let built = recover trn Array[USize] end
+    for stage in stages.values() do
+      match \exhaustive\ stage
+      | let keyed: _KeyedStage =>
+        if _CutPartition.is_connector(keyed.position, cut_edge) ==
+          want_connector
+        then
+          built.push(keyed.limit)
+        end
+      | let _: _StatelessStage => None
+      end
+    end
+    consume built
+
 primitive _CoordinatedDescribe
   // Omit endpoints, every_frames, and transfer codecs so on-disk
   // checkpoints stay portable across restarts.
@@ -69,7 +90,7 @@ primitive _CoordinatedDescribe
     every_frames: U64,
     cut_index: USize,
     config: _Endpoints,
-    routes: _Routes,
+    edges: Array[_Edge] val,
     stages: Array[_CheckpointStage] box)
     : String ?
   =>
@@ -95,9 +116,9 @@ primitive _CoordinatedDescribe
     m.MessagePackEncoder.uint(out, every_frames)
     m.MessagePackEncoder.uint(out, 1) // Placement policy version.
     m.MessagePackEncoder.uint(out, cut_index.u64())
-    if routes.edges.size() > _Limits.description() then error end
-    m.MessagePackEncoder.array(out, routes.edges.size().u32())
-    for edge in routes.edges.values() do
+    if edges.size() > _Limits.description() then error end
+    m.MessagePackEncoder.array(out, edges.size().u32())
+    for edge in edges.values() do
       _Describe._edge(out, edge)?
     end
     _CheckpointDescribe._encode_stages(out, stages)?
@@ -158,20 +179,7 @@ class val _CoordinatedSpec
     let cut_edge = routes'.edges(cut_index')?
     description = description'
     spec_digest = spec_digest'
-    let want_connector = role' is _CoordConnectorRole
-    let built = recover trn Array[USize] end
-    for stage in stages.values() do
-      match \exhaustive\ stage
-      | let keyed: _KeyedStage =>
-        if _CutPartition.is_connector(keyed.position, cut_edge) ==
-          want_connector
-        then
-          built.push(keyed.limit)
-        end
-      | let _: _StatelessStage => None
-      end
-    end
-    limits = consume built
+    limits = _CutPartition.limits(stages, role', cut_edge)
     stream_id = stream_id'
     role = role'
     cut_index = cut_index'
@@ -246,5 +254,5 @@ class val _CoordinatedJob
         every_frames',
         cut_index',
         endpoints',
-        routes',
+        routes'.edges,
         stages)?

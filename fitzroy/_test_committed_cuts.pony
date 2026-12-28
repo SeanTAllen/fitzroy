@@ -30,6 +30,13 @@ primitive \nodoc\ _CutExample
       .to[String, _Counter](_WordTag, 8, _CounterCodec)
     Fitzroy.to_committed_sink[String](pipe, _CutOutput, _TestDeclaration.id())
 
+  fun inputs(): Array[String] val => ["/"; "/xy z"; "/"; "/x"; "/"]
+
+  fun counts(): Array[U64] val => [5; 5; 3; 4; 4; 4; 4]
+
+  fun expected(): Array[(U64, String)] val =>
+    [(42, ""); (42, ""); (42, "\x00z=1"); (44, "\x00x=3")]
+
   fun unpack(chunks: Array[ByteSeq] val): _Bytes ? =>
     let frames = _Frames(_Wire.limit_v2())
     for chunk in chunks.values() do frames.append(chunk) end
@@ -51,6 +58,10 @@ class \nodoc\ _CutRun
     source = spec._bind_at(base)
     listener = None
     source._seal_restore()
+
+  new bound(source': _Driver, listener': _Driver) =>
+    source = source'
+    listener = listener'
 
   new pair(
     routes: _CommittedRoutes,
@@ -132,11 +143,10 @@ class \nodoc\ iso _TestCommittedCuts is pt.UnitTest
     let app = _CutExample()
     let routes = app._routes(_Registrations) as _CommittedRoutes
     h.assert_eq[USize](1, routes.preferred())
-    let transfers: Array[U64] val = [5; 5; 3; 4; 4; 4; 4]
+    let transfers = _CutExample.counts()
     h.assert_eq[USize](transfers.size(), routes.edges.size())
-    let inputs: Array[String] val = ["/"; "/xy z"; "/"; "/x"; "/"]
-    let expected: Array[(U64, String)] val =
-      [(42, ""); (42, ""); (42, "\x00z=1"); (44, "\x00x=3")]
+    let inputs = _CutExample.inputs()
+    let expected = _CutExample.expected()
     let local = _CutRun.local(app)?
     for text in inputs.values() do local.run(text)? as None end
     local.check(h, expected, "local")?
