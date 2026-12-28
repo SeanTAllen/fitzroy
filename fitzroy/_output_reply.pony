@@ -29,10 +29,15 @@ primitive _OutputReply
     | let m: _ReceiverState =>
       let receipt = h.decision.receipt
       let cp =
-        match (m.state.next, receipt, m.state.head)
-        | (let a: _LedgerPrepared, _, _) => a.receipt.cp_id
-        | (_, let r: _LedgerReceipt, _) => r.cp_id
-        | (_, _, let prior: _LedgerReceipt) => prior.cp_id
+        match (h.decision.discard, m.state.next, receipt, m.state.head)
+        | (let expected: _LedgerReceipt, _, _, _) =>
+          if not _found(m.state.next, expected) then
+            return _OutputFailure("hello", _LedgerDiverged, expected.cp_id)
+          end
+          expected.cp_id
+        | (_, let a: _LedgerPrepared, _, _) => a.receipt.cp_id
+        | (_, _, let r: _LedgerReceipt, _) => r.cp_id
+        | (_, _, _, let prior: _LedgerReceipt) => prior.cp_id
         end
       match \exhaustive\ _LedgerRecovery(m.state, w.binding, w.session, receipt)
       | let err: _LedgerError => _OutputFailure("hello", err, cp)
@@ -41,6 +46,13 @@ primitive _OutputReply
         // and wait for READY even when recovery indicates an abort.
         _OutputResolve(h, m.quota, cp)
       end
+    end
+
+  fun _found(next: _LedgerNext, expected: _LedgerReceipt): Bool =>
+    match \exhaustive\ next
+    | let p: _LedgerPrepared => expected.matches(p.receipt)
+    | let a: _LedgerAborted => expected.matches(a.receipt)
+    | None => false
     end
 
   fun _ready(w: _ReceiverWire, r: _OutputResolve, reply: _ReceiverReply)
@@ -56,7 +68,7 @@ primitive _OutputReply
         return _OutputFailure("resolve", _LedgerDiverged, cp)
       end
       match \exhaustive\ _RestoreLedger(w.binding, w.session, agreed, None)
-      | let s: _LedgerState => _OutputReady(s, r.quota)
+      | let s: _LedgerState => _OutputReady(s, r.quota, r.hello.decision)
       | let err: _LedgerError => err
       end
     end

@@ -22,10 +22,18 @@ class _OutputSession
     if _phase isnt _OutputNew then return _unexpected("start") end
     try
       // Validate the saved decision before HELLO can advance the fence.
+      match decision.discard
+      | let r: _LedgerReceipt =>
+        if (not r.valid()) or (not r.binding.matches(decision.binding)) or
+          (r.epoch >= decision.session) or (not r.follows(decision.receipt))
+        then
+          error
+        end
+      end
       let request = _OutputHello(decision, _wire.resolve(decision)?)
       _send(request, _wire.hello()?)
     else
-      let cp = _OutputCheckpoint(decision.receipt)
+      let cp = _OutputCheckpoint.startup(decision)
       _stop(_OutputFailure("start", _LedgerInvalid, cp))
     end
 

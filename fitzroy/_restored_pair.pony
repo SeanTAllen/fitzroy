@@ -43,6 +43,13 @@ class _RestoredConnector
 
   fun ref take(): (_PairDirectory, _Driver iso^) ? => _handoff.take()?
 
+  fun ref authorize(): (_WaitingConnector | String) =>
+    try
+      (let d, let driver) = take()?
+      _WaitingConnector._create(d, consume driver, this)
+    else _PairEpochWrite.closed()
+    end
+
 class _RestoredListener
   embed _handoff: _PairHandoff
   let saved: _VerifiedPairStore
@@ -67,3 +74,22 @@ class _RestoredListener
   fun ref dispose() => _handoff.dispose()
 
   fun ref take(): (_PairDirectory, _Driver iso^) ? => _handoff.take()?
+
+  fun ref reconcile(auth: _PairAuthorization)
+    : (_ReconcilingListener | String)
+  =>
+    try
+      (let d, let driver) = take()?
+      if not proposal.matches(auth.proposal) then
+        d.dispose()
+        return "checkpoint / authorization mismatch"
+      end
+      match \exhaustive\ _PairResolution(d, this)
+      | let err: String =>
+        d.dispose()
+        err
+      | let start: _WorkerDecision =>
+        _ReconcilingListener._create(d, consume driver, this, start)
+      end
+    else _PairEpochWrite.closed()
+    end

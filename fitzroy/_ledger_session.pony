@@ -7,8 +7,17 @@ class val _WorkerDecision
   let binding: _LedgerBinding
   let session: U64
   let receipt: (_LedgerReceipt | None)
+  // Only the output client checks this receipt against STATE. RESOLVE
+  // carries only the selected head. The receiver rejects an abort if
+  // the segment has moved.
+  let discard: (_LedgerReceipt | None)
 
-  new val genesis(binding': _LedgerBinding, session': U64) =>
+  new val genesis(
+    binding': _LedgerBinding,
+    session': U64,
+    discard': (_LedgerReceipt | None) = None)
+  =>
+    discard = discard'
     binding = binding'
     session = session'
     receipt = None
@@ -16,8 +25,10 @@ class val _WorkerDecision
   new val checkpoint(
     binding': _LedgerBinding,
     session': U64,
-    receipt': _LedgerReceipt)
+    receipt': _LedgerReceipt,
+    discard': (_LedgerReceipt | None) = None)
   =>
+    discard = discard'
     binding = binding'
     session = session'
     receipt = receipt'
