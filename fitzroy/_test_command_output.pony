@@ -10,7 +10,8 @@ class \nodoc\ _CommandCapture
   new create(
     root: files.FilePath,
     limits: Array[ISize] val = [],
-    closed: Bool = false)
+    closed: Bool = false,
+    role: String = "receiver")
     ?
   =>
     path = _ReceiverFixture.path(root, "captured")?
@@ -19,7 +20,7 @@ class \nodoc\ _CommandCapture
     writer = _ScriptedRawWriter(fd, limits)
     // The capture must stay writable when we simulate a close failure.
     let owner = if closed then _OwnedFD._create(-1) else fd end
-    out = _ReceiverStdout(owner, writer)
+    out = _ReceiverStdout(owner, writer, role)
 
   fun text(): String ? =>
     // File.read(0) reports FileEOF even for a successful empty capture.

@@ -104,35 +104,10 @@ class val _Direct[A: Any val] is _Launch
 
   fun label(name: String): String => name + " / " + _name
 
-  fun val _collect_stages(): (Array[_CheckpointStage] val | String) =>
-    let input = _input
-    recover val
-      let s = Array[_CheckpointStage]
-      match input.checkpoint(s)
-      | let reason: String => reason
-      else s
-      end
-    end
-
   fun val checkpoint_spec(name: String, revision: String)
     : (_CheckpointSpec | String)
   =>
-    if revision.size() == 0 then return "empty application revision" end
-    match _input.issue()
-    | let reason: String => return reason
-    end
-    let desc =
-      try _input.source_desc()?
-      else return "header size must be 1 to " + _Limits.bytes().string()
-      end
-    let stages =
-      match \exhaustive\ _collect_stages()
-      | let list: Array[_CheckpointStage] val => list
-      | let reason: String => return reason
-      end
-    try _CheckpointSpec(name, revision, _name, desc, stages, this)?
-    else "checkpoint description too large"
-    end
+    _DeclareCheckpoint[A](name, revision, _name, _input, this)
 
   fun val coordinated_parts(revision: String)
     : ((String, _ReplaySourceDesc, Array[_CheckpointStage] val) | String)
@@ -151,7 +126,7 @@ class val _Direct[A: Any val] is _Launch
       else
         return "header size must be 1 to " + _Limits.bytes().string()
       end
-    match \exhaustive\ _collect_stages()
+    match \exhaustive\ _DeclareCheckpoint.stages[A](_input)
     | let list: Array[_CheckpointStage] val => (_name, desc, list)
     | let reason: String => reason
     end
@@ -177,6 +152,43 @@ class val _Direct[A: Any val] is _Launch
       end
     env.err.print(prefix + " / config / " + error_message)
     env.exitcode(1)
+
+primitive _DeclareCheckpoint
+  fun stages[A: Any val](input: _Path[A])
+    : (Array[_CheckpointStage] val | String)
+  =>
+    recover val
+      let s = Array[_CheckpointStage]
+      match input.checkpoint(s)
+      | let reason: String => reason
+      else s
+      end
+    end
+
+  fun apply[A: Any val](
+    name: String,
+    revision: String,
+    source: String,
+    input: _Path[A],
+    binder: _CheckpointBinder)
+    : (_CheckpointSpec | String)
+  =>
+    if revision.size() == 0 then return "empty application revision" end
+    match input.issue()
+    | let reason: String => return reason
+    end
+    let desc =
+      try input.source_desc()?
+      else return "header size must be 1 to " + _Limits.bytes().string()
+      end
+    let all_stages =
+      match \exhaustive\ stages[A](input)
+      | let list: Array[_CheckpointStage] val => list
+      | let reason: String => return reason
+      end
+    try _CheckpointSpec(name, revision, source, desc, all_stages, binder)?
+    else "checkpoint description too large"
+    end
 
 class val _Endpoints
   let source: String

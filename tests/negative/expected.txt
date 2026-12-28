@@ -84,6 +84,24 @@ couldn't find 'framed' in 'ReplaySourceConfig'
         f.ReplaySourceConfig[U32].framed(_Size, "127.0.0.1", 0, "s1")
 type argument is outside its constraint
         f.ReplaySourceConfig[Array[U8]](_Mutable, "127.0.0.1", 0, "s1")
+argument not assignable to parameter
+        f.Fitzroy.to_committed_sink[U32](pipeline, _GoodCodec, "")
+argument not assignable to parameter
+        f.Fitzroy.to_committed_sink[U32](replay_pipe, _WrongEncode, "")
+argument not assignable to parameter
+        f.Fitzroy.to_committed_sink[U32](replay_pipe, _WrongDecode, "")
+argument not assignable to parameter
+        f.Fitzroy.init_committed_application(env, "", replay_app, ckpt_dir, "")
+argument not assignable to parameter
+          env, "", replay_app, checkpoint, "", 1)
+argument not assignable to parameter
+        f.Fitzroy.build_application(env, "", job)
+argument not assignable to parameter
+        f.Fitzroy.build_recoverable_application(env, "", job, checkpoint)
+argument not assignable to parameter
+        f.Fitzroy.build_recoverable_application(env, "", job, checkpoint, peer)
+too many arguments
+          env, "", job, checkpoint, "", 1, peer)
 type argument is outside its constraint
         let bad_mode: (f.Application[String] | None) = None
 argument not assignable to parameter

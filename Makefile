@@ -24,9 +24,11 @@ EXAMPLE := examples/passthrough
 SHORT := examples/short_frames
 ALPHABET := examples/alphabet
 WORDS := examples/word_count
+COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
-EXAMPLES := $(EXAMPLE) $(SHORT) $(ALPHABET) $(WORDS) $(REPLAY_SENDER) $(RECEIVER)
+EXAMPLES := $(EXAMPLE) $(SHORT) $(ALPHABET) $(WORDS) $(COMMITTED) \
+            $(REPLAY_SENDER) $(RECEIVER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
@@ -52,6 +54,9 @@ $(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
 
 $(BUILD_DIR)/word_count: $(WORD_SOURCES) $(LIB)
 	$(PONYC) $(WORDS)
+
+$(BUILD_DIR)/committed_word_count: $(COMMITTED) $(wildcard $(COMMITTED)/*.pony) $(WORD_SOURCES) $(LIB)
+	$(PONYC) $(COMMITTED)
 
 $(BUILD_DIR)/receiver: $(RECEIVER) $(wildcard $(RECEIVER)/*.pony) $(LIB)
 	$(PONYC) $(RECEIVER)

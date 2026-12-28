@@ -42,5 +42,9 @@ class val Pipeline[A: Any val, R: SourceMode = Plain]
     """
     Pipeline[B, R]._from(_name, _Split[A, B](_path, computation, max_outputs))
 
+  fun _committed(codec: Codec[A], receiver_id: String): CommittedApplication =>
+    CommittedApplication._create(
+      _CommittedTerminal[A](_name, _path, codec, receiver_id))
+
   fun _bind(dest: _Step[A], slots: Array[_StateSlot]): _Head =>
     _path.bind(dest where slots = slots)

@@ -11,6 +11,11 @@ primitive \nodoc\ _TestCommittedHelper
     let stage = parts(1)?
     let job = _WorkerFrames.job()?
     match action
+    | "init" if stage == "closed" =>
+      // Close only the test child's stdout, immediately before provisioning.
+      let app = _TestDeclaration()
+      if not _OwnedFD._create(1).close_checked() then error end
+      Fitzroy.init_committed_application(env, "Job", app, worker, "1")
     | "serve" =>
       let wrong = stage == "mismatch"
       let id = if wrong then f.other() else f.id() end

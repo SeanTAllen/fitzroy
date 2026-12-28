@@ -6,7 +6,7 @@ Fitzroy is a stream processing library in Pony. It reads framed TCP records and 
 
 Fitzroy is in development. Run a plain or replayable pipeline in one process or split it across two processes on the same host. A replayable pipeline saves durable checkpoints. Each run handles one input connection and one output connection.
 
-The [receiver command](examples/receiver/) initializes a separate output ledger and prints a snapshot of its committed records. Its server requires the Fitzroy commit protocol. The current application workers send raw TCP output and cannot use that server.
+For a single replay worker, use [committed output](#committed-output) to save results in a Fitzroy [receiver](examples/receiver/) ledger. All other modes use raw TCP sinks. A raw TCP sink cannot confirm durable receipt.
 
 ## Installation
 
@@ -66,7 +66,7 @@ let totals = words.key_by(_ByWord).to(AddCount where max_keys = 1_000_000)
 
 `Split` declares `is f.StatelessComputation[String, String]`. With a [StatelessComputation](fitzroy/stateless_computation.pony) that implements the same methods without that declaration, specify the output type with `.to[String](...)`.
 
-An empty iterator skips the input. Each successful call to `next()` produces one value, even for `None` or an array. Fitzroy finishes all downstream work for that value before requesting another. An error from the computation or iterator stops the run. The receiver can already have earlier results from that frame.
+An empty iterator skips the input. Each successful call to `next()` produces one value, even for `None` or an array. Fitzroy finishes all downstream work for that value before requesting another. An error from the computation or iterator stops the run. A raw TCP receiver can already have earlier results from that frame.
 
 Set a positive `max_outputs` for each stateless stage. This limit counts all values that the stage emits for one source frame. For example, if one frame splits into two lines, the word stage shares one allowance across both lines. A word counts even if a later stage skips it. If `has_next()` reports another value at the limit, the run stops before Fitzroy calls `next()`.
 
@@ -98,7 +98,7 @@ let totals = words.key_by(_ByWord).to(
   AddCount where max_keys = 1_000_000, state_codec = WordCounts)
 ```
 
-Fitzroy calls `state_codec` in recoverable runs launched with `Fitzroy.build_recoverable_application`. It does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
+Fitzroy calls `state_codec` in recoverable runs with raw or committed output. It does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
 
 If you declare a structural interface for `KeyedPipeline.to`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`.
 
@@ -156,7 +156,7 @@ Each encoded value sent between workers must fit in 1 MiB across at most 64 buff
 
 ### Checkpoints and recovery
 
-Use [ReplaySourceConfig](fitzroy/replay_source_config.pony), `Fitzroy.replay_source`, [MakeCheckpointConfig](fitzroy/checkpoint_config.pony) and `Fitzroy.build_recoverable_application` to run a pipeline with durable checkpoints and crash recovery. Omit the optional `peer` argument for a local run.
+Use [ReplaySourceConfig](fitzroy/replay_source_config.pony), `Fitzroy.replay_source`, [MakeCheckpointConfig](fitzroy/checkpoint_config.pony) and `Fitzroy.build_recoverable_application` to run a raw TCP sink with durable checkpoints and crash recovery. Omit the optional `peer` argument for a local run.
 
 The [SourceMode](fitzroy/source_mode.pony) type parameter (`Plain` or `Replayable`, defaulting to `Plain`) separates plain and recoverable pipelines at compile time. `Fitzroy.source` returns `Pipeline[A, Plain]`. `Fitzroy.replay_source` returns `Pipeline[A, Replayable]`. `Fitzroy.build_application` accepts only `Application[Plain]`. `Fitzroy.build_recoverable_application` accepts only `Application[Replayable]` and does not take a `WorkerConfig`.
 
@@ -187,15 +187,38 @@ f.Fitzroy.build_recoverable_application(env, "Word Count", app, checkpoint)
 
 Use a private directory for each worker. The checkpoint directory must already exist, must not be a symlink and must grant `FileLookup`, `FileRead`, `FileWrite`, `FileCreate`, `FileRemove`, `FileRename`, `FileStat`, `FileSync` and `FileChmod`. The filesystem must support non-blocking exclusive `flock` on directories and regular files. For recovery after a crash during lock creation, the process umask must permit owner read and write access.
 
-At startup Fitzroy locks the directory and checks for files that belong to other modes. It refuses to start if it finds a receiver file (`receiver`, `receiver.init`, `receiver.lock` or `receiver.tmp`) or a file reserved for committed output (`output.init`, `output.lock`, `output.tmp`, `output.epoch`, `output.current` or `output.pending`). Keep older workers out of committed output directories. They can create `lock` or remove `pending` without detecting the conflict.
+For a raw sink, Fitzroy locks the directory at startup and checks for files that belong to other modes. It refuses to start if it finds a receiver file (`receiver`, `receiver.init`, `receiver.lock` or `receiver.tmp`) or a file reserved for committed output (`output.init`, `output.lock`, `output.tmp`, `output.epoch`, `output.current` or `output.pending`). Keep older workers out of committed output directories. They can create `lock` or remove `pending` without detecting the conflict.
 
 Fitzroy locks the worker's `lock` file before it releases the directory lock. It holds the file lock until the sink finishes draining. Only one worker can use a checkpoint directory at a time.
 
-Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. A local worker writes `pending`, syncs `pending`, renames `pending` to `current` atomically and syncs the directory. The replay TCP connection runs unencrypted. Use a trusted host and trusted network.
+Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. A local worker with a raw sink writes `pending`, syncs `pending`, renames `pending` to `current` atomically and syncs the directory. The replay TCP connection runs unencrypted. Use a trusted host and trusted network.
 
 Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
 
 Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. On each checkpoint, Fitzroy serializes all keyed state and syncs both the checkpoint file and directory while input processing pauses. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
+
+#### Committed output
+
+Use a [CommittedApplication](fitzroy/committed_application.pony) with a replay source and one local worker. The [Committed Word Count walkthrough](examples/committed_word_count/) shows how to run all three programs in separate terminals and check the ledger before and after a restart.
+
+Finish a replayable pipeline with `Fitzroy.to_committed_sink[A](pipeline, codec, receiver_id)`. Supply a [Codec](fitzroy/codec.pony) for the final type `A`. Give it a stable, nonempty schema and change the schema when the encoding changes. Fitzroy stores one record for each result. An empty encoding produces an empty record. An empty iterator produces no records. Each encoding can use up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. An encoding error stops the worker.
+
+1. Create separate empty private directories for the receiver and worker. Keep inputs, logs, IDs and redirected output outside both directories. Follow the checkpoint filesystem requirements above. Run `receiver init`. Save the ID outside both directories. Check it with `receiver read` before you provision the worker.
+2. In a separate invocation, call `Fitzroy.init_committed_application(env, name, app, directory, revision)`. This command checks the job offline and writes the worker lineage to POSIX stdout. Reserve stdout and the exit code for it. Drain stdout during the call. Check for exit code zero. Save the lineage outside both directories before any launch. Each ID consists of 32 lowercase hexadecimal digits. Keep durable copies of both IDs.
+3. Start `receiver serve` and take its listening port. Use `MakeCheckpointConfig` with the provisioned directory and revision. Call `Fitzroy.build_committed_application(env, name, app, checkpoint, lineage, receiver_port)` with the saved worker lineage. The worker connects to 127.0.0.1. Start the replay sender promptly when the worker prints `listening`.
+4. Check all three exit statuses. Read committed results with `receiver read`. A snapshot can include previously read records. See the [snapshot format](examples/receiver/#interpret-a-snapshot) for result identities and validation.
+
+You can repeat worker initialization before the first launch attempt. It returns the same lineage once Fitzroy publishes it. After any launch attempt, restart with the saved lineage. Even a failed launch can change the worker directory.
+
+Raw and committed jobs cannot load each other's checkpoints. A new committed job starts at frame 1. To rebuild the full history, replay all the original frames.
+
+Fitzroy includes the receiver ID and output schema in the saved job description. The combined description must fit in 1 MiB. The worker uses `output.epoch` for reservations, `output.current` for the checkpoint and `output.lock` for exclusive access. Use the same job, IDs and directories on restart. You can change the ports and checkpoint interval. Keep all earlier input frames byte-identical.
+
+For each interval the receiver saves the proposed output. The worker saves the corresponding input position, state and commit decision before it sends `COMMIT`. It sends `CHECKPOINTED` to the replay sender after the receiver confirms the commit. On restart the worker and receiver resolve the previous decision before the worker accepts input. A failed run can leave committed output.
+
+The worker allows 30 seconds to connect to the receiver and 300 seconds for each receiver reply. After the receiver votes YES it allows 300 seconds for COMMIT. The worker must serialize all keyed state and publish the checkpoint during that wait. Increasing `every_frames` reduces checkpoint frequency. Each checkpoint still saves the full state. After reconciliation the worker starts a separate 30-second source setup timer before it prints `listening`.
+
+Recovery covers process crashes on a trusted host with intact storage. The receiver ledger exposes each committed result once. Replay can run computations again. Keep callbacks deterministic and free of external side effects. The protocol cannot protect against host failure, lost files or changes to the earlier input.
 
 #### Recover with two workers
 
@@ -249,7 +272,7 @@ External senders implement this contract outside the `fitzroy` package (see [rep
 5. Concurrently read `CHECKPOINTED(pos)` while pipelining `DATA`. Verify `last_acked < pos <= last_sent`, update `last_acked = pos` and discard retained frames up to `pos`.
 6. After the last frame, send `END(total_frames)` and keep the read side open until Fitzroy closes. A write-side half-close after `END` is valid. Fitzroy sends a final `CHECKPOINTED(total_frames)` only when `total_frames` exceeds the last checkpointed position.
 
-Fitzroy enforces 30-second deadlines on network setup, partial input frames, `CHECKPOINTED` writes and graceful close after `END`. Recovery provides at-least-once frame processing and local sink socket writes: on replay, Fitzroy can emit results again when it wrote them after the last checkpoint before a crash. As with plain TCP, a raw TCP sink cannot confirm receipt or durability at the receiver.
+For raw sinks, Fitzroy enforces 30-second deadlines on network setup, partial input frames, `CHECKPOINTED` writes and graceful close after `END`. Recovery provides at-least-once frame processing and local sink socket writes: on replay, Fitzroy can emit results again when it wrote them after the last checkpoint before a crash. As with plain TCP, a raw TCP sink cannot confirm receipt or durability at the receiver.
 
 ### TCP connections
 
@@ -259,7 +282,7 @@ Use `TCPSourceConfig[A].u32_be` for a four-byte big-endian length. For another f
 
 The [decoder](fitzroy/source_handler.pony) receives one complete body, including an empty body for a zero length. A body can contain up to 1 MiB. The [encoder](fitzroy/tcp_sink_encoder.pony) receives a fresh writer and can return up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. A zero-byte result sends no bytes.
 
-Each network setup phase has a 30-second deadline. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. It pauses input until it finishes processing the current frame and completes all writes for that frame. It can wait indefinitely between frames.
+For raw sinks, each network setup phase has a 30-second deadline. See [committed output](#committed-output) for receiver deadlines. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. It pauses input until it finishes processing the current frame and completes all writes for that frame. It can wait indefinitely between frames.
 
 For plain TCP sources, close the sender's write side to end input. (Replay sources end input with `END(last_frame)`.) The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
 
