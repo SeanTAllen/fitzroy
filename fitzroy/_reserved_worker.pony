@@ -86,7 +86,8 @@ class _ReservedWorker
   =>
     match (_phase, turn.event)
     | (_WorkerAwaitReady, let ready: _OutputReady) =>
-      if idle() and _matches(ready, _confirmed.receipt) then
+      if idle() and ready.matches(_confirmed, _confirmed.receipt, completed())
+      then
         _phase = _WorkerAvailable(ready, turn)
         return _WorkerIdle(completed())
       end
@@ -99,9 +100,7 @@ class _ReservedWorker
       return _publish(w, vote, turn, max_entries, max_bytes)
     | (let c: _WorkerAwaitConfirmation, let ack: _OutputCommitted) =>
       let r = c.vote.receipt
-      if r.matches(ack.receipt) and
-        (ack.ready.quota == c.vote.prior.quota) and
-        _matches(ack.ready, r) and _driver.unpause(c.pause)
+      if c.matches(ack, _confirmed, completed()) and _driver.unpause(c.pause)
       then
         _confirmed =
           _WorkerDecision.checkpoint(_confirmed.binding, _confirmed.session, r)
@@ -111,13 +110,6 @@ class _ReservedWorker
       end
     end
     _unexpected("reply")
-
-  fun _matches(ready: _OutputReady, head: (_LedgerReceipt | None)): Bool =>
-    let s = ready.state
-    (s.fence == _confirmed.session) and
-      s.binding.matches(_confirmed.binding) and
-      (s.next is None) and _SameHead(s.head, head) and
-      (ready.position() == completed())
 
   fun ref _publish(
     w: _WorkerAwaitVote,

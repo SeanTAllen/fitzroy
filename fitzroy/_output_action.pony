@@ -27,6 +27,16 @@ class val _OutputReady
     | None => 0
     end
 
+  fun matches(
+    owner: _WorkerDecision,
+    head: (_LedgerReceipt | None),
+    expected: U64)
+    : Bool
+  =>
+    (state.fence == owner.session) and state.binding.matches(owner.binding) and
+      (state.next is None) and _SameHead(state.head, head) and
+      (position() == expected)
+
   // A final session can resolve a previous attempt and drain. Starting
   // another attempt would require a higher fence to recover it.
   fun can_advance(): Bool => _can_advance
