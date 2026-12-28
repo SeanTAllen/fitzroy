@@ -36,6 +36,8 @@ actor \nodoc\ Main is pt.TestList
   fun tag tests(test: pt.PonyTest) =>
     f.Main.make().tests(test)
     _short_frames(test)
+    _alerts(test)
+    _totals(test)
     _keyed(test)
     _WordTests(test)
     _LaunchUsage.tests(test)
@@ -121,7 +123,9 @@ actor \nodoc\ Main is pt.TestList
       "usage: word_count SINK_PORT " +
         "[listen|connect PORT | checkpoint DIR EVERY_FRAMES " +
         "STREAM_ID [listen|connect PORT]]\n"
-    let examples = ["passthrough"; "alphabet"; "short_frames"; "word_count"]
+    let examples =
+      [ "passthrough"; "alphabet"; "short_frames"; "word_count"
+        "alerts_stateless"; "alerts_stateful" ]
     for program in examples.values() do
       let usage: String val =
         if program == "word_count" then words
@@ -393,6 +397,111 @@ actor \nodoc\ Main is pt.TestList
     for (name', args) in bad.values() do
       let label: String = "ckpt-peer-" + name'
       test(_TestStartup.with_args("word_count", label, args, usage))
+    end
+
+  fun tag _alerts(test: pt.PonyTest) =>
+    let program = "alerts_stateless"
+    let header = "\x00\x00\x00\x08"
+    let zeros = "\x00\x00\x00\x00\x00"
+    let upper: String = header + String.from_array([0x40; 0x8f; 0x40]) + zeros
+    let lower: String = header + String.from_array([0xc0; 0x8f; 0x40]) + zeros
+    let zero: String = header + "\x00\x00\x00" + zeros
+    let deposit: String = header + String.from_array([0x40; 0x8f; 0x44]) + zeros
+    let debit: String = header + String.from_array([0xc0; 0x8f; 0x44]) + zeros
+    let line = "DepositAlert: 1000.5\n"
+    test(
+      _TestPassthrough(
+        "alerts/filter",
+        upper + deposit + lower + deposit + debit + zero,
+        line + line + "WithdrawalAlert: -1000.5\n",
+        6 where program = program))
+    test(
+      _TestPassthrough(
+        "alerts/quiet", lower + zero + upper, "", 3 where program = program))
+    let bad = "input / decode failed"
+    let positive: String = header + String.from_array([0x7f; 0xf0; 0]) + zeros
+    let negative: String = header + String.from_array([0xff; 0xf0; 0]) + zeros
+    for (label, frame) in
+      [ as (String, String): ("short", "\x00\x00\x00\x071234567")
+        ("long", "\x00\x00\x00\x09123456789")
+        ("nan", header + String.from_array([0x7f; 0xf8; 0x00]) + zeros)
+        ("positive-infinity", positive)
+        ("negative-infinity", negative) ].values()
+    do
+      test(
+        _TestPassthrough(
+          "alerts/" + label, frame, "", bad where program = program))
+    end
+
+  fun tag _totals(test: pt.PonyTest) =>
+    let program = "alerts_stateful"
+    let header = "\x00\x00\x00\x0a"
+    let high = "\x00\x00\x00\x00\x00\x00"
+    let a0: String = header + "a\x00"
+    let a1: String = header + "a\x01"
+    let z0: String = header + "z\x00"
+    let one: String = high + "\x00\x01"
+    let first: String = a0 + high + "\x01\x02"
+    let second: String = a1 + high + "\x00\x05"
+    let third: String = z0 + high + "\x00\x07"
+    test(
+      _TestPassthrough(
+        "totals/rekey",
+        first + second + third + a0 + one + a1 + high + "\x00\x00",
+        "a 0 258 258\na 1 5 263\nz 0 7 7\na 0 259 264\na 1 5 264\n",
+        5 where program = program))
+
+    let frames = recover trn String end
+    let lines = recover trn String end
+    for user in "abcdefghijklmnopqrstuvwxyz".values() do
+      frames.append(header)
+      frames.push(user)
+      frames.push(0)
+      frames.append(one)
+      frames.append(header)
+      frames.push(user)
+      frames.push(1)
+      frames.append(one)
+      lines.push(user)
+      lines.append(" 0 1 1\n")
+      lines.push(user)
+      lines.append(" 1 1 2\n")
+    end
+    test(
+      _TestPassthrough(
+        "totals/all-accounts",
+        consume frames,
+        consume lines,
+        52 where program = program))
+
+    let max = String.from_array([255; 255; 255; 255; 255; 255; 255; 255])
+    let line = "a 0 18446744073709551615 18446744073709551615\n"
+    test(
+      _TestPassthrough(
+        "totals/account-overflow",
+        a0 + max,
+        line,
+        "stage 1 / Account / computation failed",
+        (line.size(), a0 + one) where program = program))
+    test(
+      _TestPassthrough(
+        "totals/user-overflow",
+        a0 + max,
+        line,
+        "stage 2 / User / computation failed",
+        (line.size(), a1 + one) where program = program))
+
+    for (label, frame) in
+      [ as (String, String): ("short", "\x00\x00\x00\x09a" + one)
+        ("long", "\x00\x00\x00\x0ba\x00" + one + "\x00")
+        ("below", header + "\x60\x00" + one)
+        ("above", header + "{\x00" + one)
+        ("account", header + "a\x02" + one) ].values()
+    do
+      test(
+        _TestPassthrough(
+          "totals/" + label, frame, "", "input / decode failed"
+          where program = program))
     end
 
   fun tag _keyed(test: pt.PonyTest) =>

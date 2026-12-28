@@ -22,13 +22,15 @@ integration: build
 
 EXAMPLE := examples/passthrough
 SHORT := examples/short_frames
+ALERTS := examples/alerts_stateless
+TOTALS := examples/alerts_stateful
 ALPHABET := examples/alphabet
 WORDS := examples/word_count
 COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
-EXAMPLES := $(EXAMPLE) $(SHORT) $(ALPHABET) $(WORDS) $(COMMITTED) \
-            $(REPLAY_SENDER) $(RECEIVER)
+EXAMPLES := $(EXAMPLE) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
+            $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
@@ -48,6 +50,12 @@ $(BUILD_DIR)/passthrough: $(EXAMPLE_SOURCES) $(LIB)
 
 $(BUILD_DIR)/short_frames: $(SHORT) $(wildcard $(SHORT)/*.pony) $(LIB)
 	$(PONYC) $(SHORT)
+
+$(BUILD_DIR)/alerts_stateless: $(ALERTS) $(wildcard $(ALERTS)/*.pony) $(LIB)
+	$(PONYC) $(ALERTS)
+
+$(BUILD_DIR)/alerts_stateful: $(TOTALS) $(wildcard $(TOTALS)/*.pony) $(LIB)
+	$(PONYC) $(TOTALS)
 
 $(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
 	$(PONYC) $(ALPHABET)
@@ -78,9 +86,14 @@ typecheck: $(BUILD_DIR)/typed
 	@sed -n '/^Error:$$/{n;s/^.*negative\.pony:[0-9]*:[0-9]*: //p;n;p;}' $(TYPE_ERRORS) \
 	  | diff -u tests/negative/expected.txt - || { cat $(TYPE_ERRORS); exit 1; }
 
+# Run the linter in groups to limit peak memory use.
+PONY_LINT := corral run -- sh -c \
+  'PONYPATH="$$PWD$${PONYPATH:+:$$PONYPATH}" exec pony-lint --ponymaxthreads=2 "$$@"' sh
+
 lint:
-	corral run -- sh -c 'PONYPATH="$$PWD$${PONYPATH:+:$$PONYPATH}" exec pony-lint "$$@"' \
-	  sh fitzroy $(wildcard tests/*.pony) tests/typed tests/fixture $(EXAMPLES)
+	$(PONY_LINT) fitzroy
+	$(PONY_LINT) $(wildcard tests/*.pony) tests/typed tests/fixture
+	$(PONY_LINT) $(EXAMPLES)
 
 clean:
 	rm -f $(BUILD_DIR)/typed $(TYPE_ERRORS) $(BUILD_DIR)/tests \
