@@ -73,7 +73,7 @@ class _PairTurns[C: Any val, M: Any val] is (_Peer[M] & _Sender)
     end
 
   fun ref reject(reason: String) =>
-    if not _can_offer() then
+    if not can_reject() then
       fail("peer / unexpected rejection")
       return
     end
@@ -84,12 +84,16 @@ class _PairTurns[C: Any val, M: Any val] is (_Peer[M] & _Sender)
     else fail("peer / invalid rejection")
     end
 
-  fun _can_offer(): Bool =>
+  // An early rejection can cancel receiver work before the socket closes.
+  fun rejection(): (String | None) =>
+    if not _inside then _rejection end
+
+  fun can_reject(): Bool =>
     (_event is None) and
       ((_phase is _PairLocal) or (_phase is _PairHeartbeat))
 
   fun ref _offer(chunks: Array[ByteSeq] val, next: _PairWrite) =>
-    if (not _can_offer()) or (chunks.size() == 0) then
+    if (not can_reject()) or (chunks.size() == 0) then
       fail("peer / unexpected write")
       return
     end

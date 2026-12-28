@@ -4,8 +4,12 @@ use pt = "pony_test"
 class \nodoc\ _TestReplayTarget is _OutputTarget
   embed commands: Array[_WorkerAction] = Array[_WorkerAction]
   var cancelled: USize = 0
+  let _id: Any tag
 
-  fun identity(): Any tag => this
+  new create() => _id = this
+  new keyed(id: Any tag) => _id = id
+
+  fun identity(): Any tag => _id
   fun ref record(r: _WorkerRecord) => commands.push(r)
   fun ref prepare(p: _WorkerPrepare) => commands.push(p)
   fun ref commit(c: _WorkerCommit) => commands.push(c)
