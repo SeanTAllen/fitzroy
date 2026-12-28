@@ -142,7 +142,7 @@ class \nodoc\ _TestPairInput
     h.assert_eq[USize](1, port.results.size())
     let err = port.results(0)? as String
     f.owner.settled(h, err)
-    h.assert_eq[String](err, f.result()?.failure as String)
+    h.assert_eq[String](err, f.result()? as String)
 
   fun ref finish(f: _TestOrigin) ? =>
     h.assert_eq[USize](0, port.results.size())

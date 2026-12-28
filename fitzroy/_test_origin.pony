@@ -213,21 +213,21 @@ class \nodoc\ _TestOrigin
     s.close_now = false
     receive()?
     send()?
-    h.assert_true(d.result()?.failure is None)
+    h.assert_eq[U64](s.current()?.position, d.result()? as U64)
     h.assert_eq[USize](0, s.closes)
     held()
     owner.sent_id(s.id)
     h.assert_eq[USize](1, s.closes)
     held()
     owner.closed()
-    h.assert_true(result()?.failure is None)
+    h.assert_eq[U64](s.current()?.position, result()? as U64)
     h.assert_eq[USize](0, s.cancelled)
 
   fun ref held() =>
     h.assert_eq[USize](0, s.results.size())
     h.assert_true(roots.c.open() is _StoreLocked)
 
-  fun ref result(): _ReplayResult ? =>
+  fun ref result(): _PairResult ? =>
     h.assert_eq[USize](1, s.results.size())
     (roots.c.run()? as _VerifiedPairStore).dispose()
     s.results(0)?

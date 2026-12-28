@@ -11,7 +11,7 @@ class _PairListenerOwner
   var _target: (_OutputTarget | None) = None
   var _task: (_ListenerTask | None) = None
   var _failure: (String | None) = None
-  var _confirmed: Bool = false
+  var _confirmed: (U64 | None) = None
   var _peer_done: Bool = false
   var _finished: Bool = false
 
@@ -84,7 +84,7 @@ class _PairListenerOwner
         if _failure is None then _incoming(event) end
       | _PairClosed =>
         _peer_done = true
-        if not _confirmed then _stop("peer / missing confirmation") end
+        if _confirmed is None then _stop("peer / missing confirmation") end
       | let err: String =>
         _peer_done = true
         _stop(err)
@@ -124,7 +124,7 @@ class _PairListenerOwner
     | (let worker: _PairListener, let confirm: _CoordConfirm) =>
       match \exhaustive\ worker.confirm(confirm)
       | _StepDone =>
-        _confirmed = true
+        _confirmed = confirm.count
         turns.finish()
       | let err: String => _fail(err)
       end
@@ -258,4 +258,4 @@ class _PairListenerOwner
       | let r: _ReconcilingListener => r.dispose()
       | let worker: _PairListener => worker.dispose()
       end
-    _host.finished(_ReplayResult(_failure, cleanup))
+    _host.finished(_PairOutcome(_confirmed, _failure, cleanup))

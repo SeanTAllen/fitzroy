@@ -1,3 +1,4 @@
+use time = "time"
 use pt = "pony_test"
 
 class \nodoc\ iso _TestDestinationStop is pt.UnitTest
@@ -47,7 +48,7 @@ class \nodoc\ iso _TestDestinationStop is pt.UnitTest
     f.owner.closed()
     f.owner.settled(h, "late")
     h.assert_eq[USize](1, s.target.cancelled)
-    h.assert_eq[String]("peer stopped", f.result()?.failure as String)
+    h.assert_eq[String]("peer stopped", f.result()? as String)
 
   fun _abort(h: pt.TestHelper) ? =>
     let f = _TestDestination(h where fault = "close")?
@@ -67,7 +68,7 @@ class \nodoc\ iso _TestDestinationStop is pt.UnitTest
       f.owner.settled(h, _OutputCancelled)
       h.assert_eq[String](
         "peer lost / checkpoint / storage / close pending failed",
-        f.result()?.failure as String)
+        f.result()? as String)
     else error
     then f.dispose()
     end
@@ -81,8 +82,7 @@ class \nodoc\ iso _TestDestinationStop is pt.UnitTest
       f.owner.closed()
       f.owner.advance(task)
       h.assert_true(f.s.decision is None)
-      h.assert_eq[String](
-        "peer / connection lost", f.result()?.failure as String)
+      h.assert_eq[String]("peer / connection lost", f.result()? as String)
     else error
     then f.dispose()
     end
@@ -103,7 +103,8 @@ class \nodoc\ iso _TestDestinationGates is pt.UnitTest
       then f.dispose()
       end
     end
-    for mode in ["settled"; "count"; "early"; "eof"; "inline"].values() do
+    let modes = ["settled"; "count"; "early"; "eof"; "inline"; "late"]
+    for mode in modes.values() do
       let f = _TestDestination(h)?
       try _drain(f, mode)?
       else
@@ -124,7 +125,7 @@ class \nodoc\ iso _TestDestinationGates is pt.UnitTest
       h.assert_eq[USize](1, s.aborts)
       h.assert_eq[USize](0, s.sent.size())
       h.assert_eq[String](
-        "peer / unexpected listener message", f.result()?.failure as String)
+        "peer / unexpected listener message", f.result()? as String)
       return
     end
     f.negotiate(false, mode == "auth")?
@@ -151,7 +152,7 @@ class \nodoc\ iso _TestDestinationGates is pt.UnitTest
     end
     h.assert_eq[USize](1, s.closes)
     f.owner.closed()
-    h.assert_eq[String](reject.reason, f.result()?.failure as String)
+    h.assert_eq[String](reject.reason, f.result()? as String)
 
   fun _drain(f: _TestDestination, mode: String) ? =>
     let h = f.h
@@ -163,24 +164,33 @@ class \nodoc\ iso _TestDestinationGates is pt.UnitTest
       s.reply()? as _CoordReject
       h.assert_eq[USize](0, s.sent.size())
       h.assert_eq[USize](0, s.target.cancelled)
-      h.assert_eq[String]("receiver lost", f.result()?.failure as String)
+      h.assert_eq[String]("receiver lost", f.result()? as String)
       return
     end
     if mode == "early" then s.mode = "delay" end
     f.owner.settled(h, _OutputFinished)
     s.reply()? as _CoordDrained
+    if mode == "late" then s.close_now = false end
     if mode != "eof" then
       f.feed(_CoordConfirm(8, 0, if mode == "count" then 1 else 0 end))?
     end
+    if mode == "late" then
+      f.held()
+      f.owner.expired(f.owner.turns.link.wait.current as time.Timer tag, true)
+    end
     f.owner.closed()
     f.owner.sent_id(s.id)
-    let failure = f.result()?.failure
+    let result = f.result()?
     match mode
-    | "inline" => h.assert_true(failure is None)
+    | "inline" => h.assert_eq[U64](0, result as U64)
+    | "late" =>
+      h.assert_eq[String]("peer / close deadline exceeded", result as String)
+      h.assert_eq[USize](1, s.closes)
+      h.assert_eq[USize](1, s.aborts)
     | "count" =>
       h.assert_eq[String](
-        "peer / unexpected listener confirm", failure as String)
+        "peer / unexpected listener confirm", result as String)
       h.assert_eq[USize](1, s.aborts)
       h.assert_eq[USize](0, s.sent.size())
-    else h.assert_eq[String]("peer / connection lost", failure as String)
+    else h.assert_eq[String]("peer / connection lost", result as String)
     end

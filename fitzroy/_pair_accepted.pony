@@ -86,6 +86,6 @@ class _AcceptedHost is _PairListenerHost
     else "output / invalid session"
     end
 
-  fun ref finished(result: _ReplayResult) =>
+  fun ref finished(result: _PairResult) =>
     done = true
     parent.finished(_child, result)

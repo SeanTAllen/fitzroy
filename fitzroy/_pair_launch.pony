@@ -93,10 +93,10 @@ actor _PairLaunch is (net.TCPListenerActor & _PairLaunchHost)
   be ready(child: _PairDial) =>
     if _state.live(child) then _observer.sender_ready() end
 
-  be finished(child: net.TCPConnectionActor, result: _ReplayResult) =>
+  be finished(child: net.TCPConnectionActor, result: _PairResult) =>
     _state.settled(this, child, result)
 
-  fun ref report(result: _ReplayResult) =>
+  fun ref report(result: _PairResult) =>
     _observer.worker_finished(_role, result)
 
   be expired(timer: time.Timer tag, fired: Bool) =>

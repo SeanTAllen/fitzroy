@@ -105,6 +105,6 @@ class _DialHost is _PairConnectorHost
         _dial, _spec.stream_id, _spec.every_frames, turn, _bind)
     _SourceTarget(source, turn)
 
-  fun ref finished(result: _ReplayResult) =>
+  fun ref finished(result: _PairResult) =>
     done = true
     parent.finished(_dial, result)

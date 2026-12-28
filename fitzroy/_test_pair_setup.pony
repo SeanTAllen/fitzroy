@@ -90,7 +90,7 @@ actor \nodoc\ _SetupProbe is (net.TCPListenerActor & _PairObserver)
   be sender_listening(port: U16) => _h.complete(false)
   be sender_ready() => _h.complete(false)
 
-  be worker_finished(role: _CoordRole, result: _ReplayResult) =>
+  be worker_finished(role: _CoordRole, result: _PairResult) =>
     _h.assert_true(role is _spec.role)
     _h.assert_eq[Bool](_mode == "waiting", _announced)
     let reason =
@@ -100,7 +100,7 @@ actor \nodoc\ _SetupProbe is (net.TCPListenerActor & _PairObserver)
       else "peer / listen failed"
       end
     try
-      _h.assert_eq[String](reason, result.failure as String)
+      _h.assert_eq[String](reason, result as String)
       let op =
         _PairStorage.open(_dir, _spec, _TestWorkerFixture.id()) as _OpeningPair
       _h.assert_true(op.dispose() is None)

@@ -89,7 +89,7 @@ class \nodoc\ iso _PairedPublication
     let expected: String =
       match role
       | 0 => line + "confirmed\n"
-      | 1 | 2 => line + ready + "finished\n"
+      | 1 | 2 => line + ready + "records 7\n"
       | 3 => _sender(round)
       | 4 => _snapshot(round)
       else error

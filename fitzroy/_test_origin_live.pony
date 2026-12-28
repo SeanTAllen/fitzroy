@@ -61,8 +61,7 @@ class \nodoc\ iso _TestOriginRestart is pt.UnitTest
         f.owner.closed()
         f.owner.settled(h, "cancelled")
         h.assert_eq[USize](0, f.s.commits)
-        h.assert_eq[String](
-          "peer / connection lost", f.result()?.failure as String)
+        h.assert_eq[String]("peer / connection lost", f.result()? as String)
       else error
       then f.dispose()
       end

@@ -18,6 +18,14 @@ class \nodoc\ iso _TestPairStartup is pt.UnitTest
     _output(h)?
     _inventory(h)?
     _before_start(h)?
+    h.assert_eq[String]("cleanup", _PairOutcome(7, None, "cleanup") as String)
+    h.assert_eq[String](
+      "peer / missing confirmation", _PairOutcome(None, None, None) as String)
+    h.assert_eq[String](
+      "cancelled", _PairOutcome(0, "cancelled", "cancelled") as String)
+    let lost = _PairOutcome(None, "peer / cancelled", "peer / connection lost")
+    h.assert_eq[String](
+      "peer / cancelled / peer / connection lost", lost as String)
 
   fun _inventory(h: pt.TestHelper) ? =>
     let history = _TestReconciliationFixture(h, "replace")?
@@ -68,7 +76,7 @@ class \nodoc\ iso _TestPairStartup is pt.UnitTest
     h.assert_eq[USize](0, right.sent.size())
     for results in [left.results; right.results].values() do
       h.assert_eq[USize](1, results.size())
-      h.assert_eq[String]("peer / cancelled", results(0)?.failure as String)
+      h.assert_eq[String]("peer / cancelled", results(0)? as String)
     end
     roots.c.released(h)?
     roots.l.released(h)?
@@ -157,8 +165,7 @@ class \nodoc\ iso _TestPairStartup is pt.UnitTest
       f.held()
       f.s.reply()? as _CoordReject
       f.owner.sent_id(f.s.id)
-      h.assert_eq[String](
-        "output / invalid session", f.result()?.failure as String)
+      h.assert_eq[String]("output / invalid session", f.result()? as String)
     else error
     then f.dispose()
     end
@@ -169,7 +176,7 @@ class \nodoc\ _TestBoot is _PairLaunchHost
   embed state: _PairStartup
   embed _setup: _Startup = _Startup(_WatchStub)
   embed alarms: Array[time.Timer tag] = Array[time.Timer tag]
-  embed results: Array[_ReplayResult] = Array[_ReplayResult]
+  embed results: Array[_PairResult] = Array[_PairResult]
   let child: _TestAccepted = _TestAccepted
   var _store: (_VerifiedPairStore | None) = None
   var _queued: Bool = false
@@ -231,7 +238,7 @@ class \nodoc\ _TestBoot is _PairLaunchHost
     _h.assert_true(target is child)
     cancels = cancels + 1
 
-  fun ref report(value: _ReplayResult) => results.push(value)
+  fun ref report(value: _PairResult) => results.push(value)
 
   fun ref reject() ? =>
     try state.accept(this, 19)? else return end
@@ -244,7 +251,7 @@ class \nodoc\ _TestBoot is _PairLaunchHost
 
   fun ref result(reason: String) ? =>
     _h.assert_eq[USize](1, results.size())
-    _h.assert_eq[String](reason, results(0)?.failure as String)
+    _h.assert_eq[String](reason, results(0)? as String)
 
   fun ref finish(started: Bool) ? =>
     let listener = _disk.spec.role is _CoordListenerRole
@@ -256,16 +263,21 @@ class \nodoc\ _TestBoot is _PairLaunchHost
     end
     if listener then state.expired(this, alarms(1)?, true) end
     _h.assert_eq[USize](if timed then 1 else 0 end, cancels)
-    stop()
+    state.stop(this, "peer / cancelled")
     stop()
     state.started(this, child)
     _h.assert_false(state.live(child))
     _h.assert_eq[USize](1, cancels)
-    let done = _ReplayResult(None, None)
+    let detail =
+      "peer / cancelled / checkpoint / storage / close pending failed"
+    let done: _PairResult = if started then U64(9) else detail end
     state.settled(this, _TestAccepted, done)
     _h.assert_eq[USize](0, results.size())
     _h.assert_true(_disk.open() is _StoreLocked)
     (_store as _VerifiedPairStore).dispose()
     state.settled(this, child, done)
     state.settled(this, child, done)
-    result(if timed then "setup / deadline exceeded" else "cancelled" end)?
+    if started then result("peer / cancelled")?
+    elseif timed then result("setup / deadline exceeded / " + detail)?
+    else result(detail)?
+    end

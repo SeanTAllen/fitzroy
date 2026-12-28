@@ -2,7 +2,7 @@ interface _PairConnectorHost
   fun ref socket(): _ReceiverSocket
   fun ref open(turn: _InputTurn): _InputTarget
   fun ref schedule(task: _ConnectorTask)
-  fun ref finished(result: _ReplayResult)
+  fun ref finished(result: _PairResult)
 
 type _ConnectorResource is
   ( _VerifiedPairStore
