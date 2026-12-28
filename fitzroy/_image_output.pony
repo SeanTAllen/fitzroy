@@ -54,6 +54,28 @@ class _ImageWriter
     else _cursor.failure()
     end
 
+  fun ref _header_committed(
+    description: String,
+    position: U64,
+    session: U64,
+    receipt: _LedgerReceipt)
+    : (_ImageError | None)
+  =>
+    try
+      _cursor.header(description)?
+      _cursor.start(position)
+      _writer.write(_CommittedImage.magic())
+      _writer.u32_be(description.size().u32())
+      _writer.write(description)
+      _writer.u64_be(position)
+      _writer.u64_be(receipt.cp_id)
+      _writer.u64_be(session)
+      _writer.write(receipt.binding.lineage)
+      _ReceiptBytes.write(_writer, receipt)
+      _write(_writer.done())?
+    else _cursor.failure()
+    end
+
   fun ref section(count: U64): (_ImageError | None) =>
     try
       _cursor.expect_section()?

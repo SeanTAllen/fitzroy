@@ -256,7 +256,7 @@ class _PreparedSnapshot
   fun ref _finish_start(
     ready: _PreparedReady,
     opened: (_ImageWriter | _ImageError),
-    auto_unpause: Bool)
+    policy: _SnapshotPause)
     : (_Snapshot | String)
   =>
     match \exhaustive\ opened
@@ -266,7 +266,7 @@ class _PreparedSnapshot
         _SnapshotWorking(ready.driver, ready.pause, ready.stages, writer),
         ready.max_entries,
         ready.max_bytes,
-        auto_unpause)
+        policy)
     | let problem: _ImageError =>
       if ready.owns_pause then ready.driver.unpause(ready.pause) end
       _CheckpointError.image("checkpoint / write", problem)
@@ -288,7 +288,7 @@ class _PreparedSnapshot
     end
     let opened =
       _Image.writer(output, ready.description, ready.limits, ready.position)
-    _finish_start(ready, opened, auto_unpause)
+    _finish_start(ready, opened, _PausePolicy(auto_unpause))
 
   fun ref _start_v2(
     output: _ImageOutput,
@@ -313,7 +313,7 @@ class _PreparedSnapshot
     let meta = _ImageMeta(cp_id, ready.position, commit_epoch, peer_digest)
     let opened =
       _Image.writer_v2(output, ready.description, ready.limits, meta, role)
-    _finish_start(ready, opened, auto_unpause)
+    _finish_start(ready, opened, _PausePolicy(auto_unpause))
 
 class _SnapshotWorking
   let driver: _Driver
@@ -622,11 +622,23 @@ primitive _Checkpoint
       max_entries,
       max_bytes)
 
+// Storage can hold the pause after a successful write. A caller
+// that owns the pause keeps it even on failure or cancellation.
+primitive _ReleasePause
+primitive _HoldOnSuccess
+primitive _CallerPause
+
+type _SnapshotPause is (_ReleasePause | _HoldOnSuccess | _CallerPause)
+
+primitive _PausePolicy
+  fun apply(auto_unpause: Bool): _SnapshotPause =>
+    if auto_unpause then _ReleasePause else _HoldOnSuccess end
+
 class _Snapshot
   let _position: U64
   let _max_entries: USize
   let _max_bytes: USize
-  let _auto_unpause: Bool
+  let _policy: _SnapshotPause
   var _digest: (_Bytes | None) = None
   var _state: _SnapshotState
 
@@ -635,13 +647,13 @@ class _Snapshot
     working: _SnapshotWorking,
     max_entries: USize,
     max_bytes: USize,
-    auto_unpause: Bool = true)
+    policy: _SnapshotPause)
   =>
     _position = position'
     _state = working
     _max_entries = max_entries
     _max_bytes = max_bytes
-    _auto_unpause = auto_unpause
+    _policy = policy
 
   fun position(): U64 => _position
   fun digest(): (_Bytes | None) => _digest
@@ -751,19 +763,19 @@ class _Snapshot
     | let problem: _ImageError =>
       return _fail(work, _CheckpointError.image("checkpoint / write", problem))
     end
-    if _auto_unpause then
+    if _policy is _ReleasePause then
       if not work.driver.unpause(work.pause) then
         return _fail(work, "checkpoint / write / driver not paused")
       end
-      _digest = work.writer.digest()
-      _state = _SnapshotDone
-    else
-      if not work.driver.is_paused(work.pause) then
-        return _fail(work, "checkpoint / write / driver not paused")
-      end
-      _digest = work.writer.digest()
-      _state = _SnapshotFinishedPaused(work.driver, work.pause)
+    elseif not work.driver.is_paused(work.pause) then
+      return _fail(work, "checkpoint / write / driver not paused")
     end
+    _digest = work.writer.digest()
+    _state =
+      if _policy is _HoldOnSuccess then
+        _SnapshotFinishedPaused(work.driver, work.pause)
+      else _SnapshotDone
+      end
     _StepDone
 
   fun _check_finished_paused(): (String | None) =>
@@ -818,7 +830,7 @@ class _Snapshot
     | let work: _SnapshotWorking =>
       _digest = None
       _state = _SnapshotAborted
-      work.driver.unpause(work.pause)
+      if _policy isnt _CallerPause then work.driver.unpause(work.pause) end
     | let paused: _SnapshotFinishedPaused =>
       _digest = None
       _state = _SnapshotAborted
@@ -829,7 +841,7 @@ class _Snapshot
   fun ref _fail(work: _SnapshotWorking, reason: String): String =>
     _digest = None
     _state = _SnapshotFailed(reason)
-    work.driver.unpause(work.pause)
+    if _policy isnt _CallerPause then work.driver.unpause(work.pause) end
     reason
 
 // Streaming restore calls StateCodec.decode on unverified bytes before

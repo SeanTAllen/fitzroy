@@ -1,3 +1,4 @@
+use buffered = "buffered"
 use crypto = "crypto"
 use files = "files"
 
@@ -65,6 +66,39 @@ class _ImageReader
       end
       _meta = parsed
       _cursor.start(pos)
+    else _cursor.failure()
+    end
+
+  // Keep the receipt provisional until the same reader verifies EOF.
+  fun ref _header_committed(spec: _CommittedSpec, saved: _WorkerEpoch)
+    : (_LedgerReceipt | _ImageError)
+  =>
+    try
+      _read_prefix(_CommittedImage.magic(), spec.description)?
+      let pos = _count()?
+      let cp_id = _count()?
+      let epoch = _count()?
+      let lineage = _take(16)?
+      if (epoch == 0) or (epoch > saved.epoch) or
+        (not _DigestBytes.equal(lineage, saved.lineage))
+      then
+        _cursor.reject(_ImageInvalid)?
+      end
+      let r: buffered.Reader = buffered.Reader
+      r.append(_take(_ReceiptBytes.size())?)
+      let receipt =
+        try _ReceiptBytes.read(r, spec.binding(lineage)?)?
+        else
+          _cursor.reject(_ImageInvalid)?
+          error
+        end
+      if (not receipt.valid()) or (receipt.position != pos) or
+        (receipt.cp_id != cp_id) or (receipt.epoch != epoch)
+      then
+        _cursor.reject(_ImageInvalid)?
+      end
+      _cursor.start(pos)
+      receipt
     else _cursor.failure()
     end
 
