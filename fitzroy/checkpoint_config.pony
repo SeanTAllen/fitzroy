@@ -50,8 +50,12 @@ class val CheckpointConfig
   For a raw TCP sink, Fitzroy rejects a directory with files reserved
   for the receiver (receiver, receiver.init, receiver.lock, receiver.tmp)
   or committed output (output.init, output.lock, output.tmp, output.epoch,
-  output.current, output.pending). A committed sink uses the output
-  files. Provision its directory with Fitzroy.init_committed_application.
+  output.current, output.pending). It also rejects files reserved for a
+  pair of workers with committed output (pair.connector.init,
+  pair.listener.init, pair.lock, pair.tmp, pair.epoch).
+  A single worker with a committed sink uses the prefix "output."
+  for its files.
+  Provision its directory with Fitzroy.init_committed_application.
   Keep receiver, raw checkpoint and committed worker directories separate.
 
   Fitzroy saves a checkpoint after every every_frames completed input frames.

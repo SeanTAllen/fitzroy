@@ -45,10 +45,11 @@ primitive \nodoc\ _TestWorkerFixture
     mask: USize = 10,
     temp: _Bytes = "torn".array(),
     current: _Bytes = [],
-    pending: _Bytes = [])
+    pending: _Bytes = [],
+    names: Array[String] val = _TestWorkerFixture._names())
     ?
   =>
-    for (i, name) in _names().pairs() do
+    for (i, name) in names.pairs() do
       if (mask and (USize(1) << i)) != 0 then
         let contents: _Bytes =
           match i
@@ -84,11 +85,12 @@ primitive \nodoc\ _TestWorkerFixture
     mask: USize = 10,
     temp: _Bytes = "torn".array(),
     current: _Bytes = [],
-    pending: _Bytes = [])
+    pending: _Bytes = [],
+    names: Array[String] val = _TestWorkerFixture._names())
     ?
   =>
     var count: USize = 0
-    for (i, name) in _names().pairs() do
+    for (i, name) in names.pairs() do
       let path = file(d, name)?
       if (mask and (USize(1) << i)) == 0 then
         if path.exists() then error end

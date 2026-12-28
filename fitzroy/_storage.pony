@@ -505,7 +505,9 @@ primitive _FileLocks
   fun worker(dir: files.Directory box, fd: _OwnedFD box)
     : (_OwnedFD | _StoreLocked | String)
   =>
-    for markers in [_LedgerNames.markers(); _OutputNames.markers()].values() do
+    for markers in
+      [_LedgerNames.markers(); _OutputNames.markers(); _PairMarkers()].values()
+    do
       match _check(dir, markers)
       | let err: String => return err
       end

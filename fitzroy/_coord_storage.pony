@@ -45,8 +45,11 @@ primitive _EpochFile
     if not record.valid_self(record.role) then
       return "checkpoint / storage / invalid epoch record"
     end
+    _encode(record, magic())
+
+  fun _encode(record: _EpochRecord, prefix: String): (_Bytes | String) =>
     let w: buffered.Writer = buffered.Writer
-    w.write(magic())
+    w.write(prefix)
     w.u8(_CoordRoleByte(record.role))
     w.write(record.cluster_id)
     w.u64_be(record.epoch)
@@ -79,10 +82,22 @@ primitive _EpochFile
     expected_digest: _Bytes)
     : (_EpochRecord | String)
   =>
+    match \exhaustive\ _parse(bytes, magic())
+    | let err: String => err
+    | let rec: _EpochRecord =>
+      if not rec.valid_for(expected_role, expected_digest) then
+        return "checkpoint / storage / incompatible epoch file"
+      end
+      rec
+    end
+
+  // Raw coordinated records require a positive epoch. For a newly provisioned
+  // pair with committed output, epoch and min_peer_epoch are both zero.
+  fun _parse(bytes: _Bytes, prefix: String): (_EpochRecord | String) =>
     if bytes.size() != size() then
       return "checkpoint / storage / invalid epoch file"
     end
-    if String.from_array(bytes.trim(0, 5)) != magic() then
+    if String.from_array(bytes.trim(0, 5)) != prefix then
       return "checkpoint / storage / invalid epoch file"
     end
     let sum =
@@ -106,11 +121,7 @@ primitive _EpochFile
       let min_raw = bytes.read_u64(30)?
       let min_peer = ifdef littleendian then min_raw.bswap() else min_raw end
       let spec_digest = bytes.trim(38, 70)
-      let rec = _EpochRecord(role, cluster_id, epoch, min_peer, spec_digest)
-      if not rec.valid_for(expected_role, expected_digest) then
-        return "checkpoint / storage / incompatible epoch file"
-      end
-      rec
+      _EpochRecord(role, cluster_id, epoch, min_peer, spec_digest)
     else
       _Unreachable()
       "checkpoint / storage / invalid epoch file"

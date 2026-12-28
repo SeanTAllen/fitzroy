@@ -221,6 +221,7 @@ actor \nodoc\ _CrashSequence is _StepSink
         let phase =
           if _mode.at("worker-recover-") then "recover"
           elseif _mode.at("worker-publish-") then "publish"
+          elseif _mode.at("worker-pair-") then "pair"
           elseif _mode.at("worker-") then "worker"
           elseif _mode.at("receiver-writer-") then "writer"
           elseif _mode.at("receiver-live-") then "live"
@@ -287,6 +288,20 @@ actor \nodoc\ _CrashSequence is _StepSink
         _launch("repeat-recovery", "worker-recover-repeat")
       else
         _launch("verify", "worker-recover-check-" + point)
+      end
+    | "pair" | "pair-retry" =>
+      let prefix: String = _mode.substring(0, 14)
+      let cut =
+        if tag_name == "pair" then _mode.substring(14) else "remove" end
+      if not _ExpectExit.killed(_h, cut, status, out, err, overflow, "") then
+        _finish(false)
+        return
+      end
+      if not _witness(cut) then return end
+      if cut == "init-rename" then
+        _launch("pair-retry", prefix + "retry")
+      else
+        _launch("verify", prefix + "check-" + cut)
       end
     | "worker" | "repeat-init" | "repeat-reserve" =>
       let cut: String =

@@ -5,7 +5,33 @@ use @"fdopendir$INODE64"[Pointer[None]](fd: I32) if osx and x86 and lp64
 use @ponyint_unix_readdir[Pointer[U8] iso^](dir: Pointer[None] tag) if posix
 use @closedir[I32](dir: Pointer[None] tag) if posix
 
-type _StoreNames is (_LedgerNames | _OutputNames)
+type _StoreNames is (_LedgerNames | _OutputNames | _PairNames)
+
+class val _PairNames
+  let role: _CoordRole
+
+  new val create(role': _CoordRole) => role = role'
+
+  fun marker(): String =>
+    match \exhaustive\ role
+    | _CoordConnectorRole => "pair.connector.init"
+    | _CoordListenerRole => "pair.listener.init"
+    end
+
+  fun lock(): String => "pair.lock"
+  fun temp(): String => "pair.tmp"
+  fun manifest(): String => "pair.epoch"
+  fun temp_limit(): USize => epoch_size()
+  fun epoch_size(): USize => _EpochFile.size()
+  fun prefix(): String => "checkpoint / storage / "
+  fun sync_error(): String => "checkpoint / storage / file sync failed"
+  fun document(): String => "pair epoch"
+
+primitive _PairMarkers
+  fun apply(): Array[String] val =>
+    let c = _PairNames(_CoordConnectorRole)
+    let l = _PairNames(_CoordListenerRole)
+    [c.marker(); l.marker(); c.lock(); c.temp(); c.manifest()]
 
 primitive _OutputNames
   fun marker(): String => "output.init"
@@ -14,7 +40,8 @@ primitive _OutputNames
   fun manifest(): String => "output.epoch"
   fun current(): String => "output.current"
   fun pending(): String => "output.pending"
-  fun temp_limit(): USize => _WorkerEpochFile.size()
+  fun temp_limit(): USize => epoch_size()
+  fun epoch_size(): USize => _WorkerEpochFile.size()
   fun prefix(): String => "checkpoint / storage / "
   fun sync_error(): String => "checkpoint / storage / file sync failed"
   fun document(): String => "output epoch"
@@ -171,6 +198,7 @@ class _StoreInventory
 
 type _LedgerDirectory is _StoreDirectory[_LedgerNames]
 type _OutputDirectory is _StoreDirectory[_OutputNames]
+type _PairDirectory is _StoreDirectory[_PairNames]
 
 // Acquisition and disposal stay with one owner, including on a failed open.
 class _StoreDirectory[N: _StoreNames]
@@ -197,6 +225,9 @@ class _StoreDirectory[N: _StoreNames]
 
   fun _has_lock(): (Bool | String) =>
     if names is _LedgerNames then
+      match _foreign(_PairMarkers())
+      | let err: String => return err
+      end
       match _foreign(_OutputNames.markers())
       | let err: String => return err
       end
@@ -271,6 +302,7 @@ class _StoreDirectory[N: _StoreNames]
     if provision or (names is _OutputNames) then
       return _StoreInventory(names, provision)(dir, fd, io)
     end
+    if names isnt _LedgerNames then return _invalid() end
     match \exhaustive\ _StorageUtil.stat_at(dir, names.marker())
     | _StatMissing => None
     | _StatError => return names.prefix() + "stat failed"
@@ -309,7 +341,7 @@ class _StoreDirectory[N: _StoreNames]
       | let f: _OwnedFD => f
       end
     _lock = file
-    if names is _OutputNames then io.after("created-lock") end
+    if names isnt _LedgerNames then io.after("created-lock") end
     if io.fail("lock") then return _lock_error() end
     match \exhaustive\ _FileLocks.exclusive(file.fd())
     | _StoreLocked => _StoreLocked

@@ -139,35 +139,7 @@ primitive _CommittedStorage
   fun _read(d: _OutputDirectory, spec: _CommittedSpec)
     : (_WorkerEpoch | String)
   =>
-    let io = d.io
-    let name = _OutputNames.manifest()
-    if io.fail("open") then return _read_error() end
-    let fd =
-      match \exhaustive\ _StorageUtil.open_regular_readonly(d.dir, d.fd, name)
-      | let err: String => return err
-      | let file: _OwnedFD => file
-      end
-    let result = _read_bytes(_FileImageInput(fd, 1), io)
-    if (not fd.close_checked()) or io.fail("read-close") then
-      return "checkpoint / storage / output epoch close failed"
-    end
-    match \exhaustive\ result
+    match \exhaustive\ _ReadWorkerEpoch(d)
     | let data: _Bytes => _WorkerEpochFile.decode(spec, data)
     | let err: String => err
     end
-
-  fun _read_bytes(input: _ImageInput, io: _LedgerIO): (_Bytes | String) =>
-    if io.fail("read") then return _read_error() end
-    match \exhaustive\ _ExactRead(input, _WorkerEpochFile.size())
-    | _ImageInvalid => _WorkerEpochFile.invalid()
-    | _ImageIOError => _read_error()
-    | let data: _Bytes =>
-      if io.fail("eof") then return _read_error() end
-      match \exhaustive\ _ExactRead.eof(input)
-      | _ImageInvalid => _WorkerEpochFile.invalid()
-      | _ImageIOError => _read_error()
-      | None => data
-      end
-    end
-
-  fun _read_error(): String => "checkpoint / storage / output epoch read failed"

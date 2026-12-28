@@ -6,6 +6,10 @@ primitive \nodoc\ _TestWorkerHelper
     let spec = f.spec()?
     let dir = f.file(root, "data")?
     let store = _CommittedStorage
+    if mode.at("pair-") then
+      _TestPairHelper(env, root, dir, mode.substring(5))?
+      return
+    end
     if mode.at("publish-") then
       _PublishWorkerProcess(env, root, dir, mode.substring(8))?
       return

@@ -46,14 +46,15 @@ primitive \nodoc\ _WorkerLocks
     h: pt.TestHelper,
     d: files.FilePath,
     directory: Bool,
-    held: Bool)
+    held: Bool,
+    lock_name: String = "output.lock")
     ?
   =>
     let raw = _StorageUtil.open_dir_fd(d) as _OwnedFD
     let dir_lock = _FileLocks.exclusive(raw.fd())
     raw.dispose()
     _expect(h, dir_lock, directory)
-    let path = _TestWorkerFixture.file(d, "output.lock")?
+    let path = _TestWorkerFixture.file(d, lock_name)?
     let file = _OpenTestFD(path, true) as _OwnedFD
     let lock = _FileLocks.exclusive(file.fd())
     file.dispose()
