@@ -49,7 +49,8 @@ class val CheckpointConfig
   the process umask must permit owner read and write access.
   Fitzroy rejects a checkpoint directory that contains files reserved
   for the receiver (receiver, receiver.init, receiver.lock, receiver.tmp)
-  or committed output (output.init, output.lock, output.tmp, output.epoch).
+  or committed output (output.init, output.lock, output.tmp, output.epoch,
+  output.current, output.pending).
 
   Fitzroy saves a checkpoint after every every_frames completed input frames.
   On each checkpoint, Fitzroy serializes all keyed state and syncs both the

@@ -12,12 +12,15 @@ primitive _OutputNames
   fun lock(): String => "output.lock"
   fun temp(): String => "output.tmp"
   fun manifest(): String => "output.epoch"
+  fun current(): String => "output.current"
+  fun pending(): String => "output.pending"
   fun temp_limit(): USize => _WorkerEpochFile.size()
   fun prefix(): String => "checkpoint / storage / "
   fun sync_error(): String => "checkpoint / storage / file sync failed"
   fun document(): String => "output epoch"
 
-  fun markers(): Array[String] val => [marker(); lock(); temp(); manifest()]
+  fun markers(): Array[String] val =>
+    [marker(); lock(); temp(); manifest(); current(); pending()]
 
 primitive _LedgerNames
   fun temp_limit(): USize => _LedgerManifestFile.unbound_size()
@@ -49,6 +52,16 @@ type _ProvisionStage is
   | _FinishLedger
   | _ExistingLedger )
 
+class val _WorkerImages
+  let current: Bool
+  let pending: Bool
+
+  new val create(current': Bool, pending': Bool) =>
+    current = current'
+    pending = pending'
+
+type _StoreStage is (_ProvisionStage | _WorkerImages)
+
 // A partial listing must never authorize initialization or reservation.
 class _StoreInventory
   let names: _StoreNames
@@ -59,7 +72,7 @@ class _StoreInventory
     _provision = provision
 
   fun apply(dir: files.Directory box, fd: _OwnedFD box, io: _LedgerIO)
-    : (_ProvisionStage | String)
+    : (_StoreStage | String)
   =>
     ifdef posix then
       if io.fail("list") then return _error() end
@@ -89,13 +102,16 @@ class _StoreInventory
     end
 
   fun _scan(dir: files.Directory box, handle: Pointer[None], io: _LedgerIO)
-    : (_ProvisionStage | String)
+    : (_StoreStage | String)
   =>
     ifdef posix then
       var marker = false
       var lock = false
       var temp = false
       var manifest = false
+      var current = false
+      var pending = false
+      let worker = (names is _OutputNames) and (not _provision)
       repeat
         let failed = io.fail("entry")
         @pony_os_clear_errno()
@@ -114,6 +130,8 @@ class _StoreInventory
         | names.lock() if not lock => lock = true
         | names.temp() if not temp => temp = true
         | names.manifest() if not manifest => manifest = true
+        | _OutputNames.current() if worker and not current => current = true
+        | _OutputNames.pending() if worker and not pending => pending = true
         else return _invalid()
         end
         match _StorageUtil.stat_at(dir, name)
@@ -129,8 +147,13 @@ class _StoreInventory
         end
       until false end
       if not _provision then
-        if lock and manifest and (not marker) then return _ExistingLedger end
-        return _invalid()
+        // Recovery removes pending before it creates the epoch temp.
+        if (not worker) or marker or (not lock) or (not manifest) or
+          (temp and pending)
+        then
+          return _invalid()
+        end
+        return _WorkerImages(current, pending)
       end
       match (marker, lock, temp, manifest)
       | (false, false, false, false) => _StartLedger
@@ -214,7 +237,7 @@ class _StoreDirectory[N: _StoreNames]
     | let err: String => err
     end
 
-  fun ref _claim(provision: Bool): (_ProvisionStage | _StoreLocked | String) =>
+  fun ref _claim(provision: Bool): (_StoreStage | _StoreLocked | String) =>
     match \exhaustive\ _has_lock()
     | let err: String => return err
     | true =>
@@ -226,7 +249,7 @@ class _StoreDirectory[N: _StoreNames]
     end
     let stage =
       match \exhaustive\ _stage(provision)
-      | let s: _ProvisionStage => s
+      | let s: _StoreStage => s
       | let err: String => return err
       end
     if stage is _StartLedger then
@@ -244,7 +267,7 @@ class _StoreDirectory[N: _StoreNames]
     end
     stage
 
-  fun ref _stage(provision: Bool): (_ProvisionStage | String) =>
+  fun ref _stage(provision: Bool): (_StoreStage | String) =>
     if provision or (names is _OutputNames) then
       return _StoreInventory(names, provision)(dir, fd, io)
     end

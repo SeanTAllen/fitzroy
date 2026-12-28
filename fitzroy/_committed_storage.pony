@@ -1,17 +1,5 @@
 use files = "files"
 
-class _ReservedWorker
-  let binding: _LedgerBinding
-  let session: U64
-  let _dir: _OutputDirectory
-
-  new _create(dir: _OutputDirectory, binding': _LedgerBinding, session': U64) =>
-    _dir = dir
-    binding = binding'
-    session = session'
-
-  fun ref dispose() => _dir.dispose()
-
 primitive _CommittedStorage
   fun init(
     path: files.FilePath,
@@ -22,6 +10,9 @@ primitive _CommittedStorage
   =>
     match \exhaustive\ _StoreFiles.open(path, _OutputNames, true, ops)
     | let err: (_StoreLocked | String) => err
+    | (let d: _OutputDirectory, let _: _WorkerImages) =>
+      d.dispose()
+      "checkpoint / storage / incompatible directory"
     | (let d: _OutputDirectory, let stage: _ProvisionStage) =>
       let result = _provision(d, stage, spec, gen)
       d.dispose()
@@ -67,29 +58,40 @@ primitive _CommittedStorage
     end
     record.lineage
 
-  fun reserve(
+  fun open(
     path: files.FilePath,
     spec: _CommittedSpec,
     expected_lineage: _Bytes,
-    ops: (_LedgerOps | None) = None)
-    : (_ReservedWorker | _StoreLocked | String)
+    ops: (_LedgerOps | None) = None,
+    max_entries: USize = 64,
+    max_bytes: USize = 262_144)
+    : (_OpeningWorker | _StoreLocked | String)
   =>
+    if (max_entries == 0) or (max_bytes == 0) then
+      return "checkpoint / read / invalid budget"
+    end
     match \exhaustive\ _StoreFiles.open(path, _OutputNames, false, ops)
     | let err: (_StoreLocked | String) => err
-    | (let d: _OutputDirectory, _) =>
-      match \exhaustive\ _advance(d, spec, expected_lineage)
-      | let owner: _ReservedWorker => owner
-      | let err: String =>
-        d.dispose()
-        err
+    | (let d: _OutputDirectory, let _: _ProvisionStage) =>
+      d.dispose()
+      "checkpoint / storage / incompatible directory"
+    | (let d: _OutputDirectory, let images: _WorkerImages) =>
+      let result =
+        _begin(d, spec, expected_lineage, images, max_entries, max_bytes)
+      match result
+      | let _: String => d.dispose()
       end
+      result
     end
 
-  fun _advance(
+  fun _begin(
     d: _OutputDirectory,
     spec: _CommittedSpec,
-    expected: _Bytes)
-    : (_ReservedWorker | String)
+    expected: _Bytes,
+    images: _WorkerImages,
+    max_entries: USize,
+    max_bytes: USize)
+    : (_OpeningWorker | String)
   =>
     let saved =
       match \exhaustive\ _read(d, spec)
@@ -109,10 +111,18 @@ primitive _CommittedStorage
       try _WorkerEpoch(saved.lineage, saved.epoch +? 1)?
       else return "checkpoint / storage / output epoch exhausted"
       end
-    match _install(d, spec, next, "reserve-")
-    | let err: String => err
-    else _ReservedWorker._create(d, binding, next.epoch)
+    if (saved.epoch == 0) and (images.current or images.pending) then
+      return "checkpoint / storage / image before first session"
     end
+    let current =
+      if images.current then
+        match \exhaustive\
+          _ReadCurrent(d, spec, saved, max_entries, max_bytes)
+        | let err: String => return err
+        | let read: _WorkerImageRead => read
+        end
+      end
+    _OpeningWorker._create(d, spec, binding, next, images.pending, current)
 
   fun _install(
     d: _OutputDirectory,

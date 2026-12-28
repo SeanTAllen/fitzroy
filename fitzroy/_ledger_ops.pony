@@ -17,6 +17,13 @@ class _LedgerIO is _LockObserver
     | let test: _AttemptObserver => test.attempt_writer(fd)
     end
 
+  fun ref worker_input(fd: _OwnedFD): _ImageInput =>
+    let input = _FileImageInput(fd)
+    match _ops
+    | let observer: _RecoveryObserver => observer.worker_input(fd, input)
+    else input
+    end
+
   fun _name(point: String): String =>
     if _prefix.size() == 0 then point else _prefix + point end
 

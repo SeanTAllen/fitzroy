@@ -6,6 +6,10 @@ primitive \nodoc\ _TestWorkerHelper
     let spec = f.spec()?
     let dir = f.file(root, "data")?
     let store = _CommittedStorage
+    if mode.at("recover-") then
+      _RecoverWorkerProcess(env, root, dir, mode.substring(8))?
+      return
+    end
     if mode.at("check-") then
       let point: String = mode.substring(6)
       _remnants(dir, spec, point)?
@@ -13,11 +17,12 @@ primitive \nodoc\ _TestWorkerHelper
         if point.at("reserve-") then f.id()
         else store.init(dir, spec, _FixedClusterGen(f.other())) as _Bytes
         end
-      let w = store.reserve(dir, spec, id) as _ReservedWorker
+      let w = _TestReserve(dir, spec, id)? as _ReservedWorker
       w.dispose()
-      let lineage = w.binding.lineage
-      f.verify(dir, f.bytes(spec, lineage, w.session)?)?
-      env.out.print(String.from_array(lineage) + " " + w.session.string())
+      let lineage = w.decision.binding.lineage
+      f.verify(dir, f.bytes(spec, lineage, w.decision.session)?)?
+      env.out.print(
+        String.from_array(lineage) + " " + w.decision.session.string())
       return
     end
     if mode == "repeat-init" then
@@ -29,7 +34,7 @@ primitive \nodoc\ _TestWorkerHelper
       _kill(dir, spec, _KillLedger(root, "reserve-publish"))?
     elseif mode.at("reserve-") then
       store.init(dir, spec, f.gen()) as _Bytes
-      (store.reserve(dir, spec, f.id()) as _ReservedWorker).dispose()
+      (_TestReserve(dir, spec, f.id())? as _ReservedWorker).dispose()
       f.verify(dir, f.bytes(spec, f.id(), 1)?)?
       _kill(dir, spec, _KillLedger(root, mode))?
     else
@@ -39,7 +44,7 @@ primitive \nodoc\ _TestWorkerHelper
 
   fun _kill(d: files.FilePath, spec: _CommittedSpec, kill: _KillLedger) ? =>
     let id = _TestWorkerFixture.id()
-    (_CommittedStorage.reserve(d, spec, id, kill) as _ReservedWorker).dispose()
+    (_TestReserve(d, spec, id, kill)? as _ReservedWorker).dispose()
 
   fun _remnants(d: files.FilePath, spec: _CommittedSpec, point: String) ? =>
     let f = _TestWorkerFixture
@@ -60,3 +65,40 @@ primitive \nodoc\ _TestWorkerHelper
     | "reserve-twice" => f.verify(d, f.bytes(spec, f.id(), 3)?)?
     else error
     end
+
+primitive \nodoc\ _RecoverWorkerProcess
+  fun apply(env: Env, root: files.FilePath, dir: files.FilePath, point: String)
+    ?
+  =>
+    let x = _TestWorkerImage()?
+    if point.at("check-") then
+      let cut: String = point.substring(6)
+      let epoch: U64 =
+        if (cut == "rename") or (cut == "publish") then 8 else 7 end
+      let mask: USize =
+        if (cut == "step") or (cut == "close") then 58 else 26 end
+      x.verify(dir, epoch, mask)?
+      let opening = x.open(dir) as _OpeningWorker
+      (let worker, let steps) = x.finish(opening)?
+      if steps != 4 then error end
+      let output = x.resume(worker, epoch + 1)?
+      worker.dispose()
+      x.verify(dir, epoch + 1)?
+      env.out.print(output)
+      return
+    end
+    let hook: String =
+      if point == "repeat" then
+        x.verify(dir, 7)?
+        "recover-sync"
+      else
+        x.seed(dir)?
+        if (point == "rename") or (point == "publish") then
+          "reserve-" + point
+        else "recover-" + point
+        end
+      end
+    let work = x.open(dir, _KillLedger(root, hook)) as _OpeningWorker
+    (let unexpected, _) = x.finish(work)?
+    unexpected.dispose()
+    error

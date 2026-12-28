@@ -43,7 +43,7 @@ class \nodoc\ iso _TestWorkerInventory is pt.UnitTest
         match mask
         | 10 | 14 => f.reserved(h, later, spec, f.id(), epoch + 1)?
         else
-          f.reject(_CommittedStorage.reserve(later, spec, f.id()))?
+          f.reject(_TestReserve(later, spec, f.id())?)?
           f.check(h, later, data, mask)?
         end
         mask = mask + 1
@@ -61,7 +61,7 @@ class \nodoc\ iso _TestWorkerInventory is pt.UnitTest
         f.seed(d, data, mask, temp)?
         if n > 93 then
           _CommittedStorage.init(d, spec, f.gen()) as String
-          f.reject(_CommittedStorage.reserve(d, spec, f.id()))?
+          f.reject(_TestReserve(d, spec, f.id())?)?
           f.check(h, d, data, mask, temp)?
         elseif mask == 7 then
           h.assert_array_eq[U8](
@@ -85,13 +85,13 @@ class \nodoc\ iso _TestWorkerInventory is pt.UnitTest
       f.seed(d, data, mask)?
       h.assert_true(path.mkdir())
       _CommittedStorage.init(d, spec, f.gen()) as String
-      f.reject(_CommittedStorage.reserve(d, spec, f.id()))?
+      f.reject(_TestReserve(d, spec, f.id())?)?
       h.assert_true(files.FileInfo(path)?.directory)
       h.assert_true(path.remove())
       if (entry == "output.lock") or (entry == "output.init") then
         _CoordApp.write_raw(path, "x")?
         _CommittedStorage.init(d, spec, f.gen()) as String
-        f.reject(_CommittedStorage.reserve(d, spec, f.id()))?
+        f.reject(_TestReserve(d, spec, f.id())?)?
         h.assert_array_eq[U8]("x".array(), _ReadAllBytes(path)?)
       end
     end

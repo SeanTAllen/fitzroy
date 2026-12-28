@@ -70,7 +70,13 @@ primitive _LedgerStorage
   fun _open(path: files.FilePath, provision: Bool, ops: (_LedgerOps | None))
     : ((_LedgerDirectory, _ProvisionStage) | _StoreLocked | String)
   =>
-    _StoreFiles.open(path, _LedgerNames, provision, ops)
+    match \exhaustive\ _StoreFiles.open(path, _LedgerNames, provision, ops)
+    | let err: (_StoreLocked | String) => err
+    | (let d: _LedgerDirectory, let stage: _ProvisionStage) => (d, stage)
+    | (let d: _LedgerDirectory, let _: _WorkerImages) =>
+      d.dispose()
+      "receiver / storage / incompatible directory"
+    end
 
   fun _provision(
     d: _LedgerDirectory,

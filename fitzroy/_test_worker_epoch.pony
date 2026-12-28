@@ -80,7 +80,7 @@ class \nodoc\ iso _TestWorkerEpoch is pt.UnitTest
       let d = _SubDir(h, root, case_name + "-" + mask.string())?
       f.seed(d, data, mask)?
       if mask == 14 then
-        f.reject(_CommittedStorage.reserve(d, job, f.id()))?
+        f.reject(_TestReserve(d, job, f.id())?)?
       else _CommittedStorage.init(d, job, f.gen()) as String
       end
       f.check(h, d, data, mask)?

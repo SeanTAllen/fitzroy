@@ -18,10 +18,10 @@ class \nodoc\ iso _TestWorkerFaults is pt.UnitTest
         "remove"; "confirm" ],
       init.calls)
     let reserve = _LedgerTrace
-    (store.reserve(d, spec, f.id(), reserve) as _ReservedWorker).dispose()
+    (_TestReserve(d, spec, f.id(), reserve)? as _ReservedWorker).dispose()
     h.assert_array_eq[String](
-      [ "lock"; "unlock"; "reserve-create"; "reserve-write"; "reserve-sync"
-        "reserve-close"; "reserve-rename"; "reserve-publish" ],
+      [ "lock"; "unlock"; "recover-sync"; "reserve-create"; "reserve-write"
+        "reserve-sync"; "reserve-close"; "reserve-rename"; "reserve-publish" ],
       reserve.calls)
     let data = f.bytes(spec, f.id(), 0)?
     let ok = store._read_bytes(_ReadImage(data, 1), _LedgerIO(None))
@@ -112,21 +112,21 @@ class \nodoc\ iso _TestWorkerFaults is pt.UnitTest
     let end' = _LedgerTrace("entry", 3)
     h.assert_eq[String](
       "checkpoint / storage / directory read failed",
-      _CommittedStorage.reserve(extra, spec, f.id(), end') as String)
+      _TestReserve(extra, spec, f.id(), end')? as String)
     _stopped(h, end', "entry")?
     _WorkerLocks(h, extra, false, false)?
     f.check(h, extra, start, 14)?
     f.reserved(h, extra, spec, f.id(), 10)?
     for point in
       [ "lock"; "list"; "entry"; "list-close"; "unlock"; "open"; "read"; "eof"
-        "read-close"; "reserve-clean"; "reserve-create"; "reserve-write"
-        "reserve-flush"; "reserve-sync"; "reserve-close"; "reserve-rename"
-        "reserve-publish" ].values()
+        "read-close"; "recover-sync"; "reserve-clean"; "reserve-create"
+        "reserve-write"; "reserve-flush"; "reserve-sync"; "reserve-close"
+        "reserve-rename"; "reserve-publish" ].values()
     do
       let d = _SubDir(h, root, "fault-" + point)?
       f.seed(d, start, 14)?
       let ops = _LedgerTrace(point, if point == "entry" then 2 else 0 end)
-      f.reject(_CommittedStorage.reserve(d, spec, f.id(), ops))?
+      f.reject(_TestReserve(d, spec, f.id(), ops)?)?
       _stopped(h, ops, point)?
       _WorkerLocks(h, d, false, false)?
       match point

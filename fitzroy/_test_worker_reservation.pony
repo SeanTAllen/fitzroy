@@ -18,11 +18,11 @@ class \nodoc\ iso _TestWorkerReservation is pt.UnitTest
     let old = f.bytes(job, b, 0)?
     let ahead = f.bytes(job, a, 15)?
     _CoordApp.write_raw(f.file(second, "output.tmp")?, ahead)?
-    f.reject(store.reserve(second, job, a))?
-    f.reject(store.reserve(second, job, b.trim(0, 15)))?
+    f.reject(_TestReserve(second, job, a)?)?
+    f.reject(_TestReserve(second, job, b.trim(0, 15))?)?
     f.check(h, second, old, 14, ahead)?
     f.reserved(h, second, job, b, 1)?
-    f.reject(store.reserve(first, job, b))?
+    f.reject(_TestReserve(first, job, b)?)?
     f.check(h, first, f.bytes(job, a, 0)?)?
     let random = _SubDir(h, root, "default")?
     let id = store.init(random, job) as _Bytes
@@ -30,8 +30,8 @@ class \nodoc\ iso _TestWorkerReservation is pt.UnitTest
     let another = _SubDir(h, root, "another")?
     let other = store.init(another, job) as _Bytes
     h.assert_false(_DigestBytes.equal(id, other))
-    f.reject(store.reserve(random, job, other))?
-    f.reject(store.reserve(another, job, id))?
+    f.reject(_TestReserve(random, job, other)?)?
+    f.reject(_TestReserve(another, job, id)?)?
     f.reserved(h, random, job, id, 1)?
     f.reserved(h, another, job, other, 1)?
     _last(h, root, job, "rename")?
@@ -51,8 +51,7 @@ class \nodoc\ iso _TestWorkerReservation is pt.UnitTest
     let final' = f.bytes(spec, f.id(), max)?
     f.seed(d, initial)?
     let fail = _LedgerTrace("reserve-" + point)
-    let store = _CommittedStorage
-    f.reject(store.reserve(d, spec, f.id(), fail))?
+    f.reject(_TestReserve(d, spec, f.id(), fail)?)?
     h.assert_true(fail.hit)
     _WorkerLocks(h, d, false, false)?
     if point == "rename" then
@@ -64,6 +63,6 @@ class \nodoc\ iso _TestWorkerReservation is pt.UnitTest
     _CoordApp.write_raw(f.file(d, "output.tmp")?, "torn")?
     h.assert_eq[String](
       "checkpoint / storage / output epoch exhausted",
-      store.reserve(d, spec, f.id()) as String)
+      _TestReserve(d, spec, f.id())? as String)
     f.check(h, d, final', 14)?
     _WorkerLocks(h, d, false, false)?

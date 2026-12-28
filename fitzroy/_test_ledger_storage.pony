@@ -361,13 +361,25 @@ class \nodoc\ iso _TestLedgerIsolation is pt.UnitTest
       _LedgerStorage.init(missing, f.gen()) as String)
     for file in
       [ "receiver"; "receiver.lock"; "receiver.tmp"; "receiver.init"
-        "output.init"; "output.lock"; "output.tmp"; "output.epoch" ].values()
+        "output.init"; "output.lock"; "output.tmp"; "output.epoch"
+        "output.current"; "output.pending" ].values()
     do
       let d = _SubDir(h, root, file)?
       let lock = f.path(d, "lock")?
       let pending = f.path(d, "pending")?
       let epoch = f.path(d, "epoch.pending")?
       _CoordApp.write_raw(f.path(d, file)?, "receiver")?
+      if (file == "output.current") or (file == "output.pending") then
+        _AssertStorageOpenErr(h, d, err)
+        h.assert_eq[String](err, _CoordinatedStorage.open(d, spec) as String)
+        _LedgerStorage.init(d, f.gen()) as String
+        _CommittedStorage.init(d, _TestWorkerFixture.spec()?) as String
+        let dir = files.Directory(d)?
+        h.assert_eq[USize](1, dir.entries()?.size())
+        dir.dispose()
+        let kept = _ReadAllBytes(f.path(d, file)?)?
+        h.assert_array_eq[U8]("receiver".array(), kept)
+      end
       _CoordApp.write_raw(pending, "keep")?
       _AssertStorageOpenErr(h, d, err)
       h.assert_false(lock.exists())
@@ -527,7 +539,7 @@ class \nodoc\ iso _TestLedgerLocks is pt.UnitTest
       let subset: files.FileCaps val = consume caps
       let output = files.FilePath.from(out, ".", subset)?
       _CommittedStorage.init(output, job) as String
-      _TestWorkerFixture.reject(_CommittedStorage.reserve(output, job, id))?
+      _TestWorkerFixture.reject(_TestReserve(output, job, id)?)?
       let limited = files.FilePath.from(d, ".", subset)?
       f.reject(h, _LedgerStorage.load(limited, f.id()))
       _LedgerStorage.init(limited, f.gen()) as String

@@ -6,7 +6,7 @@ primitive _StoreFiles
     names: N,
     provision: Bool,
     ops: (_LedgerOps | None))
-    : ((_StoreDirectory[N], _ProvisionStage) | _StoreLocked | String)
+    : ((_StoreDirectory[N], _StoreStage) | _StoreLocked | String)
   =>
     match \exhaustive\ _StorageUtil.reserve(path)
     | _StoreLocked => _StoreLocked
@@ -14,7 +14,7 @@ primitive _StoreFiles
     | (let dir: files.Directory, let fd: _OwnedFD) =>
       let directory = _StoreDirectory[N]._create(names, dir, fd, _LedgerIO(ops))
       match \exhaustive\ directory._claim(provision)
-      | let stage: _ProvisionStage => (directory, stage)
+      | let stage: _StoreStage => (directory, stage)
       | let err: (_StoreLocked | String) =>
         directory.dispose()
         err

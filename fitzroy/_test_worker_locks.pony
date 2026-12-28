@@ -21,21 +21,21 @@ class \nodoc\ iso _TestWorkerLocks is pt.UnitTest
     end
     _WorkerLocks(h, d, false, false)?
     let check = _WorkerProbe(h, d)
-    let w = store.reserve(d, job, f.id(), check) as _ReservedWorker
+    let w = _TestReserve(d, job, f.id(), check)? as _ReservedWorker
     try
       h.assert_true(check.handoff.both_locked)
       h.assert_array_eq[String](["read"; "reserve-publish"], check.probes)
       _WorkerLocks(h, d, false, true)?
       let trace = _LedgerTrace("list")
-      h.assert_true(store.reserve(d, job, f.id(), trace) is _StoreLocked)
+      h.assert_true(_TestReserve(d, job, f.id(), trace)? is _StoreLocked)
       h.assert_true(store.init(d, job, f.gen(), trace) is _StoreLocked)
       h.assert_false(trace.hit)
     else error
     then w.dispose()
     end
-    let next = store.reserve(d, job, f.id()) as _ReservedWorker
+    let next = _TestReserve(d, job, f.id())? as _ReservedWorker
     w.dispose()
-    h.assert_true(store.reserve(d, job, f.id()) is _StoreLocked)
+    h.assert_true(_TestReserve(d, job, f.id())? is _StoreLocked)
     next.dispose()
     h.assert_eq[U64](inode, files.FileInfo(lock)?.inode)
     h.assert_eq[U32](0x180, files.FileInfo(f.file(d)?)?.mode.u32())
