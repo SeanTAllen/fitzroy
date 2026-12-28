@@ -28,6 +28,10 @@ primitive \nodoc\ _StorageHelper
       let mode = env.args(2)?
       let dir_name = env.args(3)?
       let path = files.FilePath(files.FileAuth(env.root), dir_name)
+      if mode.at("committed-") then
+        _TestCommittedHelper(env, path, mode.substring(10))?
+        return
+      end
       if mode.at("worker-") then
         _TestWorkerHelper.run(env, path, mode.substring(7))?
         return

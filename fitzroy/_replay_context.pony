@@ -1,5 +1,7 @@
 primitive _ReplayWaitDownstream
 
+type _ReplayAction is (_Action | _WorkerRecord)
+
 interface ref _ReplayContext
   fun ref set_phase(next: _ReplayPhase)
   fun ref mute()
@@ -24,8 +26,8 @@ interface ref _ReplayContext
   fun should_checkpoint(): Bool
   fun has_unsaved_work(): Bool
   fun driver_pending(): Bool
-  fun ref driver_start(payload: Array[U8] val): _Action
-  fun ref driver_resume(): _Action
+  fun ref driver_start(payload: Array[U8] val): _ReplayAction
+  fun ref driver_resume(): _ReplayAction
   fun ref driver_written(): Bool
   fun ref driver_close(): (String | None)
 
@@ -38,6 +40,8 @@ interface ref _ReplayContext
     : (_StepProgress | U64 | _ReplayWaitDownstream | String)
 
   fun ref finish_downstream_commit(cp_id: U64): (U64 | String)
+  fun ref stop_replay(reason: (String | None))
+  fun ref write_record(record: _WorkerRecord)
   fun ref dispose_session()
   fun ref write_sink(output: Array[ByteSeq] val)
   fun ref schedule_resume()

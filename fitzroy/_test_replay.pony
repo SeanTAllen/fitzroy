@@ -1152,7 +1152,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
   embed _frames: _Frames = _Frames(_ReplayWire.limit())
   embed _reader: m.ZeroCopyReader = m.ZeroCopyReader
   embed _send: _Send = _Send
-  let _session: (_ReplaySession | None)
+  let _session: (_ReplaySession | _CommittedReplay | None)
   let _stream_id: String
   let _every_frames: U64
   let _emit: Bool
@@ -1241,6 +1241,14 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     _completed = 0
     _last_saved = 0
 
+  new committed(s: _CommittedReplay) =>
+    _session = s
+    _stream_id = s.stream_id()
+    _every_frames = 0
+    _emit = false
+    _completed = 0
+    _last_saved = 0
+
   new synthetic(
     stream_id': String,
     every: U64,
@@ -1290,7 +1298,9 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     close_calls = close_calls + 1
     if not muted then unmuted_before_close = true end
 
-  fun ref hard_close() => hard_close_calls = hard_close_calls + 1
+  fun ref hard_close() =>
+    hard_close_calls = hard_close_calls + 1
+    if hard_close_calls == 1 then phase.on_closed(this) end
 
   fun ref arm_deadline(): Bool =>
     if active_timer isnt None then return true end
@@ -1326,19 +1336,20 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun stream_id(): String =>
     match _session
-    | let s: _ReplaySession box => s.stream_id()
+    | let s: (_ReplaySession box | _CommittedReplay box) => s.stream_id()
     else _stream_id
     end
 
   fun completed(): U64 =>
     match _session
-    | let s: _ReplaySession box => s.completed()
+    | let s: (_ReplaySession box | _CommittedReplay box) => s.completed()
     else _completed
     end
 
   fun should_checkpoint(): Bool =>
     match _session
-    | let s: _ReplaySession box => s.should_checkpoint()
+    | let s: (_ReplaySession box | _CommittedReplay box) =>
+      s.should_checkpoint()
     else
       (not _waiting) and (_completed > _last_saved) and
         ((_completed - _last_saved) >= _every_frames)
@@ -1346,22 +1357,22 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun has_unsaved_work(): Bool =>
     match _session
-    | let s: _ReplaySession box => s.has_unsaved_work()
+    | let s: (_ReplaySession box | _CommittedReplay box) => s.has_unsaved_work()
     else _completed > _last_saved
     end
 
   fun driver_pending(): Bool =>
     match _session
-    | let s: _ReplaySession box => s.driver_pending()
+    | let s: (_ReplaySession box | _CommittedReplay box) => s.driver_pending()
     else false
     end
 
-  fun ref driver_start(payload: Array[U8] val): _Action =>
+  fun ref driver_start(payload: Array[U8] val): _ReplayAction =>
     match fail_start
     | let err: String => return err
     end
     match _session
-    | let s: _ReplaySession => s.driver_start(payload)
+    | let s: (_ReplaySession | _CommittedReplay) => s.driver_start(payload)
     else
       if _emit then
         _waiting = true
@@ -1372,9 +1383,9 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
       end
     end
 
-  fun ref driver_resume(): _Action =>
+  fun ref driver_resume(): _ReplayAction =>
     match _session
-    | let s: _ReplaySession => s.driver_resume()
+    | let s: (_ReplaySession | _CommittedReplay) => s.driver_resume()
     else None
     end
 
@@ -1390,7 +1401,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun ref driver_close(): (String | None) =>
     match _session
-    | let s: _ReplaySession => s.driver_close()
+    | let s: (_ReplaySession | _CommittedReplay) => s.driver_close()
     else None
     end
 
@@ -1402,6 +1413,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     end
     match _session
     | let s: _ReplaySession => s.start_checkpoint()
+    | let s: _CommittedReplay => s.start_checkpoint()
     else None
     end
 
@@ -1413,6 +1425,7 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
   =>
     match _session
     | let s: _ReplaySession => s.step_checkpoint()
+    | let s: _CommittedReplay => s.step_checkpoint()
     else
       _last_saved = _completed
       _completed
@@ -1420,6 +1433,23 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
 
   fun ref finish_downstream_commit(cp_id: U64): (U64 | String) =>
     "checkpoint / write / not coordinated"
+
+  fun ref stop_replay(reason: (String | None)) =>
+    match _session
+    | let s: _CommittedReplay =>
+      _ReplayOps.retire(this, phase, true)
+      match reason
+      | let err: String => s.stop(err)
+      else s.stop("input / cancelled")
+      end
+    else _ReplayOps.stop_session(this, reason)
+    end
+
+  fun ref write_record(record: _WorkerRecord) =>
+    match _session
+    | let s: _CommittedReplay => s.write(record)
+    else _Unreachable()
+    end
 
   fun ref dispose_session() =>
     session_disposed = true

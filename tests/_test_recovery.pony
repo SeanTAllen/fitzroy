@@ -163,6 +163,7 @@ actor \nodoc\ _TestReplayClient is
   embed _queue: Array[Array[ByteSeq] val] = Array[Array[ByteSeq] val]
   var _queue_head: USize = 0
   var _throttled: Bool = false
+  var _finish_writes: Bool = false
   var _closed: Bool = false
 
   new create(
@@ -227,6 +228,10 @@ actor \nodoc\ _TestReplayClient is
     _queue.push(data)
     _flush()
 
+  be end_writes() =>
+    _finish_writes = true
+    _flush()
+
   fun ref _flush() =>
     if _closed or _throttled then return end
     while _queue_head < _queue.size() do
@@ -249,6 +254,8 @@ actor \nodoc\ _TestReplayClient is
       _queue.clear()
       _queue_head = 0
     end
+
+    if _finish_writes then _socket.close() end
 
   fun ref _on_unthrottled() =>
     _throttled = false

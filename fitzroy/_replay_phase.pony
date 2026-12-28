@@ -72,19 +72,44 @@ primitive _ReplayOps
     end
 
   fun fail(ctx: _ReplayContext, reason: String) =>
-    ctx.cancel_deadline()
-    ctx.send_close()
-    ctx.dispose_session()
-    ctx.set_phase(_ReplayClosed)
-    ctx.hard_close()
-    ctx.notify_failed(reason)
+    ctx.stop_replay(reason)
 
-  fun dispose(ctx: _ReplayContext) =>
+  fun dispose(ctx: _ReplayContext) => ctx.stop_replay(None)
+
+  fun attached(ctx: _ReplayContext, phase: _ReplayPhase) =>
+    if phase is _ReplayClosed then ctx.hard_close() end
+
+  fun retire(ctx: _ReplayContext, phase: _ReplayPhase, attached': Bool) =>
+    if phase is _ReplayClosed then return end
+    ctx.set_phase(_ReplayClosed)
+    if attached' then
+      ctx.cancel_deadline()
+      ctx.send_close()
+      ctx.hard_close()
+    end
+
+  fun stop_session(ctx: _ReplayContext, reason: (String | None)) =>
     ctx.cancel_deadline()
     ctx.send_close()
     ctx.dispose_session()
     ctx.set_phase(_ReplayClosed)
     ctx.hard_close()
+    match reason
+    | let err: String => ctx.notify_failed(err)
+    end
+
+  fun progress(ctx: _ReplayContext, phase: _ReplayPhase, reply: _WorkerReply) =>
+    match (phase, reply)
+    | (_, let err: String) => fail(ctx, err)
+    | (_ReplayWaitingSink, _WorkerPending)
+    | (_ReplayWaitingSink, let _: _WorkerIdle) =>
+      _ReplayWaitingSink.credited(ctx)
+    | (let p: _ReplayPreparingDownstream, _StepProgress) =>
+      p.prepared(ctx)
+    | (let c: _ReplayCommittingDownstream, let r: _WorkerConfirmed) =>
+      send_ack(ctx, r.position, c.ending)
+    else fail(ctx, "output / unexpected replay reply")
+    end
 
 primitive _ReplayConnecting is _ReplayPhase
   fun on_started(ctx: _ReplayContext) =>
@@ -285,8 +310,11 @@ primitive _ReplayReading is _ReplayPhase
       if not reading then ctx.unmute() end
     end
 
-  fun _dispatch(ctx: _ReplayContext, action: _Action) =>
+  fun _dispatch(ctx: _ReplayContext, action: _ReplayAction) =>
     match \exhaustive\ action
+    | let r: _WorkerRecord =>
+      ctx.set_phase(_ReplayWaitingSink)
+      ctx.write_record(r)
     | let output: Array[ByteSeq] val =>
       ctx.set_phase(_ReplayWaitingSink)
       ctx.write_sink(output)
@@ -320,7 +348,9 @@ primitive _ReplayWaitingSink is _ReplayPhase
   fun resume(ctx: _ReplayContext) => None
 
   fun written(ctx: _ReplayContext) =>
-    if not ctx.driver_written() then return end
+    if ctx.driver_written() then credited(ctx) end
+
+  fun credited(ctx: _ReplayContext) =>
     if ctx.should_checkpoint() then
       _ReplayOps.start_checkpoint(ctx, false)
     else
@@ -401,11 +431,13 @@ class val _ReplayPreparingDownstream is _ReplayPhase
   fun written(ctx: _ReplayContext) => None
   fun step_checkpoint(ctx: _ReplayContext) => None
 
+  fun prepared(ctx: _ReplayContext) =>
+    ctx.set_phase(_ReplayCheckpointing(ending))
+    ctx.schedule_checkpoint_step()
+
   fun downstream_prepared(ctx: _ReplayContext, cp_id: U64, digest: _Bytes) =>
     match \exhaustive\ ctx.start_local_commit(cp_id, digest)
-    | None =>
-      ctx.set_phase(_ReplayCheckpointing(ending))
-      ctx.schedule_checkpoint_step()
+    | None => prepared(ctx)
     | let err: String =>
       _ReplayOps.fail(ctx, err)
     end

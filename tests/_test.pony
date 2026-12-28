@@ -29,6 +29,11 @@ actor \nodoc\ Main is pt.TestList
     _short_frames(test)
     _keyed(test)
     _WordTests(test)
+    for mode in ["genesis"; "partial"; "mismatch"; "lineage"; "bind"]
+      .values()
+    do
+      test(_TestCommittedProcess(mode))
+    end
     let pair = "\x00\x00\x00\x01a\x00\x00\x00\x02bc\x00\x00\x00\x01d"
     test(
       _TestPassthrough(
