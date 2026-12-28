@@ -165,7 +165,7 @@ class \nodoc\ val _SavedPair
       _PairImage.restore_connector(
         sample.left, sample.sender, active, _ReadImage(connector, 1), 1, 1)
         as _PairConnectorRestore
-    (let source, let decision) = _connector(job)?
+    (let source, let decision) = _FinishPairRestore.connector(job)?
     h.assert_eq[U64](active, decision.active_epoch)
     h.assert_array_eq[U8](sample.sender.cluster_id, decision.cluster_id)
     let meta = decision.meta
@@ -182,7 +182,7 @@ class \nodoc\ val _SavedPair
         _ReadImage(listener, 1),
         1,
         1) as _CommittedRestore
-    (let dest, let receipt) = _listener(reading)?
+    (let dest, let receipt) = _FinishPairRestore.listener(reading)?
     h.assert_true(sample.receipt.matches(receipt))
     h.assert_eq[U64](0, dest.completed())
     h.assert_eq[U64](meta.position, source.completed())
@@ -196,7 +196,8 @@ class \nodoc\ val _SavedPair
     end
     (_CutRun.bound(source, dest), meta)
 
-  fun _connector(job: _PairConnectorRestore): (_Driver, _PairDecision) ? =>
+primitive \nodoc\ _FinishPairRestore
+  fun connector(job: _PairConnectorRestore): (_Driver, _PairDecision) ? =>
     var turns: USize = 0
     while turns < 32 do
       turns = turns + 1
@@ -209,7 +210,7 @@ class \nodoc\ val _SavedPair
     end
     error
 
-  fun _listener(job: _CommittedRestore): (_Driver, _LedgerReceipt) ? =>
+  fun listener(job: _CommittedRestore): (_Driver, _LedgerReceipt) ? =>
     var turns: USize = 0
     while turns < 32 do
       turns = turns + 1

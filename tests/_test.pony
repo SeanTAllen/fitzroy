@@ -42,6 +42,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestCommittedLaunch)
     test(_TestCommittedCrash(false))
     test(_TestCommittedCrash(true))
+    test(_TestPairedCrash)
     for mode in ["genesis"; "partial"; "mismatch"; "lineage"; "bind"]
       .values()
     do

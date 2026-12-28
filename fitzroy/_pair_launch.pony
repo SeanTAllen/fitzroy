@@ -17,14 +17,15 @@ actor _PairLaunch is (net.TCPListenerActor & _PairLaunchHost)
     spec: _CommittedCoordSpec,
     cluster: _Bytes,
     port: U16,
-    observer: _PairObserver)
+    observer: _PairObserver,
+    ops: (_LedgerOps iso | None) = None)
   =>
     _root = root
     _role = _CoordListenerRole
     _port = port
     _observer = observer
     _state = _PairStartup(_role)
-    _state.open(this, dir, spec, cluster, port)
+    _state.open(this, dir, spec, cluster, port, consume ops)
 
   new connect(
     root: AmbientAuth,
@@ -32,14 +33,15 @@ actor _PairLaunch is (net.TCPListenerActor & _PairLaunchHost)
     spec: _CommittedCoordSpec,
     cluster: _Bytes,
     port: U16,
-    observer: _PairObserver)
+    observer: _PairObserver,
+    ops: (_LedgerOps iso | None) = None)
   =>
     _root = root
     _role = _CoordConnectorRole
     _port = port
     _observer = observer
     _state = _PairStartup(_role)
-    _state.open(this, dir, spec, cluster, port)
+    _state.open(this, dir, spec, cluster, port, consume ops)
 
   fun ref setup(): _Startup => _startup
   fun ref arm() => _startup.start()
