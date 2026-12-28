@@ -4,7 +4,8 @@ class \nodoc\ iso _TestOriginGates is pt.UnitTest
   fun name(): String => "committed/coord/origin/gates"
 
   fun apply(h: pt.TestHelper) ? =>
-    _retry(h)?
+    _retry(h, false)?
+    _retry(h, true)?
     for mode in ["summary"; "ready"; "reply"].values() do
       let f = _TestOrigin(h)?
       try _reject(f, mode)?
@@ -13,7 +14,7 @@ class \nodoc\ iso _TestOriginGates is pt.UnitTest
       end
     end
 
-  fun _retry(h: pt.TestHelper) ? =>
+  fun _retry(h: pt.TestHelper, fail_close: Bool) ? =>
     let f = _TestOrigin(h)?
     try
       f.connect()?
@@ -24,12 +25,19 @@ class \nodoc\ iso _TestOriginGates is pt.UnitTest
       h.assert_eq[USize](0, f.s.closes)
       f.held()
       f.s.mode = "inline"
+      f.s.close_now = not fail_close
       f.owner.writable()
       h.assert_eq[USize](1, f.s.sent.size())
       h.assert_eq[USize](1, f.s.closes)
-      h.assert_true(f.result()?.failure is None)
+      if fail_close then
+        f.held()
+        f.owner.fail("close failed")
+        f.owner.closed()
+        h.assert_eq[String]("close failed", f.result()? as String)
+      else h.assert_eq[U64](0, f.result()? as U64)
+      end
       f.send()?
-      h.assert_true(f.d.result()?.failure is None)
+      h.assert_eq[U64](0, f.d.result()? as U64)
     else error
     then f.dispose()
     end
@@ -76,7 +84,7 @@ class \nodoc\ iso _TestOriginGates is pt.UnitTest
     h.assert_eq[USize](1, s.closes)
     if mode != "summary" then f.held() end
     f.owner.closed()
-    h.assert_eq[String](reason, f.result()?.failure as String)
+    h.assert_eq[String](reason, f.result()? as String)
 
 class \nodoc\ iso _TestOriginGrant is pt.UnitTest
   fun name(): String => "committed/coord/origin/grant"
@@ -119,5 +127,5 @@ class \nodoc\ iso _TestOriginGrant is pt.UnitTest
       f.request()? as _CoordReject
       h.assert_eq[USize](0, s.cancelled)
       h.assert_eq[String](
-        "input / unexpected settlement", f.result()?.failure as String)
+        "input / unexpected settlement", f.result()? as String)
     end

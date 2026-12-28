@@ -19,7 +19,7 @@ class \nodoc\ iso _TestDestinationSteps is pt.UnitTest
       let reason = "checkpoint / authorization mismatch"
       h.assert_eq[String](reason, (f.s.reply()? as _CoordReject).reason)
       h.assert_eq[USize](0, f.s.sent.size())
-      h.assert_eq[String](reason, f.result()?.failure as String)
+      h.assert_eq[String](reason, f.result()? as String)
     else error
     then f.dispose()
     end

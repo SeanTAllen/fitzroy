@@ -14,7 +14,7 @@ class \nodoc\ _TestListenerHost is (_PairListenerHost & _ReceiverSocket)
   var id: USize = 0
   var closes: USize = 0
   var aborts: USize = 0
-  embed results: Array[_ReplayResult] = Array[_ReplayResult]
+  embed results: Array[_PairResult] = Array[_PairResult]
   embed sent: Array[Array[ByteSeq] val] = Array[Array[ByteSeq] val]
 
   new create(h': pt.TestHelper) =>
@@ -33,7 +33,7 @@ class \nodoc\ _TestListenerHost is (_PairListenerHost & _ReceiverSocket)
     h.assert_true(task is None)
     task = next
 
-  fun ref finished(result: _ReplayResult) =>
+  fun ref finished(result: _PairResult) =>
     h.assert_eq[USize](0, results.size())
     results.push(result)
 

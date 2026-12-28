@@ -244,8 +244,8 @@ actor \nodoc\ _TCPRun is
     _closed = true
     _join()
 
-  be worker_finished(role: _CoordRole, result: _ReplayResult) =>
-    match result.failure
+  be worker_finished(role: _CoordRole, result: _PairResult) =>
+    match \exhaustive\ result
     | let err: String =>
       if _cancel isnt None then
         let reason =
@@ -255,7 +255,9 @@ actor \nodoc\ _TCPRun is
         _h.assert_eq[String](reason, err)
       elseif not _fault then _fail(err)
       end
-    else _h.assert_true((not _fault) and (_cancel is None))
+    | let count: U64 =>
+      _h.assert_true((not _fault) and (_cancel is None))
+      _h.assert_eq[U64](if _from < 3 then 3 else 4 end, count)
     end
     if role is _CoordConnectorRole then
       _h.assert_false(_left)

@@ -102,14 +102,14 @@ actor \nodoc\ _TestPairReport is _PairObserver
     _env.err.print("unexpected worker callback")
     _env.exitcode(2)
 
-  be worker_finished(role: _CoordRole, result: _ReplayResult) =>
+  be worker_finished(role: _CoordRole, result: _PairResult) =>
     if role isnt _role then
       _invalid()
       return
     end
-    match result.failure
+    match \exhaustive\ result
     | let reason: String =>
       _env.err.print(reason)
       if not _bad then _env.exitcode(1) end
-    else _env.out.print("finished")
+    | let count: U64 => _env.out.print("records " + count.string())
     end

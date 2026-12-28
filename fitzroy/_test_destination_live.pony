@@ -24,7 +24,7 @@ class \nodoc\ iso _TestDestinationLive is pt.UnitTest
             h.assert_eq[U64](pair._1, frame)
             h.assert_eq[String](pair._2, value)
           end
-          f.drain()?
+          f.drain(7)?
           h.assert_eq[USize](0, f.s.target.cancelled)
           h.assert_eq[USize](0, f.s.aborts)
         else error
@@ -56,7 +56,7 @@ class \nodoc\ iso _TestDestinationRestore is pt.UnitTest
         let reply = f.s.reply()? as _PairReconciled
         let w = f.source as _WaitingConnector
         f.source = _PairConnector(w.accept(reply) as _ReconciledConnector)?
-        f.drain()?
+        f.drain(if old.roll then 2 else 1 end)?
       else
         h.fail("owner recovery " + mode)
         error

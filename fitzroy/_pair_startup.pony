@@ -120,11 +120,14 @@ class _PairStartup
   fun ref settled(
     h: _PairLaunchHost,
     child: net.TCPConnectionActor,
-    result: _ReplayResult)
+    result: _PairResult)
   =>
     if _child isnt child then return end
     _child = None
-    _finish(h, result.failure)
+    match \exhaustive\ result
+    | let count: U64 => _finish(h, None, count)
+    | let reason: String => _finish(h, reason)
+    end
 
   fun ref expired(h: _PairLaunchHost, timer: time.Timer tag, fired: Bool) =>
     match h.setup().expired(timer, fired)
@@ -156,8 +159,12 @@ class _PairStartup
     | let store: _VerifiedPairStore iso => store.dispose()
     end
 
-  fun ref _finish(h: _PairLaunchHost, detail: (String | None)) =>
+  fun ref _finish(
+    h: _PairLaunchHost,
+    detail: (String | None),
+    count: (U64 | None) = None)
+  =>
     if _done then return end
     _done = true
     h.setup().dispose()
-    h.report(_ReplayResult(_failure, detail))
+    h.report(_PairOutcome(count, _failure, detail))

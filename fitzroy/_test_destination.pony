@@ -221,7 +221,7 @@ class \nodoc\ _TestDestination
     client.peer.worker.sent() as _OutputClose
     h.assert_eq[USize](0, s.sent.size())
 
-  fun ref drain() ? =>
+  fun ref drain(position: U64) ? =>
     finish()?
     let c = source as _PairConnector
     owner.settled(h, _OutputFinished)
@@ -231,13 +231,13 @@ class \nodoc\ _TestDestination
     h.assert_eq[USize](1, s.closes)
     held()
     owner.closed()
-    h.assert_true(result()?.failure is None)
+    h.assert_eq[U64](position, result()? as U64)
 
   fun ref held() =>
     h.assert_eq[USize](0, s.results.size())
     h.assert_true(right.open() is _StoreLocked)
 
-  fun ref result(): _ReplayResult ? =>
+  fun ref result(): _PairResult ? =>
     h.assert_eq[USize](1, s.results.size())
     (right.run()? as _VerifiedPairStore).dispose()
     s.results(0)?

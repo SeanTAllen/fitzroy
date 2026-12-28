@@ -10,10 +10,10 @@ interface _PairLaunchHost
   fun ref close_listener()
   fun ref dial(store: _VerifiedPairStore iso): net.TCPConnectionActor
   fun ref accept(fd: U32, store: _VerifiedPairStore iso): net.TCPConnectionActor
-  fun ref report(result: _ReplayResult)
+  fun ref report(result: _PairResult)
 
 interface tag _PairObserver
   be peer_listening(port: U16)
   be sender_listening(port: U16)
   be sender_ready()
-  be worker_finished(role: _CoordRole, result: _ReplayResult)
+  be worker_finished(role: _CoordRole, result: _PairResult)

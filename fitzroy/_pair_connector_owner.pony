@@ -12,7 +12,7 @@ class _PairConnectorOwner
   var _turn: (_InputTurn | None) = None
   var _task: (_ConnectorTask | None) = None
   var _failure: (String | None) = None
-  var _confirmed: Bool = false
+  var _confirmed: (U64 | None) = None
   var _peer_done: Bool = false
   var _finished: Bool = false
 
@@ -78,7 +78,7 @@ class _PairConnectorOwner
         if _failure is None then _incoming(event.message) end
       | _PairClosed =>
         _peer_done = true
-        if not _confirmed then _stop("peer / missing drain") end
+        if _confirmed is None then _stop("peer / missing drain") end
       | let err: String =>
         _peer_done = true
         _stop(err)
@@ -146,7 +146,7 @@ class _PairConnectorOwner
     | (let worker: _PairConnector, let d: _CoordDrained) =>
       match \exhaustive\ worker.drained(d)
       | let msg': _CoordConfirm =>
-        _confirmed = true
+        _confirmed = msg'.count
         turns.terminal(msg')
       | let err: String => _fail(err)
       end
@@ -287,4 +287,4 @@ class _PairConnectorOwner
       | let r: _WaitingConnector => r.dispose()
       | let worker: _PairConnector => worker.dispose()
       end
-    _host.finished(_ReplayResult(_failure, cleanup))
+    _host.finished(_PairOutcome(_confirmed, _failure, cleanup))
