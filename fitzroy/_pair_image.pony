@@ -6,6 +6,9 @@ use crypto = "crypto"
 primitive _PairImage
   fun magic(): String => "FZWC\x02"
 
+  fun accepts(spec: _CommittedCoordSpec, position: U64, frame: U64): Bool =>
+    (position >= frame) and ((not spec.one_per_frame) or (position == frame))
+
   fun prepare(
     spec: _CommittedCoordSpec,
     saved: _EpochRecord,
@@ -23,9 +26,7 @@ primitive _PairImage
       return "checkpoint / write / wrong worker role"
     end
     let position = request.position
-    if (position < driver.original_frame()) or
-      (spec.one_per_frame and (position != driver.original_frame()))
-    then
+    if not accepts(spec, position, driver.original_frame()) then
       return "checkpoint / write / position mismatch"
     end
     let agrees =

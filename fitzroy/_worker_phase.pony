@@ -35,3 +35,8 @@ class val _WorkerAwaitConfirmation
   new val create(pause': _DriverPause, vote': _OutputPrepared) =>
     pause = pause'
     vote = vote'
+
+  fun matches(ack: _OutputCommitted, owner: _WorkerDecision, pos: U64): Bool =>
+    vote.receipt.matches(ack.receipt) and
+      (ack.ready.quota == vote.prior.quota) and
+      ack.ready.matches(owner, vote.receipt, pos)

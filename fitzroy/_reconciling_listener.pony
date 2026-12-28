@@ -46,10 +46,8 @@ class _ReconcilingListener
     end
 
   fun _matches(ready: _OutputReady): Bool =>
-    let s = ready.state
-    (ready.startup is decision) and (s.fence == decision.session) and
-      s.binding.matches(decision.binding) and (s.next is None) and
-      _SameHead(s.head, decision.receipt) and (ready.position() == _frame)
+    (ready.startup is decision) and
+      ready.matches(decision, decision.receipt, _frame)
 
 class _ReconciledListener
   embed _handoff: _PairHandoff

@@ -187,19 +187,23 @@ class _CommittedReplay
         | let first: String => first
         | _Draining if result is _OutputFinished => None
         else
-          match \exhaustive\ result
-          | let err: _OutputFailure => err.description()
-          | let err: String => err
-          | net.ConnectionFailedTCP => "output / connection failed"
-          | net.ConnectionFailedDNS => "output / address lookup failed"
-          | net.ConnectionFailedSSL => "output / TLS handshake failed"
-          | net.ConnectionFailedTimeout => "output / connection timed out"
-          | net.ConnectionFailedTimerError => "output / connect timer failed"
-          | _OutputCancelled => "output / cancelled"
-          | _OutputFinished => "output / unexpected finish"
-          end
+          _OutputError(result)
         end
       _ReplayResult(failure, a.worker.dispose())
+    end
+
+primitive _OutputError
+  fun apply(result: _OutputResult): String =>
+    match \exhaustive\ result
+    | let err: _OutputFailure => err.description()
+    | let err: String => err
+    | net.ConnectionFailedTCP => "output / connection failed"
+    | net.ConnectionFailedDNS => "output / address lookup failed"
+    | net.ConnectionFailedSSL => "output / TLS handshake failed"
+    | net.ConnectionFailedTimeout => "output / connection timed out"
+    | net.ConnectionFailedTimerError => "output / connect timer failed"
+    | _OutputCancelled => "output / cancelled"
+    | _OutputFinished => "output / unexpected finish"
     end
 
 primitive _ReplayListen
