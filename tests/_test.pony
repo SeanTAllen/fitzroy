@@ -250,6 +250,20 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageCrash("crash-after-rename", "restored 101 w0=22\n"))
     test(_TestStorageCrash("crash-after-publish", "restored 101 w0=22\n"))
     test(_TestStorageConcurrentLock)
+    for prefix in ["worker-pair-c-"; "worker-pair-l-"].values() do
+      for point in
+        [ "marker"; "created-lock"; "lock"; "init-create"; "init-write"
+          "init-sync"; "init-close" ].values()
+      do
+        test(_TestStorageCrash(prefix + point, "lineage-87654321\n"))
+      end
+      for point in
+        ["init-rename"; "init-publish"; "remove"; "confirm"].values()
+      do
+        test(_TestStorageCrash(prefix + point, "lineage-12345678\n"))
+      end
+    end
+    test(_TestStorageCrash("worker-pair-c-generate", "lineage-87654321\n"))
     for point in
       [ "marker"; "created-lock"; "lock"; "generate"; "init-create"
         "init-write"; "init-sync"; "init-close" ].values()

@@ -24,13 +24,14 @@ class \nodoc\ iso _TestWorkerFaults is pt.UnitTest
         "reserve-sync"; "reserve-close"; "reserve-rename"; "reserve-publish" ],
       reserve.calls)
     let data = f.bytes(spec, f.id(), 0)?
-    let ok = store._read_bytes(_ReadImage(data, 1), _LedgerIO(None))
+    let ok =
+      _ReadWorkerEpoch.read(_OutputNames, _ReadImage(data, 1), _LedgerIO(None))
     h.assert_array_eq[U8](data, ok as _Bytes)
     for offset in [as USize: 0; 1; 93].values() do
       let input = _ReadImage(data, 1, offset)
       h.assert_eq[String](
         "checkpoint / storage / output epoch read failed",
-        store._read_bytes(input, _LedgerIO(None)) as String)
+        _ReadWorkerEpoch.read(_OutputNames, input, _LedgerIO(None)) as String)
     end
     _init(h, root, spec)?
     _again(h, root, spec)?
