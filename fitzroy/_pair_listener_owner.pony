@@ -3,7 +3,7 @@ use time = "time"
 
 class _PairListenerOwner
   let _host: _PairListenerHost
-  embed _pulse: _ListenerPulse
+  embed _pulse: _PairPulse
   embed turns: _PairTurns[_ToConnector, _ListenerMessage]
   let _entries: USize
   let _bytes: USize
@@ -23,7 +23,7 @@ class _PairListenerOwner
     bytes: USize = 262_144)
   =>
     _host = host
-    _pulse = _ListenerPulse(host)
+    _pulse = _PairPulse(host)
     turns =
       _PairTurns[_ToConnector, _ListenerMessage](
         _pulse, watch, _PairListenerCodec)
