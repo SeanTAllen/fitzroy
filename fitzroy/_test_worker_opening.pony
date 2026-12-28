@@ -30,8 +30,8 @@ class \nodoc\ iso _TestWorkerOpening is pt.UnitTest
     _WorkerLocks(h, fresh, false, false)?
     (let first, let count) = x.finish(x.open(fresh) as _OpeningWorker)?
     h.assert_eq[USize](1, count)
-    h.assert_eq[U64](8, first.decision.session)
-    h.assert_true(first.decision.receipt is None)
+    h.assert_eq[U64](8, first.decision().session)
+    h.assert_true(first.decision().receipt is None)
     first.dispose()
     x.verify(fresh, 8, 10)?
 
@@ -72,7 +72,7 @@ class \nodoc\ iso _TestWorkerOpening is pt.UnitTest
     _closed(h, opening)?
     h.assert_true(x.open(dir) is _StoreLocked)
     worker.dispose()
-    h.assert_true(worker.driver.pause() is _DriverStopped)
+    h.assert_true(worker.stopped())
     let next = x.open(dir, None, 64, 1) as _OpeningWorker
     (let again, let calls) = x.finish(next)?
     h.assert_eq[USize](6, calls)
@@ -80,7 +80,7 @@ class \nodoc\ iso _TestWorkerOpening is pt.UnitTest
     _closed(h, opening)?
     _closed(h, next)?
     worker.dispose()
-    h.assert_true(again.driver.idle())
+    h.assert_true(again.idle())
     h.assert_true(x.open(dir) is _StoreLocked)
     again.dispose()
     x.verify(dir, 9)?

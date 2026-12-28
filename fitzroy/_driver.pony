@@ -54,6 +54,7 @@ class _Driver
   let _inbound: (_Inbound | None)
   embed _stack: Array[_Pending] = Array[_Pending]
   let _checkpoint: (_CheckpointBinding | None)
+  let _keep_empty: Bool
   var _records: U64
   var _completed: U64
   var _completed_frame: U64
@@ -65,10 +66,12 @@ class _Driver
   new create(
     head: _Step[Array[U8] val],
     position: U64 = 0,
-    checkpoint: (_CheckpointBinding | None) = None)
+    checkpoint: (_CheckpointBinding | None) = None,
+    keep_empty: Bool = false)
   =>
     _head = head
     _inbound = None
+    _keep_empty = keep_empty
     _records = position
     _completed = position
     _completed_frame = position
@@ -80,6 +83,7 @@ class _Driver
   =>
     _head = head
     _inbound = head
+    _keep_empty = false
     _records = 0
     _completed = 0
     _completed_frame = head.original_frame()
@@ -96,6 +100,7 @@ class _Driver
     | let recv: _Inbound => recv.advance_floor(pos)
     end
 
+  fun stopped(): Bool => _stopped
   fun pending(): Bool => _stack.size() > 0
   fun blocked(): Bool => _waiting or _stopped or (_pause isnt None)
   fun idle(): Bool => (not blocked()) and (not pending())
@@ -144,7 +149,9 @@ class _Driver
       _stack.push(child)
       None
     | let output: Array[ByteSeq] val =>
-      if output.size() > 0 then
+      // A committed record has an identity even if its payload is empty.
+      // A filter with no result never reaches this branch.
+      if _keep_empty or (output.size() > 0) then
         _waiting = true
         output
       end

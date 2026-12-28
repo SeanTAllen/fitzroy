@@ -7,13 +7,24 @@ class \nodoc\ _TestOutputFixture
   embed worker: _OutputSession
   var order: U64
 
-  new create(h': _SnapCheck, epoch': U64 = 5, order': U64 = 0) ? =>
+  new create(
+    h': _SnapCheck,
+    epoch': U64 = 5,
+    order': U64 = 0,
+    binding: (_LedgerBinding | None) = None)
+    ?
+  =>
     h = h'
-    b = _SegmentFixture.binding()?
+    b =
+      match binding
+      | let custom: _LedgerBinding => custom
+      else _SegmentFixture.binding()?
+      end
     epoch = epoch'
     wire = _ReceiverWire(b, epoch)?
     live = _LiveWire(wire)
-    worker = _OutputSession(_ReceiverWire(_SegmentFixture.binding()?, epoch)?)
+    let copy = _LedgerBinding(b.receiver, b.lineage, b.stream, b.schema)?
+    worker = _OutputSession(_ReceiverWire(copy, epoch)?)
     order = order'
 
   fun body(chunks: Array[ByteSeq] val, limit: USize = _ReceiverProtocol.reply())
@@ -69,7 +80,7 @@ class \nodoc\ _TestOutputFixture
   fun ref hello(head: (_LedgerReceipt | None) = None) ? =>
     h.assert_false(worker.readable())
     let offer = worker.start(decision(head)?) as _OutputOffer
-    if epoch == 5 then
+    if (epoch == 5) and b.matches(_SegmentFixture.binding()?) then
       h.assert_array_eq[U8](_GreetingFixture.hello(), _Join(offer.chunks))
     end
     let w = _ReceiverWire.open(packet(offer, _ReceiverProtocol.hello())?)?

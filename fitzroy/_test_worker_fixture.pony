@@ -130,8 +130,8 @@ primitive \nodoc\ _TestWorkerFixture
   =>
     let worker = _TestReserve(d, job, lineage)? as _ReservedWorker
     worker.dispose()
-    h.assert_eq[U64](session, worker.decision.session)
-    let b = worker.decision.binding
+    h.assert_eq[U64](session, worker.decision().session)
+    let b = worker.decision().binding
     h.assert_array_eq[U8](job.receiver, b.receiver)
     h.assert_array_eq[U8](lineage, b.lineage)
     h.assert_eq[String](job.replay.stream_id, b.stream)

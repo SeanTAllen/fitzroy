@@ -69,30 +69,18 @@ class \nodoc\ val _TestWorkerImage
     error
 
   fun resume(worker: _ReservedWorker, session: U64): String ? =>
-    let d = worker.decision
+    let d = worker.decision()
     if (d.session != session) or (not d.binding.matches(vote.binding)) or
       (not vote.matches(d.receipt as _LedgerReceipt))
     then
       error
     end
-    let driver = worker.driver
-    if (driver.completed() != 2) or (not driver.idle()) then error end
+    if (worker.completed() != 2) or (not worker.idle()) then error end
+    let run = _TestWorkerDrive(worker)?
     let outputs = String
-    var action = driver.start("a,b".array())
-    var turns: USize = 0
-    while turns < 16 do
-      turns = turns + 1
-      match \exhaustive\ action
-      | let chunks: Array[ByteSeq] val =>
-        outputs.append(_Join(chunks))
-        outputs.push(' ')
-        if not driver.written() then error end
-      | let _: String => error
-      | None => None
-      end
-      if not driver.pending() then break end
-      action = driver.resume()
+    for result in run.frame("a,b")?.values() do
+      outputs.append(result)
+      outputs.push(' ')
     end
-    if not driver.idle() or (driver.completed() != 3) then error end
     outputs.append(d.session.string())
     outputs.clone()

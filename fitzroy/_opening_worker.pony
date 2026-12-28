@@ -43,7 +43,7 @@ class _OpeningWorker
       else return "checkpoint / storage / opening closed"
       end
     match \exhaustive\ _current
-    | None => _finish(d, _spec.replay.bind(), None)
+    | None => _finish(d, _spec.bind(), None)
     | let work: _WorkerImageRead =>
       match \exhaustive\ work.restore.step()
       | _StepProgress =>

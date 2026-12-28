@@ -34,15 +34,15 @@ class \nodoc\ iso _TestWorkerRecovery is pt.UnitTest
           f.check(h, dir, data, mask where current = current, pending = later)?
         else
           let w = result as _ReservedWorker
-          let decision = w.decision
+          let decision = w.decision()
           h.assert_true(decision.binding.matches(b))
           h.assert_eq[U64](n + 1, decision.session)
           if committed then
             h.assert_true(r.matches(decision.receipt as _LedgerReceipt))
-            h.assert_eq[U64](10, w.driver.completed())
+            h.assert_eq[U64](10, w.completed())
           else
             h.assert_true(decision.receipt is None)
-            h.assert_eq[U64](0, w.driver.completed())
+            h.assert_eq[U64](0, w.completed())
           end
           w.dispose()
           let saved = f.bytes(job, f.id(), n + 1)?
@@ -97,7 +97,8 @@ class \nodoc\ iso _TestWorkerRecovery is pt.UnitTest
     let dir = _SubDir(h, root, "filtered")?
     f.seed(dir, f.bytes(job, f.id(), 7)?, 26 where current = bytes)?
     let w = _TestReserve(dir, job, f.id())? as _ReservedWorker
-    h.assert_true(p.receipt.matches(w.decision.receipt as _LedgerReceipt))
-    h.assert_eq[U64](1, w.driver.completed())
-    h.assert_array_eq[String](["a=10"], _CollectOutputs(h, w.driver, "a")?)
+    h.assert_true(p.receipt.matches(w.decision().receipt as _LedgerReceipt))
+    h.assert_eq[U64](1, w.completed())
+    let run = _TestWorkerDrive(w)?
+    h.assert_array_eq[String](["a=10"], run.frame("a")?)
     w.dispose()
