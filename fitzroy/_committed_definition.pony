@@ -13,6 +13,16 @@ interface val _CommittedDefinition
   fun endpoints(receiver_port: U16): (_Endpoints | String)
   fun val spec(name: String, revision: String): (_CommittedSpec | String)
 
+  fun val coordinated(
+    name: String,
+    revision: String,
+    role: _CoordRole,
+    every_frames: U64,
+    receiver_port: U16,
+    codecs: _Registrations,
+    cut: (USize | None))
+    : (_CommittedCoordSpec | String)
+
 class val _CommittedTerminal[A: Any val] is
   (_CommittedDefinition & _CheckpointBinder)
   let _name: String
@@ -48,8 +58,9 @@ class val _CommittedTerminal[A: Any val] is
 
   fun val spec(name: String, revision: String): (_CommittedSpec | String) =>
     let id =
-      try _ParseId(_id)?
-      else return "invalid receiver ID"
+      match \exhaustive\ _receiver()
+      | let valid: _Bytes => valid
+      | let problem: String => return problem
       end
     let replay =
       match \exhaustive\
@@ -58,9 +69,82 @@ class val _CommittedTerminal[A: Any val] is
       | let reason: String => return reason
       end
     let schema = _codec.schema()
-    if schema.size() == 0 then return "empty output codec schema" end
+    match _schema_error(schema)
+    | let problem: String => return problem
+    end
     try _CommittedSpec(replay, id, schema)?
     else "cannot construct committed output description"
+    end
+
+  fun _schema_error(schema: String): (String | None) =>
+    if schema.size() == 0 then "empty output codec schema" end
+
+  fun _receiver(): (_Bytes | String) =>
+    try _ParseId(_id)?
+    else "invalid receiver ID"
+    end
+
+  fun val coordinated(
+    name: String,
+    revision: String,
+    role: _CoordRole,
+    every_frames: U64,
+    receiver_port: U16,
+    codecs: _Registrations,
+    cut: (USize | None))
+    : (_CommittedCoordSpec | String)
+  =>
+    if every_frames == 0 then return "checkpoint interval must be positive" end
+    let id =
+      match \exhaustive\ _receiver()
+      | let valid: _Bytes => valid
+      | let problem: String => return problem
+      end
+    let schema = _codec.schema()
+    match _schema_error(schema)
+    | let problem: String => return problem
+    end
+    let config =
+      match \exhaustive\ endpoints(receiver_port)
+      | let value: _Endpoints => value
+      | let reason: String => return reason
+      end
+    (let source_name, let desc, let stages) =
+      match \exhaustive\
+        _DeclareCheckpoint.coordinated[A](revision, _name, _input)
+      | (let src: String, let d: _ReplaySourceDesc,
+        let st: Array[_CheckpointStage] val)
+      =>
+        (src, d, st)
+      | let reason: String => return reason
+      end
+    let resolved =
+      match \exhaustive\ routes(codecs)
+      | let found: _CommittedRoutes => found
+      | let reason: String => return reason
+      end
+    let index =
+      match \exhaustive\ cut
+      | let i: USize => i
+      | None => resolved.preferred()
+      end
+    if index >= resolved.edges.size() then return "invalid cut index" end
+    try
+      _CommittedCoordSpec._create(
+        name,
+        revision,
+        source_name,
+        desc,
+        stages,
+        role,
+        every_frames,
+        config,
+        id,
+        schema,
+        resolved,
+        index)?
+    else
+      "cannot construct coordinated committed output description"
     end
 
   fun val bind_checkpoint(slots: Array[_StateSlot]): _Head =>

@@ -1,5 +1,18 @@
 use pt = "pony_test"
 
+primitive \nodoc\ _PairCounters
+  fun counts(): Array[USize] val => [0; 0; 0; 1; 1; 2; 2]
+
+  fun apply(second_limit: USize = 8): CommittedApplication =>
+    let src = ReplaySourceConfig[String](_Word, "127.0.0.1", 0, "s")
+    let pipe = Fitzroy.replay_source[String]("Input", src)
+      .key_by(_Word)
+      .to[String, _Counter](_WordTag, 4, _CounterCodec)
+      .key_by(_CutKey)
+      .to[String, _Counter](_WordTag, second_limit, _CounterCodec)
+    Fitzroy.to_committed_sink[String](
+      pipe, _TestOutputText, _TestDeclaration.id())
+
 class \nodoc\ iso _TestCutBinding is pt.UnitTest
   fun name(): String => "committed/cuts/binding"
 
@@ -69,17 +82,9 @@ class \nodoc\ iso _TestCutBinding is pt.UnitTest
     _accept(h, driver, full, 2)?
 
   fun _ownership(h: pt.TestHelper) ? =>
-    let src = ReplaySourceConfig[String](_Word, "127.0.0.1", 0, "s")
-    let pipe = Fitzroy.replay_source[String]("Input", src)
-      .key_by(_Word)
-      .to[String, _Counter](_WordTag, 4, _CounterCodec)
-      .key_by(_CutKey)
-      .to[String, _Counter](_WordTag, 8, _CounterCodec)
-    let app =
-      Fitzroy.to_committed_sink[String](
-        pipe, _TestOutputText, _TestDeclaration.id())
+    let app = _PairCounters()
     let routes = app._routes(_Registrations) as _CommittedRoutes
-    let counts: Array[USize] val = [0; 0; 0; 1; 1; 2; 2]
+    let counts = _PairCounters.counts()
     h.assert_eq[USize](counts.size(), routes.edges.size())
     for i in routes.edges.keys() do
       let pair = _CutRun.pair(routes, i where base = 0)?

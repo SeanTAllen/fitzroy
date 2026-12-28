@@ -477,7 +477,13 @@ primitive _Checkpoint
       end
     let description = binding.description
     let limits = binding.limits
-    let epoch = binding.epoch
+    let epoch: (U64 | None) =
+      match \exhaustive\ binding.epoch
+      | let raw: U64 => raw
+      | None => None
+      | let _: _CommittedCoordEpoch =>
+        return "checkpoint / write / committed output requires a receipt"
+      end
     let slots = binding.slots
     (let pause, let owns_pause) =
       match \exhaustive\ held_pause

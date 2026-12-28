@@ -1,6 +1,19 @@
 use buffered = "buffered"
 use m = "msgpack"
 
+primitive _CommittedDescribe
+  fun apply(inner: String, receiver: _Bytes, schema: String): String ? =>
+    let out: buffered.Writer = buffered.Writer
+    m.MessagePackEncoder.array(out, 6)
+    m.MessagePackEncoder.uint(out, 1)
+    _Describe._bin(out, "committed")?
+    m.MessagePackEncoder.uint(out, _ReceiverProtocol.version())
+    _Describe._bin(out, inner)?
+    m.MessagePackEncoder.bin(out, receiver)?
+    _Describe._bin(out, schema)?
+    if out.size() > _Limits.description() then error end
+    _Describe._finish(out)
+
 class val _CommittedSpec
   let replay: _CheckpointSpec
   let receiver: _Bytes
@@ -21,16 +34,7 @@ class val _CommittedSpec
     // The replay description already binds the stream and application.
     // Addresses, the checkpoint interval and the output quota can
     // change on restart.
-    let out: buffered.Writer = buffered.Writer
-    m.MessagePackEncoder.array(out, 6)
-    m.MessagePackEncoder.uint(out, 1)
-    _Describe._bin(out, "committed")?
-    m.MessagePackEncoder.uint(out, _ReceiverProtocol.version())
-    _Describe._bin(out, replay.description)?
-    m.MessagePackEncoder.bin(out, receiver)?
-    _Describe._bin(out, schema)?
-    if out.size() > _Limits.description() then error end
-    description = _Describe._finish(out)
+    description = _CommittedDescribe(replay.description, receiver, schema)?
     spec_digest = _DigestBytes.sha256(description)?
 
   fun binding(lineage: _Bytes): _LedgerBinding ? =>
