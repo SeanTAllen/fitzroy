@@ -6,21 +6,11 @@ class \nodoc\ iso _TestPairOpenSteps is pt.UnitTest
   fun apply(h: pt.TestHelper) ? =>
     let p = _PairFixture.counters()?
     let saved = p.save(h)?
-    let w = _PairBytes.prefix(p.left, 1, 3)
-    w.write(saved.digest)
-    w.u64_be(3)
-    let big = _LedgerFixture.bytes(97, 65_537)
-    for key in [big; "b".array(); "c".array()].values() do
-      w.u32_be(key.size().u32())
-      w.u32_be(8)
-      w.write(key)
-      w.u64_be(1)
-    end
-    let image = _TestCommittedFixture.checksum(_Join(w.done()))?
+    let image = _TestLargePair(p.left, saved.digest)?
     let d = _TestPairDisk(h, p.left where current = image)?
     // Each small entry takes 17 bytes. The last turn also reads the trailer.
     let first = image.size() - 32 - (2 * 17)
-    let section = first - big.size() - 16
+    let section = first - _TestLargePair.key_size() - 16
     for entries in [as USize: 1; 64].values() do
       let bytes: USize = if entries == 1 then 262_144 else 1 end
       let probe = _TestPairProbe(h, d)
@@ -64,3 +54,19 @@ class \nodoc\ iso _TestPairOpenSteps is pt.UnitTest
     (job.step() as _VerifiedPairStore).dispose()
     h.assert_eq[USize](2, probe.closes)
     d.released(h)?
+
+primitive \nodoc\ _TestLargePair
+  fun key_size(): USize => 65_537
+
+  fun apply(spec: _CommittedCoordSpec, digest: _Bytes): _Bytes ? =>
+    let w = _PairBytes.prefix(spec, 1, 3)
+    w.write(digest)
+    w.u64_be(3)
+    let big = _LedgerFixture.bytes(97, key_size())
+    for key in [big; "b".array(); "c".array()].values() do
+      w.u32_be(key.size().u32())
+      w.u32_be(8)
+      w.write(key)
+      w.u64_be(1)
+    end
+    _TestCommittedFixture.checksum(_Join(w.done()))?
