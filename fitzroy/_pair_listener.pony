@@ -199,6 +199,7 @@ class _PairListener
       match _phase
       | let w: _ListenerWriting => w.job.abort()
       | let p: _ListenerPrepared => p.prepared.abort()
+      | let _: String => return None
       end
     _driver.close()
     failure

@@ -41,7 +41,8 @@ class \nodoc\ iso _TestListenerGates is pt.UnitTest
     | "resume" => w.resume() as String
     | "credit" => w.output(_OutputTurn(_OutputCredited)) as String
     | "pending" | "pending-end" | "pending-data" | "pull" =>
-      let chunks = f.source.start("/xy".array()) as Array[ByteSeq] val
+      let source = f.source as _Driver
+      let chunks = source.start("/xy".array()) as Array[ByteSeq] val
       w.transfer(_CutExample.unpack(chunks)?) as _WorkerPending
       match mode
       | "pending" => w.prepare(_CoordPrepare(8, 1, 1)) as String

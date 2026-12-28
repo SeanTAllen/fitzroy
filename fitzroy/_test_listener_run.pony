@@ -7,7 +7,7 @@ class \nodoc\ _TestListenerRun
   let io: _TestPublishProbe
   let client: _TestOutputPair
   let worker: _PairListener
-  let source: _Driver
+  let source: (_Driver | _PairConnector)
   var turn: _OutputTurn
   var sequence: U64 = 0
   embed records: Array[(U64, String)] = Array[(U64, String)]
@@ -18,7 +18,7 @@ class \nodoc\ _TestListenerRun
     fault: String = "",
     prefix: String = "prepare-",
     epoch': U64 = 8,
-    saved: (_TestReconciliationFixture | None) = None)
+    saved: (_TestReconciliationFixture | _TestPairRoots | None) = None)
     ?
   =>
     h = h'
@@ -31,16 +31,17 @@ class \nodoc\ _TestListenerRun
         (let x, let y) = old.activate(epoch, io)?
         (x, y, old.store)
       else
-        let app = _CutExample()
-        let left = _PairContract(app, _CoordConnectorRole, index)?
-        let right = _PairContract(app, _CoordListenerRole, index)?
-        let c = _TestPairDisk(h, left, epoch - 1)?
-        disk = _TestPairDisk(h, right, epoch - 1)?
+        let roots =
+          match saved
+          | let pair: _TestPairRoots => pair
+          else _TestPairRoots(h, index, epoch)?
+          end
+        disk = roots.l
         io = _TestPublishProbe(h, disk.dir, fault, prefix, "pair.lock")
-        let pair = _TestActivation(c, disk where b = io)?
-        (let x, let y) = pair.activate(h, epoch, None, None)?
-        let binding = right.binding(_TestWorkerFixture.id())?
-        (x, y, _History(_ReceiverFixture.root(h)?, binding)?)
+        let active_pair = _TestActivation(roots.c, disk, roots.io, io)?
+        (let x, let y) =
+          active_pair.activate(h, epoch, roots.head, roots.digest)?
+        (x, y, roots.store)
       end
     let w = a.authorize() as _WaitingConnector
     let l = b.reconcile(w.message) as _ReconcilingListener
@@ -51,9 +52,21 @@ class \nodoc\ _TestListenerRun
     turn = _OutputTurn(client.answer(resolve)? as _OutputReady)
     let active = l.output(turn) as _ReconciledListener
     let peer = w.accept(active.reply) as _ReconciledConnector
-    (let d, let driver) = peer.take()?
-    source = consume driver
-    d.dispose()
+    source =
+      match saved
+      | let _: _TestPairRoots =>
+        let connector = _PairConnector(peer)?
+        try
+          _PairConnector(peer)?
+          h.fail("reused connector handoff")
+        end
+        peer.dispose()
+        connector
+      else
+        (let d, let driver) = peer.take()?
+        d.dispose()
+        consume driver
+      end
     worker = _PairListener(active)?
     try
       _PairListener(active)?
@@ -64,29 +77,33 @@ class \nodoc\ _TestListenerRun
 
   fun ref dispose(held: Bool = true) ? =>
     client.dispose()
-    source.close()
+    match \exhaustive\ source
+    | let driver: _Driver => driver.close()
+    | let c: _PairConnector => h.assert_true(c.dispose() is None)
+    end
     if held then h.assert_true(disk.open() is _StoreLocked) end
     h.assert_true(worker.dispose() is None)
     h.assert_true(worker.dispose() is None)
     _TestEpoch.disk(h, disk, epoch, 0, false)?
 
   fun ref input(text: String) ? =>
-    var action = source.start(text.array())
+    let driver = source as _Driver
+    var action = driver.start(text.array())
     var steps: USize = 0
     while steps < 64 do
       steps = steps + 1
       match action
       | let chunks: Array[ByteSeq] val =>
         transfer(_CutExample.unpack(chunks)?)?
-        h.assert_true(source.written())
+        h.assert_true(driver.written())
       | let err: String => h.fail(err); error
       end
-      if source.idle() then return end
-      action = source.resume()
+      if driver.idle() then return end
+      action = driver.resume()
     end
     error
 
-  fun ref transfer(body: _Bytes) ? =>
+  fun ref transfer(body: _Bytes): _CoordCredit ? =>
     sequence = sequence + 1
     var action: (_ListenerAdvance | _ListenerReply) = worker.transfer(body)
     var steps: USize = 0
@@ -103,7 +120,7 @@ class \nodoc\ _TestListenerRun
       | let credit: _CoordCredit =>
         h.assert_eq[U64](epoch, credit.epoch)
         h.assert_eq[U64](sequence, credit.sequence)
-        return
+        return credit
       | let err: String => h.fail(err); error
       else error
       end
@@ -111,7 +128,11 @@ class \nodoc\ _TestListenerRun
     error
 
   fun ref vote(cp: U64, position: U64): _OutputPrepared ? =>
-    let request = _CoordPrepare(epoch, cp, position)
+    request_vote(_CoordPrepare(epoch, cp, position))?
+
+  fun ref request_vote(request: _CoordPrepare): _OutputPrepared ? =>
+    let cp = request.cp_id
+    let position = request.position
     let cmd = worker.prepare(request) as _WorkerPrepare
     h.assert_is[_OutputTurn](turn, cmd.turn)
     h.assert_eq[U64](cp, cmd.cp)
@@ -127,6 +148,9 @@ class \nodoc\ _TestListenerRun
     yes
 
   fun ref prepared(cp: U64 = 1): _Bytes ? =>
+    complete(cp)?._2
+
+  fun ref complete(cp: U64): (_CoordPrepared, _Bytes) ? =>
     var steps: USize = 0
     while steps < 64 do
       steps = steps + 1
@@ -137,7 +161,7 @@ class \nodoc\ _TestListenerRun
         h.assert_eq[U64](epoch, p.epoch)
         h.assert_eq[U64](cp, p.cp_id)
         h.assert_array_eq[U8](_PairBytes.digest(bytes), p.digest)
-        return bytes
+        return (p, bytes)
       | let err: String => h.fail(err); error
       end
     end
@@ -146,7 +170,12 @@ class \nodoc\ _TestListenerRun
   fun ref publish(cp: U64 = 1, position: U64 = 5): _OutputCommitted ? =>
     let yes = write(cp, position)?
     let bytes = prepared(cp)?
-    let cmd = worker.commit(_CoordCommit(epoch, cp)) as _WorkerCommit
+    promote(_CoordCommit(epoch, cp), bytes, yes)?
+
+  fun ref promote(msg: _CoordCommit, bytes: _Bytes, yes: _OutputPrepared)
+    : _OutputCommitted ?
+  =>
+    let cmd = worker.commit(msg) as _WorkerCommit
     h.assert_is[_OutputTurn](turn, cmd.turn)
     _TestEpoch.file(h, disk, "pair.prepared", None)?
     _TestEpoch.file(h, disk, "pair.current", bytes)?
@@ -164,7 +193,10 @@ class \nodoc\ _TestListenerRun
     ack.receipt
 
   fun ref drain(position: U64) ? =>
-    let msg = _CoordEnd(epoch, sequence, position)
+    finish(_CoordEnd(epoch, sequence, position))?
+
+  fun ref finish(msg: _CoordEnd): _CoordDrained ? =>
+    let position = msg.count
     let cmd = worker.finish(msg) as _WorkerFinish
     h.assert_is[_OutputTurn](turn, cmd.turn)
     h.assert_eq[U64](position, cmd.position)
@@ -175,6 +207,7 @@ class \nodoc\ _TestListenerRun
     h.assert_eq[U64](epoch, done.epoch)
     h.assert_eq[U64](sequence, done.sequence)
     h.assert_eq[U64](position, done.count)
+    done
 
   fun ref first() ? =>
     for text in _CutExample.inputs().values() do input(text)? end
