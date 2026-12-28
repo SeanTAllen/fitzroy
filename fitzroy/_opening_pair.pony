@@ -156,7 +156,7 @@ class _OpeningPair
         match (_read = None)
         | let job: _PairRead =>
           job.inspection.abort()
-          _close(d, job.fd)
+          _PairFile.close(d, job.fd)
         end
       d.dispose()
       result
@@ -191,7 +191,7 @@ class _OpeningPair
         return _StepProgress
       | let done: (_PairProof | String) => done
       end
-    match _close(d, job.fd)
+    match _PairFile.close(d, job.fd)
     | let err: String =>
       d.dispose()
       return err
@@ -239,6 +239,23 @@ class _OpeningPair
       | let ep: _EpochRecord => ep
       else return "checkpoint / storage / image before first session"
       end
+    let fd =
+      match \exhaustive\ _PairFile.open(d, name)
+      | let err: String => return err
+      | let file: _OwnedFD => file
+      end
+    match \exhaustive\
+      _PairImage._inspect(_spec, saved, d.io.worker_input(fd), _entries, _bytes)
+    | let work: _PairInspection => _PairRead(work, fd)
+    | let err: String =>
+      match _PairFile.close(d, fd)
+      | let failure: String => failure
+      else err
+      end
+    end
+
+primitive _PairFile
+  fun open(d: _PairDirectory, name: String): (_OwnedFD | String) =>
     if d.io.fail("recover-open") then
       return "checkpoint / storage / open pair image failed"
     end
@@ -248,17 +265,9 @@ class _OpeningPair
       | let file: _OwnedFD => file
       end
     d.io.after("recover-open")
-    match \exhaustive\
-      _PairImage._inspect(_spec, saved, d.io.worker_input(fd), _entries, _bytes)
-    | let work: _PairInspection => _PairRead(work, fd)
-    | let err: String =>
-      match _close(d, fd)
-      | let failure: String => failure
-      else err
-      end
-    end
+    fd
 
-  fun _close(d: _PairDirectory, fd: _OwnedFD): (String | None) =>
+  fun close(d: _PairDirectory, fd: _OwnedFD): (String | None) =>
     if (not fd.close_checked()) or d.io.fail("recover-close") then
       return "checkpoint / storage / close pair image failed"
     end

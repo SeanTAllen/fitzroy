@@ -161,7 +161,8 @@ primitive _PairImage
     active: U64,
     input: _ImageInput,
     max_entries: USize = 64,
-    max_bytes: USize = 262_144)
+    max_bytes: USize = 262_144,
+    expected: (_Bytes | None) = None)
     : (_PairConnectorRestore | String)
   =>
     let reader =
@@ -178,7 +179,7 @@ primitive _PairImage
       else return "checkpoint / read / invalid checkpoint image"
       end
     match \exhaustive\
-      _load(spec, active, reader, None, max_entries, max_bytes)
+      _load(spec, active, reader, expected, max_entries, max_bytes)
     | let job: _Restore =>
       _PairConnectorRestore._create(job, saved.cluster_id, active, meta)
     | let reason: String => reason

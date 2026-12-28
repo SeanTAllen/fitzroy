@@ -91,7 +91,7 @@ class _ReservedPair
     end
 
 class _ConfirmedPair
-  let _dir: _PairDirectory
+  var _dir: (_PairDirectory | None)
   let saved: _VerifiedPairStore
   let installed: _EpochRecord
   let message: _PairProposal
@@ -107,10 +107,22 @@ class _ConfirmedPair
     installed = record
     message = proposal
 
-  fun ref dispose() => _dir.dispose()
+  fun ref dispose() =>
+    match (_dir = None)
+    | let d: _PairDirectory => d.dispose()
+    end
+
+  fun ref activate(max_entries: USize = 64, max_bytes: USize = 262_144)
+    : (_ActivatingPair | String)
+  =>
+    match (_dir = None)
+    | let d: _PairDirectory =>
+      _PairActivation(d, saved, installed, message, max_entries, max_bytes)
+    else _PairEpochWrite.closed()
+    end
 
 class _AdoptedPair
-  let _dir: _PairDirectory
+  var _dir: (_PairDirectory | None)
   let saved: _VerifiedPairStore
   let installed: _EpochRecord
   let ready: _PairReady
@@ -126,4 +138,17 @@ class _AdoptedPair
     installed = record
     ready = ready'
 
-  fun ref dispose() => _dir.dispose()
+  fun ref dispose() =>
+    match (_dir = None)
+    | let d: _PairDirectory => d.dispose()
+    end
+
+  fun ref activate(max_entries: USize = 64, max_bytes: USize = 262_144)
+    : (_ActivatingPair | String)
+  =>
+    match (_dir = None)
+    | let d: _PairDirectory =>
+      _PairActivation(
+        d, saved, installed, ready.accepted, max_entries, max_bytes)
+    else _PairEpochWrite.closed()
+    end
