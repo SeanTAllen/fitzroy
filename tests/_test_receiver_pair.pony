@@ -96,13 +96,23 @@ actor \nodoc\ _ReceiverRun is (_Observer & _StepSink)
 
   fun ref _settle() =>
     if _pair.active() then return end
-    if (_pair.problem is None) and (not _pair.uncertain) and
-      (_pair.mode == "vote")
-    then
+    if (_pair.problem is None) and (not _pair.uncertain) then
+      let next =
+        match _pair.mode
+        | "vote" => "resolve"
+        | "save" => "publish"
+        | "unsaved" => "abandon"
+        end
       // Wait for both processes to exit before reopening the same ledger.
-      _pair = _ReceiverPair("resolve")
-      _start()
-      return
+      match next
+      | let mode: String =>
+        _pair = _ReceiverPair(mode, _pair.mode)
+        _start()
+        return
+      end
+    end
+    match _pair.mode
+    | "vote" | "save" | "unsaved" => _pair.fail("missing restart")
     end
     _done = true
     _timers.dispose()

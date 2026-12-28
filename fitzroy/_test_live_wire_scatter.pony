@@ -93,20 +93,8 @@ primitive \nodoc\ _LiveScatter
   =>
     let packet = wire.data(key, seq, frame, ordinal, chunks)?
     let frames = _Frames(_ReceiverProtocol.request_live())
-    for part in packet.values() do
-      h.assert_true(part.size() > 0)
-      frames.append(part)
-    end
-    var index = packet.size()
-    var i = chunks.size()
-    while i > 0 do
-      i = i - 1
-      let chunk = chunks(i)?
-      if chunk.size() > 0 then
-        index = index -? 1
-        h.assert_true(packet(index)? is chunk)
-      end
-    end
+    _CheckScatter(h, chunks, packet)?
+    for part in packet.values() do frames.append(part) end
     let d = wire.request(frames.next() as _Bytes)? as _ReceiverData
     h.assert_true(frames.empty())
     _LiveFixture.key(h, key, d.request)
@@ -118,3 +106,19 @@ primitive \nodoc\ _LiveScatter
     let c = wire.reply(credit.trim(4))? as _ReceiverCredit
     _LiveFixture.key(h, key, c.request)
     h.assert_eq[U64](seq, c.sequence)
+
+primitive \nodoc\ _CheckScatter
+  fun apply(h: _SnapCheck, parts: Array[ByteSeq] val, wire: Array[ByteSeq] val)
+    ?
+  =>
+    for part in wire.values() do h.assert_true(part.size() > 0) end
+    var i = parts.size()
+    var j = wire.size()
+    while i > 0 do
+      i = i - 1
+      let chunk = parts(i)?
+      if chunk.size() > 0 then
+        j = j -? 1
+        h.assert_true(chunk is wire(j)?)
+      end
+    end
