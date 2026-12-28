@@ -76,6 +76,32 @@ class _ImageWriter
     else _cursor.failure()
     end
 
+  fun ref _header_pair(
+    spec: _CommittedCoordSpec,
+    cluster: _Bytes,
+    request: _CoordPrepare,
+    evidence: (_Bytes | _LedgerReceipt))
+    : (_ImageError | None)
+  =>
+    try
+      _cursor.header(spec.description)?
+      _cursor.start(request.position)
+      _writer.write(_PairImage.magic())
+      _writer.u32_be(spec.description.size().u32())
+      _writer.write(spec.description)
+      _writer.u64_be(request.position)
+      _writer.u64_be(request.cp_id)
+      _writer.u64_be(request.epoch)
+      _writer.u8(_CoordRoleByte(spec.role))
+      _writer.write(cluster)
+      match \exhaustive\ evidence
+      | let digest': _Bytes => _writer.write(digest')
+      | let receipt: _LedgerReceipt => _ReceiptBytes.write(_writer, receipt)
+      end
+      _write(_writer.done())?
+    else _cursor.failure()
+    end
+
   fun ref section(count: U64): (_ImageError | None) =>
     try
       _cursor.expect_section()?
