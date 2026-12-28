@@ -246,8 +246,41 @@ primitive _PairImage
     then
       return "checkpoint / read / invalid epoch"
     end
+    _new_reader(spec, input)
+
+  fun _new_reader(spec: _CommittedCoordSpec, input: _ImageInput)
+    : (_ImageReader | String)
+  =>
     try _ImageReader(input, spec.limits, crypto.Digest.sha256()?)
     else _CheckpointError.image("checkpoint / read", _ImageDigestError)
+    end
+
+  // The connector can reserve epochs without contacting the listener.
+  // Inspect each image with a temporary driver bound to the epoch from
+  // pair.epoch. Recovery binds the selected state at the negotiated epoch.
+  fun _inspect(
+    spec: _CommittedCoordSpec,
+    saved: _EpochRecord,
+    input: _ImageInput,
+    max_entries: USize,
+    max_bytes: USize)
+    : (_PairInspection | String)
+  =>
+    let reader =
+      match \exhaustive\ _new_reader(spec, input)
+      | let err: String => return err
+      | let found: _ImageReader => found
+      end
+    let header =
+      match \exhaustive\ reader._header_pair(spec, saved)
+      | let problem: _ImageError =>
+        return _CheckpointError.image("checkpoint / read", problem)
+      | let evidence: (_ImageMeta | _LedgerReceipt) => evidence
+      end
+    match \exhaustive\
+      _load(spec, saved.epoch, reader, None, max_entries, max_bytes)
+    | let job: _Restore => _PairInspection._create(job, header)
+    | let err: String => err
     end
 
   fun _load(

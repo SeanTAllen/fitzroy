@@ -34,7 +34,7 @@ id=$(cat job/receiver.id) || exit 1
 build/release/receiver read job/output "$id" >job/snapshot || exit 1
 ```
 
-Both `read` and `serve` check the ID. They reject a ledger directory that contains any of the [five filenames reserved for paired workers](../../README.md#checkpoints-and-recovery). Keep all redirected output outside the ledger. Do not edit or delete files in the ledger. Allow space for all committed output as long as the job needs it.
+Both `read` and `serve` check the ID. They reject a ledger directory that contains any of the [eight filenames reserved for paired workers](../../README.md#checkpoints-and-recovery). Keep all redirected output outside the ledger. Do not edit or delete files in the ledger. Allow space for all committed output as long as the job needs it.
 
 ## Serve one connection
 

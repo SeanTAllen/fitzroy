@@ -48,6 +48,7 @@ class \nodoc\ _TestRecoveryProbe is (_LedgerOps & _RecoveryObserver)
 class \nodoc\ _TestRecoveryInput is _ImageInput
   let fd: _OwnedFD
   let _source: _ImageInput
+  embed offsets: Array[USize] = Array[USize]
   var reads: USize = 0
   var bytes: USize = 0
   var fail_at: USize = USize.max_value()
@@ -61,6 +62,7 @@ class \nodoc\ _TestRecoveryInput is _ImageInput
     if hit then files.FileError else _source.errno() end
 
   fun ref read(len: USize): Array[U8] iso^ =>
+    offsets.push(bytes)
     reads = reads + 1
     if bytes == fail_at then
       hit = true

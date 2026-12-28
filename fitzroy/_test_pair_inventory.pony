@@ -85,5 +85,6 @@ class \nodoc\ iso _TestPairInventory is pt.UnitTest
     end
     let store = _SubDir(h, root, "existing")?
     p.seed(store, data, 10)?
-    _StoreFiles.open(store, _PairNames(p.role), false, None) as String
+    let opening = _PairStorage.open(store, p.spec, f.id()) as _OpeningPair
+    (opening.step() as _VerifiedPairStore).dispose()
     p.verify(store, data)?

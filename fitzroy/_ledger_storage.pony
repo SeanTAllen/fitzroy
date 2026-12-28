@@ -73,7 +73,7 @@ primitive _LedgerStorage
     match \exhaustive\ _StoreFiles.open(path, _LedgerNames, provision, ops)
     | let err: (_StoreLocked | String) => err
     | (let d: _LedgerDirectory, let stage: _ProvisionStage) => (d, stage)
-    | (let d: _LedgerDirectory, let _: _WorkerImages) =>
+    | (let d: _LedgerDirectory, let _: (_WorkerImages | _PairImages)) =>
       d.dispose()
       "receiver / storage / incompatible directory"
     end

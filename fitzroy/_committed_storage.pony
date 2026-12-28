@@ -10,7 +10,7 @@ primitive _CommittedStorage
   =>
     match \exhaustive\ _StoreFiles.open(path, _OutputNames, true, ops)
     | let err: (_StoreLocked | String) => err
-    | (let d: _OutputDirectory, let _: _WorkerImages) =>
+    | (let d: _OutputDirectory, let _: (_WorkerImages | _PairImages)) =>
       d.dispose()
       "checkpoint / storage / incompatible directory"
     | (let d: _OutputDirectory, let stage: _ProvisionStage) =>
@@ -72,7 +72,7 @@ primitive _CommittedStorage
     end
     match \exhaustive\ _StoreFiles.open(path, _OutputNames, false, ops)
     | let err: (_StoreLocked | String) => err
-    | (let d: _OutputDirectory, let _: _ProvisionStage) =>
+    | (let d: _OutputDirectory, let _: (_ProvisionStage | _PairImages)) =>
       d.dispose()
       "checkpoint / storage / incompatible directory"
     | (let d: _OutputDirectory, let images: _WorkerImages) =>
