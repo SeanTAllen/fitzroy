@@ -1,4 +1,9 @@
 interface val _MergedLaunch
+  fun describe(codecs: _Registrations, shared: _Coverage)
+    : (_MergeBranches | String)
+
+  fun val before(cut: _Cut): _Head ?
+  fun val after(cut: _Cut): _MergeHeads ?
   fun endpoints(): (_MergedEndpoints | String)
   fun val bind(): (_Head, _Head)
 
@@ -32,3 +37,13 @@ class val _MergedDirect[A: Any val] is _MergedLaunch
 
   fun val bind(): (_Head, _Head) =>
     _path.bind(_Outputs.bind[A](_output, _rest))
+
+  fun describe(codecs: _Registrations, shared: _Coverage)
+    : (_MergeBranches | String)
+  =>
+    _path.describe(codecs, shared)
+
+  fun val before(cut: _Cut): _Head ? => _path.before(cut)?
+
+  fun val after(cut: _Cut): _MergeHeads ? =>
+    _path.after(cut, _Outputs.bind[A](_output, _rest))?

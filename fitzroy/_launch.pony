@@ -35,6 +35,8 @@ class _PlainInput
 
   new create(launch: _Launch) => driver = launch.bind_plain()
 
+  new merged(job: _MergeJob) ? => driver = job.sender()?
+
   new connect(job: _Job) ? =>
     driver = job.routes.sender(job.routes.preferred())?
 

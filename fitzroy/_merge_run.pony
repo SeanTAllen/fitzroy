@@ -50,7 +50,7 @@ class _MergePort
     | let owner: _MergeListener => owner.abort()
     end
 
-actor _MergeRun is (_SinkOwner & _Written & _Watch)
+actor _MergeRun is (_SinkOwner & _MergePump & _Watch)
   let _env: Env
   let _label: String
   let _sink: _LocalSink
@@ -143,25 +143,15 @@ actor _MergeRun is (_SinkOwner & _Written & _Watch)
 
   fun ref _pump() =>
     if _scheduled then return end
-    while true do
-      match \exhaustive\ _turns.next()
-      | let done: _MergeLane => _port(done.side).credit()
-      | let output: (_SinkBuffers | _Batch) =>
-        _DispatchOutput(_sink, output, this)
-        return
-      | let reason: String =>
-        _fail(reason)
-        return
-      | _MergeWait => return
-      | _MergeDrain =>
-        _sink.drain(_turns.records())
-        return
-      | None =>
-        _scheduled = true
-        _resume()
-        return
-      end
-    end
+    _advance(_turns, _sink)
+
+  fun ref _credit(side: _InputSide) => _port(side).credit()
+
+  fun ref _drain() => _sink.drain(_turns.records())
+
+  fun ref _schedule() =>
+    _scheduled = true
+    _resume()
 
   be expired(timer: time.Timer tag, fired: Bool) =>
     match _startup.expired(timer, fired)

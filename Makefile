@@ -24,6 +24,7 @@ EXAMPLE := examples/passthrough
 SHORT := examples/short_frames
 ALERTS := examples/alerts_stateless
 PAIRS := examples/alerts_local_aggregations
+TOTALS_PAIR := examples/local_totals
 WINDOWS := examples/alerts_windowed
 MARKET := examples/market_spread
 TOTALS := examples/alerts_stateful
@@ -34,7 +35,7 @@ COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
 EXAMPLES := $(EXAMPLE) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
-            $(PAIRS) $(WINDOWS) $(MARKET) $(TWO_SINKS) \
+            $(PAIRS) $(TOTALS_PAIR) $(WINDOWS) $(MARKET) $(TWO_SINKS) \
             $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
@@ -65,6 +66,9 @@ $(BUILD_DIR)/alerts_stateful: $(TOTALS) $(wildcard $(TOTALS)/*.pony) $(LIB)
 
 $(BUILD_DIR)/alerts_local_aggregations: $(PAIRS) $(wildcard $(PAIRS)/*.pony) $(LIB)
 	$(PONYC) $(PAIRS)
+
+$(BUILD_DIR)/local_totals: $(TOTALS_PAIR) $(wildcard $(TOTALS_PAIR)/*.pony) $(LIB)
+	$(PONYC) $(TOTALS_PAIR)
 
 $(BUILD_DIR)/alerts_windowed: $(WINDOWS) $(wildcard $(WINDOWS)/*.pony) $(LIB)
 	$(PONYC) $(WINDOWS)

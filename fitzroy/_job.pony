@@ -29,19 +29,7 @@ primitive _Describe
     m.MessagePackEncoder.uint(out, _Wire.version())
     _bin(out, name)?
     _bin(out, revision)?
-    _bin(out, config.source)?
-    _bin(out, config.host)?
-    m.MessagePackEncoder.uint(out, config.port.u64())
-    _bin(out, config.destination)?
-    m.MessagePackEncoder.uint(out, config.service.u64())
-    match \exhaustive\ config.framing
-    | None =>
-      m.MessagePackEncoder.uint(out, 0)
-      m.MessagePackEncoder.uint(out, 4)
-    | (let size: USize, _) =>
-      m.MessagePackEncoder.uint(out, 1)
-      m.MessagePackEncoder.uint(out, size.u64())
-    end
+    _endpoint(out, config)?
     m.MessagePackEncoder.uint(out, 1) // Placement policy version.
     m.MessagePackEncoder.uint(out, routes.preferred().u64())
     if routes.edges.size() > _Limits.description() then error end
@@ -54,13 +42,7 @@ primitive _Describe
     for edge in routes.edges.values() do _edge(out, edge)? end
     if many then
       if config.extra.size() > _Limits.description() then error end
-      m.MessagePackEncoder.array(out, config.extra.size().u32())
-      for (host, port) in config.extra.values() do
-        m.MessagePackEncoder.array(out, 2)
-        _bin(out, host)?
-        m.MessagePackEncoder.uint(out, port.u64())
-        if out.size() > _Limits.description() then error end
-      end
+      _extra(out, config)?
     end
     if out.size() > _Limits.description() then error end
     _finish(out)
@@ -98,3 +80,59 @@ primitive _Describe
     if out.size() > _Limits.description() then error end
     if bytes.size() > (_Limits.description() - out.size()) then error end
     m.MessagePackEncoder.bin(out, bytes)?
+
+  fun _endpoint(out: buffered.Writer, config: _Endpoints) ? =>
+    _bin(out, config.source)?
+    _bin(out, config.host)?
+    m.MessagePackEncoder.uint(out, config.port.u64())
+    _bin(out, config.destination)?
+    m.MessagePackEncoder.uint(out, config.service.u64())
+    match \exhaustive\ config.framing
+    | None =>
+      m.MessagePackEncoder.uint(out, 0)
+      m.MessagePackEncoder.uint(out, 4)
+    | (let size: USize, _) =>
+      m.MessagePackEncoder.uint(out, 1)
+      m.MessagePackEncoder.uint(out, size.u64())
+    end
+
+  fun _extra(out: buffered.Writer, config: _Endpoints) ? =>
+    m.MessagePackEncoder.array(out, config.extra.size().u32())
+    for (host, port) in config.extra.values() do
+      m.MessagePackEncoder.array(out, 2)
+      _bin(out, host)?
+      m.MessagePackEncoder.uint(out, port.u64())
+      if out.size() > _Limits.description() then error end
+    end
+
+  fun merged(
+    name: String,
+    revision: String,
+    inputs: _MergedEndpoints,
+    branches: _MergeBranches,
+    shared: _BranchEdges)
+    : String ?
+  =>
+    (let left, let right) = inputs
+    (let a, let b) = branches
+    let out: buffered.Writer = buffered.Writer
+    m.MessagePackEncoder.array(out, 10)
+    m.MessagePackEncoder.uint(out, _Wire.version())
+    _bin(out, "merge/1")?
+    _bin(out, name)?
+    _bin(out, revision)?
+    m.MessagePackEncoder.array(out, 7)
+    _endpoint(out, left)?
+    m.MessagePackEncoder.array(out, 7)
+    _endpoint(out, right)?
+    _extra(out, left)?
+    _stages(out, a)?
+    _stages(out, b)?
+    _stages(out, shared)?
+    if out.size() > _Limits.description() then error end
+    _finish(out)
+
+  fun _stages(out: buffered.Writer, edges: _BranchEdges) ? =>
+    if edges.size() > _Limits.description() then error end
+    m.MessagePackEncoder.array(out, edges.size().u32())
+    for edge in edges.values() do _edge(out, edge)? end

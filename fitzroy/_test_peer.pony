@@ -339,7 +339,7 @@ class \nodoc\ _ReadPeer is _Peer[_Message]
   var seen: USize = 0
   var listening: Bool = true
 
-  new create(job: _Job) =>
+  new create(job: _PlainJob) =>
     link = _Link[_Control, _Message](_V1LinkCodec(job), _WatchStub)
 
   fun readable(): Bool => listening

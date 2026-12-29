@@ -1,7 +1,7 @@
 use net = "net"
 
 actor _MergeListener is net.TCPListenerActor
-  let _run: _MergeRun
+  let _run: _MergeOwner
   let _auth: net.TCPListenAuth
   let _side: _InputSide
   let _config: _Endpoints
@@ -10,7 +10,7 @@ actor _MergeListener is net.TCPListenerActor
   var _stopped: Bool = false
 
   new create(
-    run: _MergeRun,
+    run: _MergeOwner,
     root: AmbientAuth,
     side: _InputSide,
     config: _Endpoints)

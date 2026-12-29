@@ -4,8 +4,8 @@ use time = "time"
 actor _Accept is net.TCPListenerActor
   let _env: Env
   let _label: String
-  let _job: (_Job | _CoordinatedJob)
-  var _head: (_Inbound iso | _ListenerSession iso | None)
+  let _job: (_PlainJob | _CoordinatedJob)
+  var _head: (_Inbound iso | _MergeHeads iso | _ListenerSession iso | None)
   var _socket: net.TCPListener = net.TCPListener.none()
   embed _startup: _Startup = _Startup(this)
   var _worker: (_Receive | _CoordReceive | None) = None
@@ -22,6 +22,19 @@ actor _Accept is net.TCPListenerActor
     _label = label
     _job = job
     _head = consume head
+    _listen(port)
+
+  new merged(
+    env: Env,
+    label: String,
+    job: _MergeJob,
+    port: U16,
+    heads: _MergeHeads iso)
+  =>
+    _env = env
+    _label = label
+    _job = job
+    _head = consume heads
     _listen(port)
 
   new coordinated(
@@ -76,6 +89,8 @@ actor _Accept is net.TCPListenerActor
       match (_job, _head = None)
       | (let job: _Job, let head: _Inbound iso) =>
         _Receive(this, _env.root, fd, job, consume head)
+      | (let job: _MergeJob, let heads: _MergeHeads iso) =>
+        _Receive.merged(this, _env, fd, job, consume heads)
       | (let job: _CoordinatedJob, let session: _ListenerSession iso) =>
         _CoordReceive(this, _env.root, fd, job, consume session)
       else

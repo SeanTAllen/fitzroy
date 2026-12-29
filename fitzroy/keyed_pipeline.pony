@@ -63,7 +63,10 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     input selects its own key. Equal keys share state across inputs.
     If either input uses collect, both must use collect. The same
     rule applies to local_collect.
-    Use two plain TCP sources without window stages on one worker.
+    Use two plain TCP sources without window stages. On two workers,
+    use global selectors at the merge and local state before it. If
+    the left branch has stateless stages, set max_outputs to 1 on
+    the last one.
     """
     MergedKeyedPipeline[A, B, R]._create(this, other)
 
@@ -89,6 +92,21 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
 
   fun _collect_scope(): (_Scope | None) =>
     if _key is _CollectKey[A] then _scope end
+
+  fun _branch(codecs: _Registrations, side: _InputSide)
+    : (_BranchEdges | String)
+  =>
+    if _scope is _WorkerLocal then
+      return side.label() + " / merge requires a global selector"
+    end
+    _PrepareMerge.branch[A](_path, codecs, side)
+
+  fun val _sender(cut: _Cut): _Head ? => _path.before(cut)?
+
+  fun val _receiver(cut: _Cut, dest: _Step[A]): _RemoteHead ? =>
+    let frame: _MergeFrame = _MergeFrame
+    let input = _path.after(cut, _ForwardMerge[A](frame, dest))?
+    _RemoteHead(input, frame)
 
   fun _selector(): KeyExtractor[A] => _key
 

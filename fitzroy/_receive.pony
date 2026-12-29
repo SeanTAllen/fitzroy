@@ -5,10 +5,13 @@ actor _Receive is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver & _Peer[_Message])
   let _owner: _Accept
   let _auth: net.TCPConnectAuth
-  let _job: _Job
+  let _job: _PlainJob
+  var _env: (Env | None) = None
+  var _merged: (_MergeSuffix | None) = None
+  var _combined: U64 = 0
   embed _link: _Link[_Control, _Message]
   embed _replies: _Replies
-  var _head: (_Inbound iso | None)
+  var _head: (_Inbound iso | _MergeHeads iso | None)
   var _sink: (_LocalSink | None) = None
   var _suffix: (_Suffix | None) = None
 
@@ -28,6 +31,23 @@ actor _Receive is
     let auth = net.TCPServerAuth(net.TCPListenAuth(root))
     _link.socket = net.TCPConnection.server(auth, fd, this, this)
 
+  new merged(
+    owner: _Accept,
+    env: Env,
+    fd: U32,
+    job: _MergeJob,
+    heads: _MergeHeads iso)
+  =>
+    _owner = owner
+    _env = env
+    _auth = net.TCPConnectAuth(env.root)
+    _job = job
+    _head = consume heads
+    _link = _Link[_Control, _Message](_V1LinkCodec(job), this)
+    _replies = _Replies(job.cut.one_per_frame, true)
+    let auth = net.TCPServerAuth(net.TCPListenAuth(env.root))
+    _link.socket = net.TCPConnection.server(auth, fd, this, this)
+
   fun ref _connection(): net.TCPConnection => _link.socket
 
   fun ref _on_start_failure(reason: net.StartFailureReason) =>
@@ -44,7 +64,12 @@ actor _Receive is
     data: (ByteSeq | ByteSeqIter))
   =>
     _link.accepted(token)
-    _replies.accepted()
+    if _replies.accepted() is _StartRight then
+      match _merged
+      | let pair: _MergeSuffix => pair.start()
+      else _Unreachable()
+      end
+    end
 
   fun ref _on_sent(token: net.SendToken) => _link.sent(token, this)
   fun ref _on_unthrottled() => _link.flush(this)
@@ -56,7 +81,10 @@ actor _Receive is
     match \exhaustive\ _replies.received(message)?
     | _Data =>
       _link.wait.start(_link, 10)
-      (_suffix as _Suffix).process(bytes)
+      match _merged
+      | let pair: _MergeSuffix => pair.frame(_LeftInput, bytes)
+      else (_suffix as _Suffix).process(bytes)
+      end
     | let action: _ReplyAction => _apply(action)?
     end
 
@@ -73,6 +101,17 @@ actor _Receive is
       _link.wait.cancel(_link)
       _apply(action)?
     else fail("peer / invalid completion")
+    end
+
+  be right_ready() =>
+    if not _link.stopped then _owner.started() end
+
+  be merged_drain(combined: U64) =>
+    if _link.stopped then return end
+    _combined = combined
+    _link.wait.cancel(_link)
+    try _apply(_replies.drained(_link.idle(), _link.refused())?)?
+    else fail("peer / write failed")
     end
 
   be drained() =>
@@ -97,17 +136,32 @@ actor _Receive is
     match \exhaustive\ action
     | _Mismatch => fail("peer / job mismatch")
     | _OpenSink =>
-      let head: _Inbound iso =
-        match _head = None
-        | let value: _Inbound iso => consume value
-        else error
-        end
-      let sink = _OpenOutputs(this, _auth, _job.endpoints)
-      _sink = sink
-      _suffix = _Suffix(this, consume head, sink)
+      match (_job, _head = None)
+      | (let job: _Job, let head: _Inbound iso) =>
+        let sink = _OpenOutputs(this, _auth, job.endpoints)
+        _sink = sink
+        _suffix = _Suffix(this, consume head, sink)
+      | (let job: _MergeJob, let heads: _MergeHeads iso) =>
+        _merged = _MergeSuffix(_env as Env, this, job, consume heads)
+      else error
+      end
     | _Ready => _link.signal(_Ready)?
-    | _Started => _owner.started()
-    | _End => (_sink as _LocalSink).drain(_replies.count)
+    | _Started =>
+      match _merged
+      | let pair: _MergeSuffix => pair.left_bound()
+      else _owner.started()
+      end
+    | _BothBound => _link.signal(_BothBound)?
+    | _End =>
+      match _merged
+      | let pair: _MergeSuffix =>
+        _link.wait.start(_link, 10)
+        pair.finish(_replies.count)
+      else (_sink as _LocalSink).drain(_replies.count)
+      end
+    | _Joining => _link.signal((_Joining, seq, _replies.count))?
+    | _ReplaceJoining =>
+      _link.replace_heartbeat((_Drained, seq, _replies.count))?
     | _Busy => _link.signal((_Busy, seq))?
     | _ReplaceBusy => _link.replace_heartbeat((_Credit, seq))?
     | _ScheduleCredit => _next((_Credit, seq))
@@ -133,7 +187,7 @@ actor _Receive is
   fun ref _on_closed() =>
     if _link.stopped then return end
     if _link.finish() and _replies.confirmed() then
-      _owner.finished(_replies.count)
+      _owner.finished(if _merged is None then _replies.count else _combined end)
     else
       _stop()
       _owner.failed("peer / connection lost")
@@ -143,6 +197,9 @@ actor _Receive is
     _link.abort()
     match _sink
     | let sink: _LocalSink => sink.dispose()
+    end
+    match _merged
+    | let pair: _MergeSuffix => pair.dispose()
     end
     match _suffix
     | let suffix: _Suffix => suffix.dispose()

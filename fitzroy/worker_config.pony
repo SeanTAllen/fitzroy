@@ -21,7 +21,8 @@ class val WorkerConfig
   new val connect(revision: String, port: U16) =>
     """
     Connect to the listening worker on 127.0.0.1 and own the source.
-    The peer port must be nonzero.
+    For a merge, own the left source. The listening worker owns
+    the right source. The peer port must be nonzero.
     """
     _listen = false
     _revision = revision
@@ -47,6 +48,29 @@ class val WorkerConfig
         end
       else
         _fail(env, label, "cannot bind worker")
+      end
+    end
+
+  fun _merge(env: Env, name: String, app: MergedApplication[Plain]) =>
+    if (not _listen) and (_port == 0) then
+      _fail(env, name, "peer port must be nonzero")
+      return
+    end
+    match \exhaustive\ app._job(name, _revision)
+    | let reason: String => _fail(env, name, reason)
+    | let job: _MergeJob =>
+      let label: String val =
+        name + " / " + job.endpoints.source + " + " + job.right.source
+      try
+        if _listen then
+          let heads = recover iso job.receiver()? end
+          _Accept.merged(env, label, job, _port, consume heads)
+        else
+          let input = recover iso _PlainInput.merged(job)? end
+          _Run.connect(env, label + " / left", job, _port, consume input)
+        end
+      else
+        _fail(env, name, "cannot bind worker")
       end
     end
 

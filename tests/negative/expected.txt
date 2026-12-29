@@ -84,8 +84,8 @@ argument not assignable to parameter
       f.Fitzroy.build_merged_application(env, "Typed", merged)
 argument not assignable to parameter
       f.Fitzroy.build_application(env, "Typed", ready)
-too many arguments
-      f.Fitzroy.build_merged_application(env, "Typed", ready, None)
+argument not assignable to parameter
+      f.Fitzroy.build_merged_application(env, "Typed", ready, wrong_peer)
 argument not assignable to parameter
       f.Fitzroy.build_merged_application(env, "Typed", replay_merge)
 not enough arguments

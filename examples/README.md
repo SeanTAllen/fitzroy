@@ -30,6 +30,10 @@ Changes the key between two state computations on one worker. The first `key_by`
 
 Groups transactions into pairs per user with `local_key_by`. A filter on the source worker emits one update per complete pair. The sink worker counts transactions in complete pairs for each user. Pass `all` to pair transactions across users with `local_collect` and count them with `collect`.
 
+## [local_totals](local_totals/)
+
+Runs two TCP sources on separate workers. Each keeps a subtotal per user. Both branches use `collect` before `merge` to add each payment to a shared total. The output shows which worker computed each total.
+
 ## [alerts_windowed](alerts_windowed/)
 
 Totals five seconds of transactions per user and drops late transactions by default. Use `fire` to check late transactions separately or `oldest` to add them to the open window. Both `sliding` and `checkpoint` use `with_slide` and show the window end in each alert. Try `checkpoint` to save panes with a `StateCodec`, `count` to group up to four transactions or `ephemeral` to expire keys.

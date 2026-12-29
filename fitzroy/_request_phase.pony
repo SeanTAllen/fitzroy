@@ -31,10 +31,13 @@ type _RequestAction is
     | _WaitDrain | _Confirm | _ClosePeer | None )
 
 class _Requests
+  let merged: Bool
   var phase: _RequestPhase = _WaitHello
   embed exchange: _Exchange = _Exchange
   var sequence: U64 = 0
   var count: U64 = 0
+
+  new create(merged': Bool = false) => merged = merged'
 
   fun confirmed(): Bool => phase.confirmed()
   fun readable(): Bool => phase.readable() and (not exchange.answered())
@@ -99,11 +102,25 @@ primitive _WaitSink is _ExpectReply
 
 primitive _WaitInput is _NoReply
   fun confirmed(): Bool => false
-  fun ready(q: _Requests) => q.phase = _Announcing
+
+  fun ready(q: _Requests) =>
+    q.phase = if q.merged then _WaitBound else _Announcing end
 
   fun sent(q: _Requests): _RequestAction ? => error
   fun write(q: _Requests) ? => error
   fun drain(q: _Requests, frames: U64) ? => error
+
+primitive _WaitBound is _ExpectReply
+  fun received(q: _Requests, message: _Message): _RequestAction ? =>
+    if message isnt _BothBound then error end
+    if q.exchange.answer()? then _start(q) end
+
+  fun sent(q: _Requests): _RequestAction =>
+    if q.exchange.sent() then _start(q) end
+
+  fun _start(q: _Requests): _Started =>
+    q.phase = _CanWrite
+    _Started
 
 primitive _Announcing is _SendingControl
   fun confirmed(): Bool => false
@@ -147,6 +164,13 @@ primitive _WaitCredit is _ExpectReply
 primitive _WaitDrained is _ExpectReply
   fun received(q: _Requests, message: _Message): _RequestAction ? =>
     match message
+    | (_Joining, let last: U64, let count: U64) =>
+      if (not q.merged) or q.exchange.answered() or
+        (last != q.sequence) or (count != q.count)
+      then
+        error
+      end
+      _WaitDrain
     | (_Drained, let seq: U64, let n: U64) =>
       if (seq != q.sequence) or (n != q.count) then error end
       if q.exchange.answer()? then _ack(q) end

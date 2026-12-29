@@ -112,7 +112,35 @@ actor \nodoc\ Main is pt.TestList
     test(
       _TestStartup.with_args(
         "two_sinks", "peer", ["1"; "2"; "connect"; "0"], usage_two))
+    let usage_totals: String val =
+      "usage: local_totals SINK_PORT (listen|connect) PEER_PORT " +
+      "[LEFT_PORT RIGHT_PORT]\n"
+    test(
+      _TestStartup.with_args(
+        "local_totals", "missing", ["1"; "listen"; "0"; "0"], usage_totals))
+    test(
+      _TestStartup.with_args(
+        "local_totals",
+        "left",
+        ["1"; "listen"; "0"; "no"; "0"],
+        usage_totals))
+    test(
+      _TestStartup.with_args(
+        "local_totals",
+        "right",
+        ["1"; "listen"; "0"; "0"; "65536"],
+        usage_totals))
     test(_TestMarket)
+    test(_TestLocalTotals("bind-left"))
+    test(_TestLocalTotals("bind-right"))
+    test(_TestLocalTotals("bad-left"))
+    test(_TestLocalTotals("bad-right"))
+    test(_TestLocalTotals("mismatch"))
+    test(_TestLocalTotals("left"))
+    test(_TestLocalTotals("right"))
+    test(_TestLocalTotals("empty"))
+    test(_TestLocalTotals("filtered"))
+    test(_TestLocalTotals("distinct"))
     test(_TestMergeSockets("outputs"))
     test(_TestMergeSockets("bind"))
     test(_TestMergeSockets("sink"))
