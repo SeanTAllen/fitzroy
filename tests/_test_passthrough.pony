@@ -287,6 +287,7 @@ actor \nodoc\ _Probe is
 
   fun _label(): String =>
     match files.Path.base(_path.path)
+    | "multi_worker_forwarding" => "Multiworker Forwarding / Input / "
     | "two_sinks" => "Votes / Input / "
     | "word_count" => "Word Count / Input / "
     | "alphabet" => "Alphabet / Input / "

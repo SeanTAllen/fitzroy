@@ -21,6 +21,7 @@ integration: build
 	$(BUILD_DIR)/tests --ponymaxthreads=2 --sequential --only=integration/
 
 EXAMPLE := examples/passthrough
+FORWARD := examples/multi_worker_forwarding
 SHORT := examples/short_frames
 ALERTS := examples/alerts_stateless
 PAIRS := examples/alerts_local_aggregations
@@ -34,7 +35,7 @@ WORDS := examples/word_count
 COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
-EXAMPLES := $(EXAMPLE) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
+EXAMPLES := $(EXAMPLE) $(FORWARD) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
             $(PAIRS) $(TOTALS_PAIR) $(WINDOWS) $(MARKET) $(TWO_SINKS) \
             $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
@@ -54,6 +55,9 @@ $(BUILD_DIR)/typed: tests/typed $(wildcard tests/typed/*.pony) $(LIB)
 
 $(BUILD_DIR)/passthrough: $(EXAMPLE_SOURCES) $(LIB)
 	$(PONYC) $(EXAMPLE)
+
+$(BUILD_DIR)/multi_worker_forwarding: $(FORWARD) $(wildcard $(FORWARD)/*.pony) $(LIB)
+	$(PONYC) $(FORWARD)
 
 $(BUILD_DIR)/short_frames: $(SHORT) $(wildcard $(SHORT)/*.pony) $(LIB)
 	$(PONYC) $(SHORT)

@@ -10,6 +10,10 @@ Reads length-prefixed records from a sender and forwards the bodies in order to 
 
 Uses `TCPSourceConfig.framed` with a `FramedSourceHandler` to read a marker and a one-byte length. The receiver gets a newline after each body. An empty body produces a blank line.
 
+## [multi_worker_forwarding](multi_worker_forwarding/)
+
+Forwards each binary body through an identity stage and writes four zero bytes after it. Use `WorkerConfig` to split the source and sink across two processes. Fitzroy supplies the worker codec for `Array[U8] val`.
+
 ## [alerts_stateless](alerts_stateless/)
 
 Uses `Pipeline.to` to filter amounts. The computation returns an empty iterator for an amount between −1000 and 1000 inclusive. Each other amount produces one alert. The worker counts every input frame.
