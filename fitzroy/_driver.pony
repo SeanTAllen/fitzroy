@@ -65,7 +65,7 @@ class _CheckpointBinding
     end
 
 // Finish the innermost iterator before asking its parent for another
-// value. Each bound stage can occupy at most one slot on the stack.
+// value. A sweep stays on the stack while its current key emits results.
 class _Driver
   let _head: _Step[Array[U8] val]
   let _inbound: (_Inbound | None)

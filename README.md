@@ -126,7 +126,7 @@ For compile-time checking, declare `is f.EventTime[A]` on the source handler and
 
 The worker drains results before it reports the input count. A timer or close adds no input frames. Each key that emits during a sweep gets a separate downstream `max_outputs` allowance. During normal input, results from the same frame share that allowance. TCP cannot distinguish every network failure from a normal close.
 
-#### Range windows
+#### Default range windows
 
 Supply a range in nanoseconds from 1 through `U64.max_value() / 4`. Fitzroy calls `output` with the last nanosecond of the window. An empty window uses the identity accumulator. Fitzroy stops the run if the watermark at the window stage exceeds `U64.max_value() - range`. This limit leaves room to add the range during a flush.
 
@@ -137,6 +137,34 @@ An event in the current window contributes to its total, even at the last nanose
 For each input, Fitzroy checks only its key. The worker schedules a sweep two ranges after it starts reading input and two ranges after each completed sweep. Timer resolution, pending computations and writes can delay a sweep. An ordinary sweep checks all keys against the last watermark that reached the window stage.
 
 After four ranges without input to that stage, the next sweep flushes outstanding windows. The worker then skips scans until input resumes. Closing the input between frames also flushes windows. For each key, the worker adds one range to the greater of the first watermark for that key and its highest event timestamp. If this time passes the window end, the worker closes the window and uses this time as the next start. For example, with a range of 10 and events at 0 and 9, a flush closes the window at 9 and sets the next start to 19. A returning event at 10 is late.
+
+#### Sliding windows and delayed results
+
+Use `with_slide` for overlapping windows. Use `with_delay` to keep a window open for out-of-order events. Both options return a new builder and preserve the other settings.
+
+```pony
+let windows = f.Fitzroy.range_windows(10)
+  .with_slide(3).with_delay(10).aligned()
+  .over[Transaction, String, Total](Sum)
+```
+
+The slide sets the time between window starts. It defaults to the range. Supply a positive slide no greater than the range. The delay defaults to zero. The range plus the requested delay must fit within `U64.max_value() / 4` nanoseconds. Fitzroy schedules sweeps at twice this sum and flushes after two idle intervals.
+
+Fitzroy rounds the delay up to a whole number of slides for window calculations. Subtract this rounded delay from the first watermark before applying any random offset. The start cannot precede zero. A window closes when the watermark reaches its start plus the range and rounded delay. The worker stops if the watermark at the stage exceeds `U64.max_value()` minus that combined duration.
+
+In the example the rounded delay is 12. With a first event at 100, the first window starts at 88 and closes at watermark 110. It covers 88 through 97. The event at 100 contributes to windows starting at 91, 94, 97 and 100. An idle flush closes all five windows and leaves the next start at 103. A returning event at 101 is late. The flush leaves the source watermark unchanged.
+
+Fitzroy divides each window into panes. The pane size is the greatest common divisor of the range and slide. Each occupied pane holds one accumulator. Divide the range plus the rounded delay by the pane size to get the number of slots per key. Fitzroy uses a ring for up to 2,048 slots. Above that limit it stores only occupied panes in an ordered tree. Fitzroy combines panes in time order.
+
+Fitzroy adds an event to the current panes before it closes windows if the event falls in those panes. Otherwise it closes the windows first and then places the event or applies the late data policy.
+
+The flush cutoff is the greater of the watermark when the key first appeared and the highest event time for that key. If any pane holds data and the oldest open window starts after that cutoff, use its start as the cutoff. A flush closes windows that start at or before the cutoff.
+
+On a large jump, Fitzroy closes only windows that start in the old set of panes. To find the next start, advance by one slide for each closure. The cutoff is the watermark minus the range and rounded delay. For a flush use the flush cutoff instead. If the cutoff exceeds the start of the last old pane, add the difference.
+
+For example, with range 10, slide 4, no delay and first start 0, an event at 101 closes windows starting at 0, 4 and 8. The last old pane starts at 8. The next window starts at 12 + (101 − 18) = 95. Events at 101 and 103 both contribute to the windows ending at 104 and 108. Only the second contributes to the window ending at 112.
+
+Choose a slide that keeps the number of results practical. Divide the range plus the rounded delay by the slide and round up to bound the number of windows that can close per key in one jump. Each closure calls `combine` once per occupied pane in the window and calls `output` even for an empty window. A late event can add one more result. The worker yields during long scans and finishes the frame before accepting another.
 
 #### Late events
 
@@ -153,8 +181,8 @@ let windows = f.Fitzroy.range_windows(5_000_000_000)
 Choose a [LateDataPolicy](fitzroy/late_data_policy.pony) for range windows.
 
 - `drop()` ignores the late event.
-- `fire_per_message()` updates a fresh accumulator with just the late event. Fitzroy calls `output` with the event timestamp and skips `combine`. The result follows any result from the window that just closed. Both results share the source frame's downstream output limits.
-- `place_in_oldest_window()` adds the event to the window that remains open. If the usual flush time falls short of closing a populated window, Fitzroy closes it and advances the start by one range. Each flush with new late data can advance the start again. Fitzroy caps both the last nanosecond and the next start at `U64.max_value()`.
+- `fire_per_message()` updates a fresh accumulator with just the late event. Fitzroy calls `output` with the event timestamp and skips `combine`. The result follows all results from windows that just closed. All results from this input share the source frame's downstream output limits.
+- `place_in_oldest_window()` adds the event at the start of the oldest open window. If the usual flush time falls short of closing a populated window, Fitzroy closes it and advances the start by one slide. Each flush with new late data can advance the start again. Fitzroy caps both the last nanosecond and the next start at `U64.max_value()`.
 
 A late event can be the first event for a key. Even if the worker drops it or emits it separately, the key can still produce a result for an empty window. Timestamps can repeat or decrease. The key and timestamp together cannot identify a result uniquely.
 

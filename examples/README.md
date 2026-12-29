@@ -28,7 +28,7 @@ Groups transactions into pairs per user with `local_key_by`. A filter on the sou
 
 ## [alerts_windowed](alerts_windowed/)
 
-Totals five seconds of transactions per user and drops late transactions by default. Pass `fire` to check each one separately or `oldest` to add it to the open window. Pass `count` to group up to four transactions per user with `count_windows`. Pass `ephemeral` to release a user’s key after the total and a retention period.
+Totals five seconds of transactions per user and drops late transactions by default. Pass `fire` to check late transactions separately or `oldest` to add them to the open window. In `sliding` mode, the example uses `with_slide` to start a window every two seconds and prints each window’s end time. Use `count` for groups of up to four transactions or `ephemeral` to release keys after a retention period.
 
 ## [word_count](word_count/)
 

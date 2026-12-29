@@ -40,13 +40,13 @@ primitive LateDataPolicy
   fun fire_per_message(): EphemeralLateDataPolicyValue =>
     """
     Aggregate the late event by itself. Use its original timestamp
-    for output after any result from closing the previous window.
+    for output after all results from windows that close now.
     """
     _FireLate
 
   fun place_in_oldest_window(): LateDataPolicyValue =>
     """
-    Add the late event to the window that remains open after the
-    worker checks the watermark.
+    Add the late event to the first pane of the oldest window
+    that remains open after the worker checks the watermark.
     """
     _PlaceLate

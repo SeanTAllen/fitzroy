@@ -1,6 +1,7 @@
 interface val Aggregation[A: Any val, B: Any val, S: Any ref]
   """
-  Aggregate inputs for one key at a time. Each window owns its state.
+  Aggregate inputs for one key at a time. Overlapping windows
+  share the accumulators for the panes they have in common.
   """
   fun name(): String
     """

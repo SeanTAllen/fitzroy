@@ -43,12 +43,13 @@ primitive Fitzroy
 
   fun range_windows(range: U64): RangeWindowsBuilder =>
     """
-    Build tumbling event-time windows on one plain TCP worker.
+    Build event-time windows on one plain TCP worker.
     Supply a positive duration in nanoseconds up to U64.max_value() / 4.
+    The slide defaults to the range and the delay defaults to zero.
     By default Fitzroy drops late events. Use with_late_data_policy
     on the returned builder to select another policy.
     """
-    RangeWindowsBuilder._create(range)
+    RangeWindowsBuilder._create(range, range, 0)
 
   fun source[A: Any val](
     name: String,
