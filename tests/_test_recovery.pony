@@ -1,3 +1,4 @@
+use coll = "collections"
 use bp = "backpressure"
 use buffered = "buffered"
 use files = "files"
@@ -10,7 +11,10 @@ use time = "time"
 
 primitive \nodoc\ _RecoveryTests
   fun apply(test: pt.PonyTest) =>
-    test(_TestCrashAndResume)
+    test(_TestCrashAndResume(_CrashCase.words()))
+    test(_TestCrashAndResume(_CrashCase.window("sliding")))
+    test(_TestCrashAndResume(_CrashCase.window("tumbling")))
+    test(_TestCrashAndResume(_CrashCase.window("count")))
     test(_TestRecoveryUnavailable)
     test(_TestRecoveryWrongFrame)
     test(_TestRecoveryStreamMismatch)
@@ -165,6 +169,8 @@ actor \nodoc\ _TestReplayClient is
   embed _queue: Array[Array[ByteSeq] val] = Array[Array[ByteSeq] val]
   var _queue_head: USize = 0
   var _throttled: Bool = false
+  let _require_end: Bool
+  var _queued_end: Bool = false
   var _finish_writes: Bool = false
   var _closed: Bool = false
 
@@ -172,10 +178,12 @@ actor \nodoc\ _TestReplayClient is
     owner: _RecClientOwner,
     auth: net.TCPConnectAuth,
     port: U16,
-    run_id: USize)
+    run_id: USize,
+    require_end: Bool = false)
   =>
     _owner = owner
     _run_id = run_id
+    _require_end = require_end
     _socket =
       net.TCPConnection.client(auth, "127.0.0.1", port.string(), "", this, this)
 
@@ -230,6 +238,12 @@ actor \nodoc\ _TestReplayClient is
     _queue.push(data)
     _flush()
 
+  be send_end(last: U64) =>
+    if _closed then return end
+    _queue.push(_RecMsg.finish(last))
+    _queued_end = true
+    _flush()
+
   be end_writes() =>
     _finish_writes = true
     _flush()
@@ -269,6 +283,10 @@ actor \nodoc\ _TestReplayClient is
 
   fun ref _on_closed() =>
     if not _closed then
+      if _require_end and ((not _queued_end) or (_queue.size() != 0)) then
+        _fail("connection closed before the socket accepted END")
+        return
+      end
       if (_pending != 0) or (_buf.size() != 0) then
         _fail("truncated replay response")
         return
@@ -383,17 +401,91 @@ primitive \nodoc\ _RecDir
     let full = ifdef posix then "/tmp/" + prefix else prefix end
     files.FilePath.mkdtemp(auth, full)?
 
+class \nodoc\ val _CrashCase
+  let mode: String
+  let program: String
+  let cut: U64
+  let frames: Array[String] val
+  let marker: (String | None)
+  let checkpoints: Array[U64] val
+  let expected: String
+
+  new val words() =>
+    mode = ""
+    program = "word_count"
+    cut = 100
+    frames =
+      recover val
+        let data = Array[String](102)
+        for i in coll.Range[USize].till(0, 100) do
+          data.push("w" + (i % 70).string())
+        end
+        data.push("w0")
+        data.push("w1")
+        data
+      end
+    marker = "w0, 3\n"
+    checkpoints = [102]
+    expected = "w0, 3\nw1, 3\n"
+
+  new val window(mode': String) =>
+    mode = mode'
+    program = "alerts_windowed"
+    cut = 2
+    marker = None
+    frames =
+      recover val
+        let data = Array[String](6)
+        data.push(_PaymentBody('a', 0, 1400))
+        data.push(_PaymentBody('a', 2_000_000_000, 1600))
+        data.push(_PaymentBody('a', 3_000_000_000, 1500))
+        data.push(_PaymentBody('a', 5_000_000_000, 2500))
+        if mode' == "count" then
+          // Without more deposits, END can hide a lost count by flushing 7000.
+          data.push(_PaymentBody('a', 6_000_000_000, 1200))
+          data.push(_PaymentBody('a', 7_000_000_000, 1200))
+        end
+        data
+      end
+    checkpoints = if mode == "count" then [4; 6] else [4] end
+    expected =
+      match mode
+      | "count" =>
+        "DepositAlert for a: 7000\nDepositAlert for a: 2400\n"
+      | "tumbling" =>
+        "DepositAlert for a: 4500 ending 4999999999\n" +
+          "DepositAlert for a: 2500 ending 9999999999\n"
+      else
+        "DepositAlert for a: 4500 ending 4999999999\n" +
+          "DepositAlert for a: 5600 ending 6999999999\n" +
+          "DepositAlert for a: 2500 ending 8999999999\n"
+      end
+
+  fun args(port: String, dir: String): Array[String] val =>
+    match mode
+    | "" => [port; "checkpoint"; dir; "100"; "s-crash"]
+    | "sliding" => [port; "checkpoint"; dir; "s-crash"]
+    else [port; "checkpoint"; dir; "s-crash"; mode]
+    end
+
 class \nodoc\ iso _TestCrashAndResume is pt.UnitTest
-  fun name(): String => "integration/recovery/crash-and-resume"
+  let _case: _CrashCase
+
+  new iso create(scenario: _CrashCase) => _case = scenario
+
+  fun name(): String =>
+    "integration/recovery/crash-and-resume" +
+      if _case.mode == "" then "" else "/" + _case.mode end
 
   fun apply(h: pt.TestHelper) ? =>
     let dir = _RecDir.make(files.FileAuth(h.env.root), "fitz-rec-crash-")?
     h.long_test(time.Nanos.from_seconds(30))
-    let runner = _CrashAndResumeRunner(h, dir)
+    let runner = _CrashAndResumeRunner(h, dir, _case)
     h.dispose_when_done(runner)
 
 actor \nodoc\ _CrashAndResumeRunner is
   (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
+  let _case: _CrashCase
   let _h: pt.TestHelper
   let _dir: files.FilePath
   let _receiver: _MultiReceiver
@@ -402,9 +494,9 @@ actor \nodoc\ _CrashAndResumeRunner is
   var _client: (_TestReplayClient | None) = None
   var _stage: USize = 0
   var _killed_first: Bool = false
-  var _got_ckpt_100: Bool = false
-  var _got_ckpt_102: Bool = false
-  var _run3_ckpts: USize = 0
+  var _resumed: Bool = false
+  var _first_ack: Bool = false
+  var _acks: USize = 0
   var _proc_finished: Bool = false
   var _sink_finished: Bool = false
   var _client_finished: Bool = false
@@ -415,7 +507,8 @@ actor \nodoc\ _CrashAndResumeRunner is
   var _completed: Bool = false
   var _cleaned: Bool = false
 
-  new create(h: pt.TestHelper, dir: files.FilePath) =>
+  new create(h: pt.TestHelper, dir: files.FilePath, scenario: _CrashCase) =>
+    _case = scenario
     _h = h
     _dir = dir
     _receiver = _MultiReceiver(this, net.TCPListenAuth(h.env.root))
@@ -427,12 +520,12 @@ actor \nodoc\ _CrashAndResumeRunner is
 
   fun ref _launch(run_id: USize) =>
     _stage = run_id
+    _resumed = false
     _proc_finished = false
     _sink_finished = false
     _client_finished = false
-    let args: Array[String] val =
-      [_sink_port.string(); "checkpoint"; _dir.path; "100"; "s-crash"]
-    match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, run_id)
+    let args = _case.args(_sink_port.string(), _dir.path)
+    match \exhaustive\ _RecSpawn(_h.env, _case.program, args, this, run_id)
     | let p: proc.ProcessMonitor => _proc = p
     | let err: proc.ProcessError => _fail("spawn failed: " + err.string())
     end
@@ -440,7 +533,8 @@ actor \nodoc\ _CrashAndResumeRunner is
   be proc_listening(run_id: USize, port: U16) =>
     if _stopping or _completed or (run_id != _stage) then return end
     _client =
-      _TestReplayClient(this, net.TCPConnectAuth(_h.env.root), port, run_id)
+      _TestReplayClient(
+        this, net.TCPConnectAuth(_h.env.root), port, run_id, run_id != 1)
 
   be client_resume(run_id: USize, pos: U64, stream_id: String) =>
     if _stopping or _completed or (run_id != _stage) then return end
@@ -455,65 +549,67 @@ actor \nodoc\ _CrashAndResumeRunner is
         _fail("missing client")
         return
       end
-    match run_id
-    | 1 =>
-      if pos != 0 then
-        _fail("run 1 expected RESUME 0, got " + pos.string())
-        return
+    let last = _case.frames.size().u64()
+    let start: U64 =
+      match run_id
+      | 1 => 0
+      | 2 => _case.cut
+      else last
       end
-      var i: U64 = 1
-      while i <= 100 do
-        let word: String = "w" + ((i - 1) % 70).string()
-        try client.send_msg(_RecMsg.data(i, word)?)
-        else
-          _fail("encode failed")
-          return
-        end
-        i = i + 1
+    if _resumed or (pos != start) then
+      _fail("run " + run_id.string() + " unexpected RESUME " + pos.string())
+      return
+    end
+    _resumed = true
+    let stop = if run_id == 1 then _case.cut else last end
+    try
+      for i in coll.Range[U64].till(start, stop) do
+        client.send_msg(_RecMsg.data(i + 1, _case.frames(i.usize())?)?)
       end
-    | 2 =>
-      if pos != 100 then
-        _fail("run 2 expected RESUME 100, got " + pos.string())
-        return
-      end
-      try
-        client.send_msg(_RecMsg.data(101, "w0")?)
-        client.send_msg(_RecMsg.data(102, "w1")?)
-        client.send_msg(_RecMsg.finish(102))
-      else
-        _fail("encode failed")
-      end
-    | 3 =>
-      if pos != 102 then
-        _fail("run 3 expected RESUME 102, got " + pos.string())
-        return
-      end
-      client.send_msg(_RecMsg.finish(102))
+      if run_id != 1 then client.send_end(last) end
+    else
+      _fail("encode failed")
     end
 
   be client_checkpointed(run_id: USize, pos: U64) =>
     if _stopping or _completed or (run_id != _stage) then return end
+    if not _resumed then
+      _fail("CHECKPOINTED before RESUME")
+      return
+    end
     match run_id
     | 1 =>
-      if pos != 100 then
-        _fail("run 1 expected CHECKPOINTED 100, got " + pos.string())
+      if _first_ack or (pos != _case.cut) then
+        _fail("run 1 unexpected CHECKPOINTED " + pos.string())
         return
       end
-      _got_ckpt_100 = true
-      match _client
-      | let c: _TestReplayClient =>
-        try c.send_msg(_RecMsg.data(101, "w0")?)
-        else _fail("encode 101 failed")
+      _first_ack = true
+      if _case.marker is None then
+        _kill()
+      else
+        try
+          let next = _case.frames(pos.usize())?
+          (_client as _TestReplayClient).send_msg(_RecMsg.data(pos + 1, next)?)
+        else
+          _fail("cannot send uncheckpointed frame")
         end
       end
     | 2 =>
-      if pos != 102 then
-        _fail("run 2 expected CHECKPOINTED 102, got " + pos.string())
-        return
+      try
+        if pos != _case.checkpoints(_acks)? then error end
+        _acks = _acks + 1
+      else
+        _fail("run 2 unexpected CHECKPOINTED " + pos.string())
       end
-      _got_ckpt_102 = true
-    | 3 =>
-      _run3_ckpts = _run3_ckpts + 1
+    | 3 => _fail("run 3 sent redundant CHECKPOINTED")
+    end
+
+  fun ref _kill() =>
+    match _proc
+    | let p: proc.ProcessMonitor =>
+      _killed_first = true
+      p.dispose()
+    else _fail("missing worker")
     end
 
   be sink_received(conn_id: USize, text: String) =>
@@ -521,11 +617,10 @@ actor \nodoc\ _CrashAndResumeRunner is
     match conn_id
     | 1 =>
       _sink1.append(text)
-      if _got_ckpt_100 and (not _killed_first) and _sink1.contains("w0, 3\n")
-      then
-        _killed_first = true
-        match _proc
-        | let p: proc.ProcessMonitor => p.dispose()
+      match _case.marker
+      | let marker: String =>
+        if _first_ack and (not _killed_first) and _sink1.contains(marker) then
+          _kill()
         end
       end
     | 2 => _sink2.append(text)
@@ -580,16 +675,9 @@ actor \nodoc\ _CrashAndResumeRunner is
       _proc_finished = true
       _client_finished = true
       _maybe_advance()
-    | 2 =>
-      if not _check_clean(run_id, status, out, err, overflow, "records 102\n")
-      then
-        return
-      end
-      _proc_finished = true
-      _maybe_advance()
-    | 3 =>
-      if not _check_clean(run_id, status, out, err, overflow, "records 102\n")
-      then
+    | 2 | 3 =>
+      let records: String = "records " + _case.frames.size().string() + "\n"
+      if not _check_clean(run_id, status, out, err, overflow, records) then
         return
       end
       _proc_finished = true
@@ -601,23 +689,28 @@ actor \nodoc\ _CrashAndResumeRunner is
     then
       return
     end
+    if not _resumed then
+      _fail("run " + _stage.string() + " missing RESUME")
+      return
+    end
     match _stage
-    | 1 => _launch(2)
-    | 2 =>
-      if not _got_ckpt_102 then
-        _fail("run 2 missing CHECKPOINTED(102)")
+    | 1 =>
+      if (_case.marker is None) and (_sink1.size() != 0) then
+        _fail("run 1 unexpected sink output: " + _sink1.clone())
         return
       end
-      if _sink2.clone() != "w0, 3\nw1, 3\n" then
+      _launch(2)
+    | 2 =>
+      if _acks != _case.checkpoints.size() then
+        _fail("run 2 missing CHECKPOINTED")
+        return
+      end
+      if _sink2.clone() != _case.expected then
         _fail("run 2 unexpected sink output: " + _sink2.clone())
         return
       end
       _launch(3)
     | 3 =>
-      if _run3_ckpts != 0 then
-        _fail("run 3 sent redundant CHECKPOINTED")
-        return
-      end
       if _sink3.size() != 0 then
         _fail("run 3 unexpected sink output: " + _sink3.clone())
         return
