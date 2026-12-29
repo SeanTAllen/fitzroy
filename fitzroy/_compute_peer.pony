@@ -82,7 +82,13 @@ class \nodoc\ iso _ComputePeer is InputNotify
         _TransferBatch.put(w, out)
       end
       w.u64_be(if _mode == "wrong-id" then id + 1 else id end)
-      _TransferBatch.put(w, out)
+      if (_mode == "extra") and (id == _finish) then
+        w.u32_be((out.size() * 2).u32())
+        w.write(out)
+        w.write(out)
+      else
+        _TransferBatch.put(w, out)
+      end
     end
     w.u32_be(_table.size().u32())
     for (key, data) in _TransferBatch.states(_table)?.values() do

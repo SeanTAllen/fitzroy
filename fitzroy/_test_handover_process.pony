@@ -151,8 +151,11 @@ actor \nodoc\ _SourceOwner is
 
   fun ref _on_closed() =>
     if _closed then return end
+    if not (_sent and _ack) then
+      _fail("receipt")
+      return
+    end
     try
-      if not (_sent and _ack) then error end
       let run = _interval as _Interval
       let store = _store as _CheckpointStore
       run.publish(_env, store, _env.args(3)?)?

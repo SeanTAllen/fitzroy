@@ -3,7 +3,6 @@ use crypto = "crypto"
 use buffered = "buffered"
 use c = "collections"
 use d = "../examples/multi_partition_detector"
-use files = "files"
 
 type _Table is _Keyed[d.Tagged, String, d.History]
 
