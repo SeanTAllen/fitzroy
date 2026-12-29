@@ -9,7 +9,8 @@ actor \nodoc\ Main
   new create(env: Env) =>
     try
       let arg = env.args(1)?
-      if ((arg == "replay-no-codec") or (arg == "coord-no-codec")) and
+      if ((arg == "replay-no-codec") or (arg == "coord-no-codec") or
+        (arg == "verify-no-codec")) and
         (env.args.size() == 4)
       then
         _replay_no_codec(env, env.args(2)?.u16()?, env.args(3)?)?
@@ -121,7 +122,9 @@ actor \nodoc\ Main
       | let cfg: f.CheckpointConfig => cfg
       | let _: f.CheckpointConfigError => error
       end
-    if env.args(1)? == "coord-no-codec" then
+    if env.args(1)? == "verify-no-codec" then
+      f.Fitzroy.verify_checkpoint(env, "Typed", replay_app, checkpoint)
+    elseif env.args(1)? == "coord-no-codec" then
       let pair =
         replay_keyed.to[U32, _Sum](
           _Add, 3 where state_codec = _UnexpectedState(env.err))

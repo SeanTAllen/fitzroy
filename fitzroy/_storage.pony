@@ -307,7 +307,8 @@ primitive _StorageUtil
 
   fun open_dir_validated(
     path: files.FilePath,
-    observer: (_LockObserver | None) = None)
+    observer: (_LockObserver | None) = None,
+    create_lock: Bool = true)
     : ((files.Directory, _OwnedFD, _OwnedFD) | _StoreLocked | String)
   =>
     (let dir, let fd) =
@@ -315,7 +316,7 @@ primitive _StorageUtil
       | (let d: files.Directory, let f: _OwnedFD) => (d, f)
       | let err: (_StoreLocked | String) => return err
       end
-    match \exhaustive\ _FileLocks.worker(dir, fd)
+    match \exhaustive\ _FileLocks.worker(dir, fd, create_lock)
     | let lock: _OwnedFD =>
       if _FileLocks.release(fd, observer) then return (dir, fd, lock) end
       lock.dispose()
@@ -502,7 +503,7 @@ primitive _FileLocks
     else false
     end
 
-  fun worker(dir: files.Directory box, fd: _OwnedFD box)
+  fun worker(dir: files.Directory box, fd: _OwnedFD box, create_lock: Bool)
     : (_OwnedFD | _StoreLocked | String)
   =>
     for markers in
@@ -512,7 +513,7 @@ primitive _FileLocks
       | let err: String => return err
       end
     end
-    _acquire(dir, fd, "lock", true)
+    _acquire(dir, fd, "lock", create_lock)
 
   fun _check(dir: files.Directory box, markers: Array[String] val)
     : (String | None)
@@ -911,6 +912,20 @@ primitive _Storage
     dir_fd: _OwnedFD box)
     : (String | None)
   =>
+    match check_current(dir)
+    | let err: String => return err
+    end
+    match \exhaustive\ _StorageUtil.remove_regular(dir, dir_fd, "pending")
+    | true =>
+      match _StorageUtil.sync_directory(dir_fd, dir.path.caps)
+      | let err: String => return err
+      end
+    | false => None
+    | let err: String => return err
+    end
+    None
+
+  fun check_current(dir: files.Directory box): (String | None) =>
     for foreign in ["epoch"; "prepared"; "epoch.pending"].values() do
       match \exhaustive\ _StorageUtil.stat_at(dir, foreign)
       | let _: files.FileInfo =>
@@ -926,14 +941,6 @@ primitive _Storage
       end
     | _StatMissing => None
     | _StatError => return "checkpoint / storage / stat failed"
-    end
-    match \exhaustive\ _StorageUtil.remove_regular(dir, dir_fd, "pending")
-    | true =>
-      match _StorageUtil.sync_directory(dir_fd, dir.path.caps)
-      | let err: String => return err
-      end
-    | false => None
-    | let err: String => return err
     end
     None
 

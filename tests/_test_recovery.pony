@@ -1,6 +1,7 @@
 use bp = "backpressure"
 use buffered = "buffered"
 use files = "files"
+use fmt = "format"
 use m = "msgpack"
 use net = "net"
 use proc = "process"
@@ -1350,6 +1351,18 @@ actor \nodoc\ _LockedRunner is
     end
     _cleanup_dir()
 
+// With blue and red these keys force another verifier step after 64 entries.
+primitive \nodoc\ _VerifyWords
+  fun apply(suffix: String): String =>
+    let text = recover trn String end
+    var n: USize = 0
+    while n < 63 do
+      text.append(n.string())
+      text.append(suffix)
+      n = n + 1
+    end
+    consume text
+
 class \nodoc\ iso _TestReplaySenderExample is pt.UnitTest
   fun name(): String => "integration/recovery/replay-sender-example"
 
@@ -1360,17 +1373,18 @@ class \nodoc\ iso _TestReplaySenderExample is pt.UnitTest
       try
         let ckpt = files.FilePath.from(root, "ckpt", root.caps)?
         h.assert_true(ckpt.mkdir())
+        let prefix = _VerifyWords(" ")
         let input2 = files.FilePath.from(root, "input2.txt", root.caps)?
         let f2 = files.CreateFile(input2) as files.File
-        f2.write("blue red\nblue\n")
+        f2.write(prefix + "blue red\nblue\n")
         f2.dispose()
         let input3 = files.FilePath.from(root, "input3.txt", root.caps)?
         let f3 = files.CreateFile(input3) as files.File
-        f3.write("blue red\nblue\nred\n")
+        f3.write(prefix + "blue red\nblue\nred\n")
         f3.dispose()
         let input1 = files.FilePath.from(root, "input1.txt", root.caps)?
         let f1 = files.CreateFile(input1) as files.File
-        f1.write("blue red\n")
+        f1.write(prefix + "blue red\n")
         f1.dispose()
         _ReplaySenderExampleRunner(h, root, ckpt, input2, input3, input1)
       else
@@ -1480,6 +1494,27 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
       _finish_stopping()
       return
     end
+    if (run_id == 60) or (run_id == 70) then
+      try
+        if overflow then error end
+        let code = (status as proc.Exited).exit_code()
+        if run_id == 60 then
+          let expected: String = "checkpoint 2 no-marker " + _digest()? + "\n"
+          if (code != 0) or (out != expected) or (err != "") then error end
+          _verify(70, "s-wrong")
+        else
+          let expected =
+            "Word Count / Input / checkpoint / read / " +
+            "incompatible checkpoint description\n"
+          if (code != 1) or (out != "") or (err != expected) then error end
+          _start_round(2)
+        end
+      else
+        _fail("verification " + run_id.string() + " " + status.string() +
+          " " + out + err)
+      end
+      return
+    end
     if (_round == 4) or (_round == 5) then
       match status
       | let ex: proc.Exited if ex.exit_code() == 1 => None
@@ -1532,15 +1567,45 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
     end
     _maybe_advance()
 
+  fun ref _verify(id: USize, stream: String) =>
+    let args: Array[String] val = ["verify"; _ckpt.path; stream]
+    match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, id, false)
+    | let p: proc.ProcessMonitor => _worker = p
+    | let err: proc.ProcessError => _fail("spawn verifier: " + err.string())
+    end
+
+  fun _digest(): String ? =>
+    let path = files.FilePath.from(_ckpt, "current", _ckpt.caps)?
+    let file = files.OpenFile(path) as files.File
+    try
+      let size = file.size()
+      if size < 32 then error end
+      file.seek_start(size - 32)
+      let trailer: Array[U8] val = file.read(32)
+      if (trailer.size() != 32) or (file.errno() isnt files.FileOK) then
+        error
+      end
+      let text = recover trn String(64) end
+      for byte in trailer.values() do
+        text.append(
+          fmt.Format.int[U8](byte, fmt.FormatHexSmallBare where prec = 2))
+      end
+      consume text
+    else error
+    then file.dispose()
+    end
+
   fun ref _maybe_advance() =>
     if (not _worker_ok) or (not _sender_ok) or (not _sink_done) then return end
     match _round
     | 1 =>
-      if _sink1.clone() != "blue, 1\nred, 1\nblue, 2\n" then
+      let expected: String =
+        _VerifyWords(", 1\n") + "blue, 1\nred, 1\nblue, 2\n"
+      if _sink1.clone() != expected then
         _fail("round 1 unexpected sink output: " + _sink1.clone())
         return
       end
-      _start_round(2)
+      _verify(60, "s-ex")
     | 2 =>
       if _sink2.clone() != "red, 2\n" then
         _fail("round 2 unexpected mid-resume output: " + _sink2.clone())
@@ -1614,6 +1679,7 @@ actor \nodoc\ _NoCodecRunner is (_RecSinkOwner & _RecProcOwner)
   let _h: pt.TestHelper
   let _dir: files.FilePath
   let _receiver: _MultiReceiver
+  var _port: U16 = 0
   var _proc: (proc.ProcessMonitor | None) = None
   var _stopping: Bool = false
   var _completed: Bool = false
@@ -1626,8 +1692,12 @@ actor \nodoc\ _NoCodecRunner is (_RecSinkOwner & _RecProcOwner)
 
   be sink_listened(port: U16) =>
     if _stopping or _completed then return end
-    let args: Array[String] val = ["replay-no-codec"; port.string(); _dir.path]
-    match \exhaustive\ _RecSpawn(_h.env, "typed", args, this, 1, false)
+    _port = port
+    _run(1, "replay-no-codec")
+
+  fun ref _run(id: USize, mode: String) =>
+    let args: Array[String] val = [mode; _port.string(); _dir.path]
+    match \exhaustive\ _RecSpawn(_h.env, "typed", args, this, id, false)
     | let p: proc.ProcessMonitor => _proc = p
     | let err: proc.ProcessError => _fail("spawn typed: " + err.string())
     end
@@ -1652,7 +1722,7 @@ actor \nodoc\ _NoCodecRunner is (_RecSinkOwner & _RecProcOwner)
     let want = "Typed / Input / config / stage 1 / Sum / missing state codec\n"
     match status
     | let ex: proc.Exited if (ex.exit_code() == 1) and (err == want) and
-        (out.size() == 0)
+        (out.size() == 0) and (not overflow)
     =>
       try
         if files.FilePath.from(_dir, "lock")?.exists() then
@@ -1663,7 +1733,9 @@ actor \nodoc\ _NoCodecRunner is (_RecSinkOwner & _RecProcOwner)
         _fail("lock path check failed")
         return
       end
-      _receiver.verify_unused()
+      if run_id == 1 then _run(2, "verify-no-codec")
+      else _receiver.verify_unused()
+      end
     else
       _fail("expected missing state codec failure, got " + status.string() +
         " err=" + err)

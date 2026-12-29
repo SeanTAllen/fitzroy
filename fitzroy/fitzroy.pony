@@ -184,6 +184,35 @@ primitive Fitzroy
       _CoordinatedLaunch(env, name, app, checkpoint, config)
     end
 
+  fun verify_checkpoint(
+    env: Env,
+    name: String,
+    app: Application[Replayable],
+    checkpoint: CheckpointConfig)
+  =>
+    """
+    Check the published image of a stopped single worker with a raw sink.
+    Use the same application, name, revision and stream ID as the worker.
+    The command locks the existing store and restores current with the
+    application codecs. It ignores pending and opens no network connections.
+
+    Verification calls application code before checking the digest.
+    Use deterministic callbacks without external side effects even on
+    malformed input. Reserve POSIX stdout and the process exit code for
+    this command. Keep redirected output outside the store. Drain stdout
+    and stderr concurrently through EOF.
+    Run this command alone. It can return before verification finishes.
+    On success it prints checkpoint POSITION MARKER DIGEST. POSITION
+    counts completed input frames. MARKER is finalized if the checkpoint
+    records the final window flush. Otherwise it is no-marker.
+    DIGEST is the image digest in lowercase hexadecimal. Check the process
+    exit status even after output. Errors go to stderr and set exit code 1.
+
+    A successful check cannot establish freshness, availability of later
+    input or whether the worker can start.
+    """
+    _VerifyCommand(env, name, app, checkpoint)
+
   fun to_committed_sink[A: Any val](
     pipeline: Pipeline[A, Replayable],
     codec: Codec[A],
