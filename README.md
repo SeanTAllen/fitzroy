@@ -545,6 +545,8 @@ The two-worker replay load test checks every output and checkpoint acknowledgmen
 
 The default test uses two full intervals. Set `FITZROY_LOAD_INTERVALS` to a value from 1 to 1024 in decimal digits without leading zeros. Runs with more than two intervals have a ten-minute deadline.
 
+The [Replay load workflow](.github/workflows/replay-load.yml) runs 1024 full intervals in release mode each Monday. You can also start it manually or run the same test locally.
+
 ```sh
 make config=release build
 FITZROY_LOAD_INTERVALS=1024 build/release/tests --sequential --ponymaxthreads=2 --only=integration/coord/load

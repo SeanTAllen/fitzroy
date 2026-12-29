@@ -1,0 +1,33 @@
+name: Replay load
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/ponylang/shared-docker-ci-standard-builder:nightly
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run 1024 checkpoint intervals and two restarts
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e FITZROY_LOAD_INTERVALS=1024 "$IMAGE" sh -ec '
+              set -o pipefail
+              apk add --no-cache openssl-dev
+              corral fetch
+              make config=release build/release/tests build/release/word_count
+              time build/release/tests --ponymaxthreads=2 --sequential \
+                --only=integration/coord/load | tee /tmp/replay
+              # PonyTest exits successfully when a filter matches no tests.
+              esc=$(printf "\033")
+              sed "s/${esc}\\[[0-9;]*m//g" /tmp/replay | \
+                grep -Fx -- "---- Passed: integration/coord/load"
+            '
