@@ -56,6 +56,8 @@ actor \nodoc\ Main is pt.TestList
     _LaunchUsage.tests(test)
     test(_TestCommittedLaunch)
     test(_TestPairLaunch)
+    test(_TestCommittedLoadRows)
+    test(_TestCommittedLoad)
     test(_TestCommittedCrash(false))
     test(_TestCommittedCrash(true))
     test(_TestPublicationLedger)

@@ -590,11 +590,14 @@ build/debug/tests --ponymaxthreads=2 --sequential --only=integration/coord/seede
 
 The two-worker replay load test checks every output and checkpoint acknowledgment. It restarts the workers to check the saved counts and starts them again with no new input. Each full interval has 128 frames. The first run ends with three more frames to force a partial checkpoint.
 
-The default test uses two full intervals. Set `FITZROY_LOAD_INTERVALS` to a value from 1 to 1024 in decimal digits without leading zeros. Runs with more than two intervals have a ten-minute deadline.
+On its first run, the committed load test sends two frames per interval to two workers. The first frame produces three records. The second produces none. The first restart adds two frames and checkpoints each one separately. The second restart adds no input. After each run the test checks every record in the receiver snapshot. It also checks that each worker directory contains exactly `pair.lock`, `pair.epoch` and `pair.current`.
 
-The [Replay load workflow](.github/workflows/replay-load.yml) runs 1024 full intervals in release mode each Monday. You can also start it manually or run the same test locally.
+By default, both tests use two full intervals on the first run. Set `FITZROY_LOAD_INTERVALS` to a value from 1 to 1024 in decimal digits without leading zeros. Runs with more than two intervals have a ten-minute deadline.
+
+The [Replay load workflow](.github/workflows/replay-load.yml) runs the raw TCP test with 1024 full intervals in release mode each Monday. You can also start it manually. To run both tests locally, use these commands.
 
 ```sh
 make config=release build
 FITZROY_LOAD_INTERVALS=1024 build/release/tests --sequential --ponymaxthreads=2 --only=integration/coord/load
+FITZROY_LOAD_INTERVALS=1024 build/release/tests --sequential --ponymaxthreads=2 --only=integration/committed-launch/load
 ```

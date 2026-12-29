@@ -20,13 +20,17 @@ class \nodoc\ iso _TestPairLaunch is pt.UnitTest
     let auth = files.FileAuth(h.env.root)
     let root = files.FilePath.mkdtemp(auth, "/tmp/fitz-launch-pair-")?
     h.long_test(time.Nanos.from_seconds(55))
-    h.dispose_when_done(_LaunchExample(h, root, true))
+    h.dispose_when_done(_LaunchExample(h, root, _LaunchPair))
+
+primitive \nodoc\ _LaunchSingle
+primitive \nodoc\ _LaunchPair
 
 actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   let _h: pt.TestHelper
   let _root: files.FilePath
   let _timers: time.Timers = time.Timers
   let _paired: Bool
+  let _load: (_CommittedLoad | None)
   let _plan: Array[String] val
   let _single: Array[String] val =
     [ "receiver"; "verify"; "other"; "parent"; "bad-id"; "closed"
@@ -57,15 +61,34 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   var _uncertain: Bool = false
   var _done: Bool = false
 
-  new create(h: pt.TestHelper, root: files.FilePath, paired: Bool = false) =>
-    _paired = paired
-    _plan = if paired then _pair else _single end
+  new create(
+    h: pt.TestHelper,
+    root: files.FilePath,
+    mode: (_LaunchSingle | _LaunchPair | _CommittedLoad) = _LaunchSingle)
+  =>
+    _paired = mode isnt _LaunchSingle
+    _load =
+      match mode
+      | let data: _CommittedLoad => data
+      end
+    _plan =
+      match \exhaustive\ mode
+      | _LaunchSingle => _single
+      | _LaunchPair => _pair
+      | let _: _CommittedLoad =>
+        [ "receiver"; "verify"; "connect-init"; "listen-init"
+          "first"; "snapshot"; "restart"; "final"; "empty"; "unchanged" ]
+      end
     _h = h
     _root = root
-    let limit: U64 = if paired then 45 else 35 end
+    let limit: U64 =
+      match mode
+      | let batch: _CommittedLoad if batch.intervals > 2 => 590
+      else if _paired then 45 else 35 end
+      end
     _timers(time.Timer(_PairAlarm(this), time.Nanos.from_seconds(limit)))
     try
-      let extra = if paired then "listener" else "other" end
+      let extra = if _paired then "listener" else "other" end
       for name in ["receiver"; extra; "worker"].values() do
         if not files.FilePath.from(root, name, root.caps)?.mkdir() then
           error
@@ -105,6 +128,31 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     else _fail("cannot start step")
     end
 
+  fun _directory_error(name: String): (String | None) =>
+    try
+      let path = files.FilePath.from(_root, name, _root.caps)?
+      let dir = files.Directory(path)?
+      let entries: Array[String] val =
+        try dir.entries()?
+        else error
+        then dir.dispose()
+        end
+      let expected = ["pair.lock"; "pair.epoch"; "pair.current"]
+      if entries.size() == expected.size() then
+        var found: USize = 0
+        for file in expected.values() do
+          if entries.contains(file, {(a, b) => a == b }) then
+            found = found + 1
+          end
+        end
+        if found == expected.size() then return None end
+      end
+      name + " / unexpected checkpoint files [" + ", ".join(entries.values()) +
+        "]"
+    else
+      name + " / cannot read checkpoint directory"
+    end
+
   fun ref _start() ? =>
     let d = _path("worker")
     let r = _path("receiver")
@@ -113,7 +161,19 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | "receiver" => _spawn(1, "receiver", ["init"; r])
     | "other" => _spawn(1, "receiver", ["init"; o])
     | "verify" | "snapshot" | "final" | "unchanged" =>
-      _spawn(1, "receiver", ["read"; r; _id])
+      var limit: (USize | None) = None
+      match _load
+      | let batch: _CommittedLoad if _step != "verify" =>
+        for name in ["worker"; "listener"].values() do
+          match _directory_error(name)
+          | let problem: String =>
+            _fail(problem)
+            return
+          end
+        end
+        limit = batch.snapshot(_id, _lineage, _step == "snapshot").size()
+      end
+      _spawn(1, "receiver", ["read"; r; _id] where stdout_limit = limit)
     | "unbound" => _spawn(1, "receiver", ["read"; o; _other])
     | "connect-init" | "connect-again" =>
       _example(["init-connector"; d; _id])
@@ -128,9 +188,12 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       _receiver_port = 0
       _input_port = 0
       let wrong = _step == "mismatch"
-      match _step
-      | "first" => _append("A a\n!\n")?
-      | "restart" => _append(if _paired then "a b b\n!\n" else "a b\n!\n" end)?
+      match (_load, _step)
+      | (let batch: _CommittedLoad, "first") => _append(batch.input)?
+      | (let _: _CommittedLoad, "restart") => _append("b a\n!\n")?
+      | (None, "first") => _append("A a\n!\n")?
+      | (None, "restart") =>
+        _append(if _paired then "a b b\n!\n" else "a b\n!\n" end)?
       end
       let path = if wrong then o else r end
       let id = if wrong then _other else _id end
@@ -176,10 +239,12 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     role: USize,
     binary: String,
     args: Array[String] val,
-    listen: Bool = false)
+    listen: Bool = false,
+    stdout_limit: (USize | None) = None)
   =>
     match \exhaustive\
-      _RecSpawn(_h.env, binary, args, this, role, listen, role == 4)
+      _RecSpawn(
+        _h.env, binary, args, this, role, listen, role == 4, stdout_limit)
     | let p: proc.ProcessMonitor =>
       match role
       | 1 => _server = p
@@ -221,7 +286,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         return
       end
       _input_port = port
-      if _step == "empty" then
+      if (_step == "empty") and (_load is None) then
         _spawn(3, "tests", ["--fitzroy-end-sender"; port.string()])
       else
         _spawn(
@@ -251,7 +316,10 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     end
     if _problem is None then
       try
-        if overflow then error end
+        if overflow then
+          _fail("output limit exceeded for role " + run_id.string())
+          return
+        end
         if _step == "preflight" then
           _preflight(run_id, status, out, err)?
           _next()
@@ -261,10 +329,17 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         (let stdout, let stderr) = _expect(run_id, out)?
         let expected: I32 = if stderr == "" then 0 else 1 end
         if (code != expected) or (out != stdout) or (err != stderr) then
-          error
+          _CheckStream(_h, "stdout", stdout, out)
+          _CheckStream(_h, "stderr", stderr, err)
+          let detail = if err != stderr then "\n" + err else "" end
+          _fail(
+            "unexpected role " + run_id.string() + " result, expected exit " +
+              expected.string() + ", got " + code.string() + detail)
+          return
         end
       else
-        _fail("unexpected role " + run_id.string() + "\n" + out + err)
+        let detail = if _load is None then out + err else err end
+        _fail("unexpected role " + run_id.string() + " result\n" + detail)
         return
       end
     end
@@ -349,12 +424,17 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | "first" | "restart" | "empty" =>
       if _paired and (_peer == 0) then error end
       if (_receiver_port == 0) or (_input_port == 0) then error end
-      let n = if _step == "first" then "2" else "4" end
+      let n =
+        match _load
+        | let batch: _CommittedLoad => batch.position(_step == "first")
+        else if _step == "first" then "2" else "4" end
+        end
       match role
       | 1 => return (_listening(_receiver_port) + "confirmed\n", "")
       | 2 =>
         return (_listening(_input_port) + "ready\nrecords " + n + "\n", "")
-      | 3 if _step == "empty" => return ("resume 4 lines\nend 4\nclosed\n", "")
+      | 3 if (_step == "empty") and (_load is None) =>
+        return ("resume 4 lines\nend 4\nclosed\n", "")
       | 3 => return ("", "")
       | 4 =>
         let line = "peer 127.0.0.1 " + _peer.string() + "\n"
@@ -372,6 +452,10 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     match _step
     | "verify" => return _CommandScript.transcript("unbound", _id)?
     | "unbound" => return _CommandScript.transcript("unbound", _other)?
+    end
+    match _load
+    | let batch: _CommittedLoad =>
+      return batch.snapshot(_id, _lineage, _step == "snapshot")
     end
     let epoch = if _paired then "1" else "2" end
     let next = if _paired then "2" else "3" end

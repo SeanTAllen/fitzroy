@@ -5,18 +5,26 @@ class \nodoc\ iso _TestReplayLoad is pt.UnitTest
 
   fun apply(h: pt.TestHelper) ? =>
     let intervals =
+      match \exhaustive\ _LoadIntervals.read(h)
+      | let count: USize => count
+      | None => return
+      end
+    let seconds: U64 = if intervals > 2 then 600 else 45 end
+    _TestPair("load", _LoadRounds(intervals), seconds).apply(h)?
+
+primitive \nodoc\ _LoadIntervals
+  fun read(h: pt.TestHelper): (USize | None) =>
+    let intervals =
       try _LoadIntervals(h.env.vars)?
       else
         h.fail(
           "FITZROY_LOAD_INTERVALS must be 1 to 1024 in decimal digits " +
             "without leading zeros")
-        return
+        return None
       end
     h.log("FITZROY_LOAD_INTERVALS=" + intervals.string())
-    let seconds: U64 = if intervals > 2 then 600 else 45 end
-    _TestPair("load", _LoadRounds(intervals), seconds).apply(h)?
+    intervals
 
-primitive \nodoc\ _LoadIntervals
   fun apply(vars: Array[String] val): USize ? =>
     let prefix = "FITZROY_LOAD_INTERVALS="
     for entry in vars.values() do
