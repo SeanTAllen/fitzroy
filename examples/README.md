@@ -16,7 +16,7 @@ Forwards each binary body through an identity stage and writes four zero bytes a
 
 ## [multi_partition_detector](multi_partition_detector/)
 
-Checks a separate sequence for each key and includes the last four numbers in each output frame. Use `key_by` with a `StateComputation` to detect gaps and duplicates. Run locally or on two workers with a codec for each reading type.
+Checks a separate sequence for each key and includes the last four numbers in each output frame. Use `key_by` with a `StateComputation` to detect gaps and duplicates. Run locally or on two workers with a codec for each reading type. Add checkpoint arguments to restore the histories on restart.
 
 ## [alerts_stateless](alerts_stateless/)
 
