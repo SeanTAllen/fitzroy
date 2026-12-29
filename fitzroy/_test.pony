@@ -5,6 +5,10 @@ use pt = "pony_test"
 actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
+      if env.args(1)? == "--handover" then
+        _Handover(env)
+        return
+      end
       if env.args(1)? == "--fitzroy-coord-helper" then
         _CoordHelper.run(env)
         return

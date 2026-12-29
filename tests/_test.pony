@@ -32,6 +32,10 @@ actor \nodoc\ Main is pt.TestList
         w.Main(f.Main.make().observe_locks(env, dir))
         return
       end
+      if env.args(1)? == "--handover" then
+        f.Main(env)
+        return
+      end
       if (env.args(1)? == "--fitzroy-storage-helper") or
         (env.args(1)? == "--fitzroy-coord-helper")
       then
