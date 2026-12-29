@@ -84,4 +84,18 @@ Both workers report the same membership while they process input.
 {"processing_messages":true,"worker_names":["initializer","worker1"],"worker_count":2}
 ```
 
-The listener is `initializer`. The connector is `worker1`. Each reports its own [processing state](../../README.md#query-cluster-status). Press Ctrl-D in the sender terminal to finish. Both workers report `records 0` and exit.
+The listener is `initializer`. The connector is `worker1`. Each reports its own [processing state](../../README.md#query-cluster-status).
+
+To see which worker owns the input, send the source ID query to each status port.
+
+```sh
+printf '\000\000\000\002\000\016' | nc -N -w 6 127.0.0.1 STATUS_PORT | tail -c +7
+```
+
+The listener returns `{"source_ids":[]}`. The connector returns the ID for slot zero of the source named `Input`.
+
+```json
+{"source_ids":["36495755345162841133819368395580604978"]}
+```
+
+Press Ctrl-D in the sender terminal to finish. Both workers report `records 0` and exit.

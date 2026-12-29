@@ -16,6 +16,7 @@ actor \nodoc\ _StatusQuery is
   let _root: AmbientAuth
   let _port: String
   let _retries: USize
+  let _request: String
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _response: _Transcript = _Transcript(256)
 
@@ -24,11 +25,13 @@ actor \nodoc\ _StatusQuery is
     root: AmbientAuth,
     port: String,
     expected: String,
-    retries: USize = 0)
+    retries: USize = 0,
+    request: String = "\x00\x00\x00\x02\x00\x09")
   =>
     _root = root
     _port = port
     _retries = retries
+    _request = request
     _probe = probe
     _expected = expected
     _socket =
@@ -41,7 +44,7 @@ actor \nodoc\ _StatusQuery is
     _probe.failed("status connection failed")
 
   fun ref _on_connected() =>
-    match _socket.send("\x00\x00\x00\x02\x00\x09")
+    match _socket.send(_request)
     | let _: net.SendError =>
       _probe.failed("status request failed")
       _socket.hard_close()
@@ -57,7 +60,7 @@ actor \nodoc\ _StatusQuery is
     let bytes = _response.string()
     // The connector can print ready before the listener handles started.
     if (_retries > 0) and (bytes == "\x00\x00\x00\x02\x00\x0b") then
-      _StatusQuery(_probe, _root, _port, _expected, _retries - 1)
+      _StatusQuery(_probe, _root, _port, _expected, _retries - 1, _request)
     elseif _response.overflow() then
       _probe.failed("status reply exceeds 256 bytes")
     elseif bytes != _expected then
@@ -83,6 +86,17 @@ actor \nodoc\ _StatusQuery is
       bytes.size().string()
 
 primitive \nodoc\ _StatusExpected
+  fun sources(paired: Bool, listener: Bool): String =>
+    let body: String val =
+      if listener then
+        "{\"source_ids\":[]}"
+      elseif paired then
+        "{\"source_ids\":[\"36495755345162841133819368395580604978\"]}"
+      else
+        "{\"source_ids\":[\"9810936489719259042164684688442836329\"]}"
+      end
+    String.from_array([0; 0; 0; body.size().u8() + 2; 0; 15]) + body
+
   fun running(paired: Bool): String =>
     let body: String val =
       if paired then

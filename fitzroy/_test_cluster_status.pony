@@ -6,19 +6,28 @@ class \nodoc\ iso _TestStatusPhase is pt.UnitTest
   fun apply(h: pt.TestHelper) =>
     let life = _Lifecycle(_Connecting)
     h.assert_true(life.status() is _Uninitialized)
+    h.assert_false(life.source_bound())
     h.assert_true(life.connected())
+    h.assert_false(life.source_bound())
     h.assert_true(life.bound())
+    h.assert_true(life.source_bound())
     h.assert_true(life.status() is _Uninitialized)
     h.assert_true(life.accept())
+    h.assert_true(life.source_bound())
     h.assert_true(life.status() is _Uninitialized)
     h.assert_true(life.started())
+    h.assert_true(life.source_bound())
     h.assert_true(life.status() is _Running)
     h.assert_true(life.drain())
+    h.assert_true(life.source_bound())
     h.assert_true(life.status() is _Draining)
     h.assert_true(life.drained())
+    h.assert_false(life.source_bound())
     h.assert_true(life.status() is _Finished)
     let failed = _Lifecycle(_Binding)
+    h.assert_true(failed.bound())
     h.assert_true(failed.fail())
+    h.assert_false(failed.source_bound())
     h.assert_true(failed.status() is _Finished)
 
 class \nodoc\ iso _TestStatusPort is pt.UnitTest
@@ -38,12 +47,23 @@ class \nodoc\ iso _TestStatusWire is pt.UnitTest
 
   fun apply(h: pt.TestHelper) ? =>
     let request: Array[U8] val = [0; 0; 0; 2; 0; 9]
-    h.assert_true(_StatusWire.request(request))
-    h.assert_false(_StatusWire.request(request.trim(0, 5)))
+    h.assert_true(_StatusWire.request(request) is _ClusterQuery)
+    let ids: Array[U8] val = [0; 0; 0; 2; 0; 14]
+    h.assert_true(_StatusWire.request(ids) is _SourceIdsQuery)
+    h.assert_eq[String](
+      "9810936489719259042164684688442836329",
+      _StatusWire.source_id("Input", false)?)
+    h.assert_eq[String](
+      "36495755345162841133819368395580604978",
+      _StatusWire.source_id("Input", true)?)
+    h.assert_eq[String](
+      "76305392602492389714535964940095789819",
+      _StatusWire.source_id("Other", false)?)
+    h.assert_true(_StatusWire.request(request.trim(0, 5)) is None)
     for i in request.keys() do
       let wrong = request.clone()
       wrong.update(i, 1)?
-      h.assert_false(_StatusWire.request(consume wrong))
+      h.assert_true(_StatusWire.request(consume wrong) is None)
     end
     h.assert_eq[String](
       "\x00\x00\x00\x02\x00\x0b", _bytes(_Uninitialized, true))

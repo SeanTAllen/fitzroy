@@ -51,6 +51,11 @@ actor _Accept is net.TCPListenerActor
     _env.out.flush()
     _listen(_peer_port)
 
+  be source_ids_query(client: _StatusClient) =>
+    if _life.status() is _Finished then client.dispose()
+    else client.sources(None)
+    end
+
   be status_query(client: _StatusClient) =>
     client.reply(_life.status(), true)
 

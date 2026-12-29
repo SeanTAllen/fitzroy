@@ -353,7 +353,7 @@ Use `Fitzroy.build_application_with_status` for one plain TCP input. Choose an a
 f.Fitzroy.build_application_with_status(env, "Word Count", app, 0, worker)
 ```
 
-The worker prints `status 127.0.0.1 PORT` before its peer or source address. Keep track of which process printed each address. The status listener accepts up to eight simultaneous connections. Each connection has five seconds to complete one query. Send the six bytes `00 00 00 02 00 09` in hexadecimal. The worker sends one reply and closes the connection. A malformed query stops only that connection.
+The worker prints `status 127.0.0.1 PORT` before its peer or source address. Keep track of which process printed each address. The status listener accepts up to eight simultaneous connections. Each connection has five seconds to complete one query. For cluster status, send the six bytes `00 00 00 02 00 09` in hexadecimal. The worker sends one reply and closes the connection. A malformed query stops only that connection.
 
 Each response starts with a four-byte big-endian length. It counts the two-byte big-endian message ID and the body. ID 11 has no body. It means that startup is incomplete. ID 10 carries a JSON object with these fields.
 
@@ -362,6 +362,10 @@ Each response starts with a four-byte big-endian length. It counts the two-byte 
 - `processing_messages` is true after this worker starts processing and false when it starts to drain. A worker waiting for more input still reports true.
 
 Each worker reports its own state. The two workers can enter or leave processing at different times. The names describe the configured job. They do not prove that the other process is alive. A missing or incomplete reply gives no status. The listener closes when the worker finishes or fails. If the status listener closes unexpectedly after startup, the worker reports the loss on stderr and continues processing.
+
+To list the worker's source IDs, send `00 00 00 02 00 0e` on a new connection. The response has ID 15. Its JSON body contains one field, `source_ids`, an array of decimal strings. The local worker or connector lists one ID from the time the input listener binds through drain. Before the input binds, the list is empty. The paired sink always returns an empty list. A listed ID identifies a source slot. It does not tell you whether a sender has connected.
+
+Fitzroy uses [Wallaroo's TCP source numbering](https://github.com/SeanTAllen/wallaroo/blob/2b985a3e756786139316c72ebcca342346546ba7/lib/wallaroo/core/source/tcp_source/tcp_source_coordinator.pony#L164-L169) with the Fitzroy source name and slot zero. The same source name and worker name give the same ID across runs. Use the ID only within a job. If the system cannot compute the ID, the worker closes that query connection without a reply.
 
 See [Query the workers](examples/multi_worker_forwarding/#query-the-workers) for the shell commands.
 

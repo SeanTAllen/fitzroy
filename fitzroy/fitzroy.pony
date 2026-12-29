@@ -145,9 +145,10 @@ primitive Fitzroy
     requests an available port. Read the status address from stdout.
     A conflict with a configured port stops startup.
 
-    Each connection accepts one Wallaroo cluster status query. The
-    response describes this worker's processing phase and configured
-    membership. It does not check whether the other worker is alive.
+    Send one query per connection. Cluster status reports this worker's
+    processing phase and configured membership. It does not check whether
+    the other worker is alive. A source ID query lists this worker's
+    source slot from the time the source binds through drain.
     """
     match \exhaustive\ worker
     | None => app._launch(env, name, status_port)

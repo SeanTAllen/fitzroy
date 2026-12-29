@@ -147,6 +147,7 @@ actor \nodoc\ _Probe is
   var _status_port: String = ""
   var _listener_status: String = ""
   var _pending_port: String = ""
+  var _pending_input: String = ""
   var _checked: USize = 0
   var _checking: Bool = false
   var _port: U16 = 0
@@ -408,14 +409,12 @@ actor \nodoc\ _Probe is
         let offset = prefix.size() - address.size()
         _address = prefix.trim(0, offset + line.size() + 1)
         if _result is _AwaitClient then return end
-        _socket =
-          net.TCPConnection.client(
-            net.TCPConnectAuth(_h.env.root),
-            "127.0.0.1",
-            port,
-            "",
-            this,
-            this)
+        if _status_enabled() then
+          _pending_input = port
+          _query_sources(_status_port, false)
+          return
+        end
+        _open_input(port)
       else
         _fail("invalid listener address")
         return
@@ -425,6 +424,19 @@ actor \nodoc\ _Probe is
       _ready = true
       _start()
     end
+
+  fun ref _open_input(port: String) =>
+    _socket =
+      net.TCPConnection.client(
+        net.TCPConnectAuth(_h.env.root), "127.0.0.1", port, "", this, this)
+
+  fun _query_sources(port: String, listener: Bool) =>
+    _StatusQuery(
+      this,
+      _h.env.root,
+      port,
+      _StatusExpected.sources(_paired, listener)
+      where request = "\x00\x00\x00\x02\x00\x0e")
 
   fun ref _connection(): net.TCPConnection => _socket
 
@@ -449,6 +461,8 @@ actor \nodoc\ _Probe is
       let args = _peer_args(_port.string(), "connect", _pending_port)
       _pending_port = ""
       _child = _launch_child(this, args)
+    elseif _pending_input != "" then
+      _open_input(_pending_input = "")
     else
       _checked = _checked + 1
       _checking = false
@@ -462,15 +476,20 @@ actor \nodoc\ _Probe is
     if _started or (not _connected) or (not _ready) then return end
     if _status_enabled() then
       if _checking then return end
-      if (_checked == 0) or (_paired and (_checked == 1)) then
+      if (_checked < 2) or (_paired and (_checked < 4)) then
         _checking = true
-        let port = if _checked == 0 then _status_port else _listener_status end
-        _StatusQuery(
-          this,
-          _h.env.root,
-          port,
-          _StatusExpected.running(_paired),
-          if _checked == 1 then 32 else 0 end)
+        let listener = _checked >= 2
+        let port = if listener then _listener_status else _status_port end
+        if (_checked % 2) == 0 then
+          _StatusQuery(
+            this,
+            _h.env.root,
+            port,
+            _StatusExpected.running(_paired),
+            if listener then 32 else 0 end)
+        else
+          _query_sources(port, listener)
+        end
         return
       end
     end

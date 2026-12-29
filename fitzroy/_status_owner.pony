@@ -1,36 +1,69 @@
 use buffered = "buffered"
 use collections = "collections"
+use crypto = "crypto"
 use net = "net"
 
 primitive _Uninitialized
 
 type _StatusPhase is (_Uninitialized | _Running | _Draining | _Finished)
 
+primitive _ClusterQuery
+primitive _SourceIdsQuery
+
 primitive _StatusWire
-  fun request(data: Array[U8] box): Bool =>
+  fun _initializer(): String => "initializer"
+  fun _worker(): String => "worker1"
+
+  fun request(data: Array[U8] box): (_ClusterQuery | _SourceIdsQuery | None) =>
+    if data.size() != 6 then return None end
     try
-      (data.size() == 6) and (data(0)? == 0) and (data(1)? == 0) and
-        (data(2)? == 0) and (data(3)? == 2) and (data(4)? == 0) and
-        (data(5)? == 9)
+      if (data(0)? != 0) or (data(1)? != 0) or (data(2)? != 0) or
+        (data(3)? != 2) or (data(4)? != 0)
+      then
+        return None
+      end
+      match data(5)?
+      | 9 => _ClusterQuery
+      | 14 => _SourceIdsQuery
+      end
     else
       _Unreachable()
-      false
+      None
     end
 
   fun reply(phase: (_Uninitialized | _Running | _Draining), pair: Bool)
     : Array[ByteSeq] val
   =>
-    let w = buffered.Writer
-    if phase is _Uninitialized then
-      return w .> u32_be(2) .> u16_be(11).done()
-    end
+    if phase is _Uninitialized then return _frame(11, "") end
     let names: Array[String] val =
-      if pair then ["initializer"; "worker1"] else ["initializer"] end
+      if pair then [_initializer(); _worker()] else [_initializer()] end
     let body: String val =
       "{\"processing_messages\":" + (phase is _Running).string() +
       ",\"worker_names\":[\"" + "\",\"".join(names.values()) +
       "\"],\"worker_count\":" + names.size().string() + "}"
-    w .> u32_be(body.size().u32() + 2) .> u16_be(10) .> write(body).done()
+    _frame(10, body)
+
+  fun sources(slot: ((String, Bool) | None)): Array[ByteSeq] val ? =>
+    let ids: String val =
+      match slot
+      | (let name: String, let paired: Bool) =>
+        "\"" + source_id(name, paired)? + "\""
+      else ""
+      end
+    _frame(15, "{\"source_ids\":[" + ids + "]}")
+
+  fun source_id(name: String, paired: Bool): String ? =>
+    // Wallaroo numbers TCP slots from zero and reads the digest as a
+    // little-endian integer. This ID labels a source within one job.
+    let worker = if paired then _worker() else _initializer() end
+    let key: String val = worker + ":" + name + " source 0"
+    let reader = buffered.Reader
+    reader.append(crypto.MD5(key)?)
+    reader.u128_le()?.string()
+
+  fun _frame(id: U16, body: String): Array[ByteSeq] val =>
+    let w = buffered.Writer
+    w .> u32_be(body.size().u32() + 2) .> u16_be(id) .> write(body).done()
 
 primitive _StatusPort
   fun available(port: U16, endpoints: _Endpoints, peer: U16): Bool =>
@@ -48,6 +81,7 @@ interface tag _StatusOwner
   be status_lost()
   be status_bound(port: U16)
   be status_query(client: _StatusClient)
+  be source_ids_query(client: _StatusClient)
   be failed(reason: String)
 
 actor _StatusListener is net.TCPListenerActor
@@ -129,12 +163,12 @@ actor _StatusClient is
     _socket.hard_close()
 
   fun ref _on_received(data: Array[U8] iso): net.ReadAction =>
-    if _StatusWire.request(consume data) then
-      // A client can close its write side before the owner replies.
-      _socket.mute()
-      _owner.status_query(this)
-    else
-      _socket.hard_close()
+    // A client can close its write side before the owner replies.
+    _socket.mute()
+    match \exhaustive\ _StatusWire.request(consume data)
+    | _ClusterQuery => _owner.status_query(this)
+    | _SourceIdsQuery => _owner.source_ids_query(this)
+    | None => _socket.hard_close()
     end
     net.YieldReading
 
@@ -142,9 +176,17 @@ actor _StatusClient is
     match \exhaustive\ phase
     | _Finished => _socket.hard_close()
     | let live: (_Uninitialized | _Running | _Draining) =>
-      match _socket.send(_StatusWire.reply(live, pair))
-      | let _: net.SendError => _socket.hard_close()
-      end
+      _send(_StatusWire.reply(live, pair))
+    end
+
+  be sources(slot: ((String, Bool) | None)) =>
+    try _send(_StatusWire.sources(slot)?)
+    else _socket.hard_close()
+    end
+
+  fun ref _send(frame: Array[ByteSeq] val) =>
+    match _socket.send(frame)
+    | let _: net.SendError => _socket.hard_close()
     end
 
   fun ref _on_sent(token: net.SendToken) => _socket.hard_close()
