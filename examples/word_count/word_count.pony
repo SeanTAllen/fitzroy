@@ -36,7 +36,15 @@ class val _RecoverableMode
     stream_id = stream_id'
     peer = peer'
 
-type _RunMode is (_PlainMode | _RecoverableMode)
+class val _VerifyMode
+  let checkpoint: f.CheckpointConfig
+  let stream_id: String
+
+  new val create(checkpoint': f.CheckpointConfig, stream_id': String) =>
+    checkpoint = checkpoint'
+    stream_id = stream_id'
+
+type _RunMode is (_PlainMode | _RecoverableMode | _VerifyMode)
 
 actor Main
   new create(env: Env) =>
@@ -53,26 +61,52 @@ actor Main
       else f.Fitzroy.build_application(env, "Word Count", app, mode.worker)
       end
     | let mode: _RecoverableMode =>
-      let input =
-        f.ReplaySourceConfig[String](_Decode, "127.0.0.1", 0, mode.stream_id)
-      let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", mode.port)
-      let app =
-        _build[f.Replayable](
-          f.Fitzroy.replay_source[String]("Input", input), output)
       f.Fitzroy.build_recoverable_application(
-        env, "Word Count", app, mode.checkpoint, mode.peer)
+        env,
+        "Word Count",
+        _replay(mode.stream_id, mode.port),
+        mode.checkpoint,
+        mode.peer)
+    | let mode: _VerifyMode =>
+      // Verification builds the same pipeline but never uses the sink port.
+      f.Fitzroy.verify_checkpoint(
+        env, "Word Count", _replay(mode.stream_id, 1), mode.checkpoint)
     | None =>
       env.err.print(
         "usage: word_count SINK_PORT " +
           "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
-          "EVERY_FRAMES STREAM_ID [listen|connect PORT]]")
+          "EVERY_FRAMES STREAM_ID [listen|connect PORT]]\n" +
+          "       word_count verify DIR STREAM_ID")
       env.exitcode(1)
     end
 
+  fun _revision(): String => "word-count/1"
+
+  fun _replay(stream_id: String, port: U16): f.Application[f.Replayable] =>
+    let input = f.ReplaySourceConfig[String](_Decode, "127.0.0.1", 0, stream_id)
+    let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", port)
+    _build[f.Replayable](
+      f.Fitzroy.replay_source[String]("Input", input), output)
+
+  fun _checkpoint(
+    env: Env,
+    path: String,
+    every: U64)
+    : f.CheckpointConfig ?
+  =>
+    if path.size() == 0 then error end
+    let dir = files.FilePath(files.FileAuth(env.root), path)
+    f.MakeCheckpointConfig(dir, _revision(), every) as f.CheckpointConfig
+
   fun _parse(env: Env): (_RunMode | None) =>
-    let revision = "word-count/1"
     try
       let arg = env.args(1)?
+      if arg == "verify" then
+        if env.args.size() != 4 then error end
+        let stream = env.args(3)?
+        if stream.size() == 0 then error end
+        return _VerifyMode(_checkpoint(env, env.args(2)?, 1)?, stream)
+      end
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
       var argc = env.args.size()
@@ -94,27 +128,21 @@ actor Main
         if number.string() != peer then error end
         let worker =
           match env.args(2)?
-          | "listen" => f.WorkerConfig.listen(revision, number)
+          | "listen" => f.WorkerConfig.listen(_revision(), number)
           | "connect" if number != 0 =>
-            f.WorkerConfig.connect(revision, number)
+            f.WorkerConfig.connect(_revision(), number)
           else error
           end
         _PlainMode(port, worker, status)
       | 6 | 8 =>
         if env.args(2)? != "checkpoint" then error end
         let dir_arg = env.args(3)?
-        if dir_arg.size() == 0 then error end
         let every_arg = env.args(4)?
         let every = every_arg.u64()?
         if (every == 0) or (every.string() != every_arg) then error end
         let stream_id = env.args(5)?
         if stream_id.size() == 0 then error end
-        let dir = files.FilePath(files.FileAuth(env.root), dir_arg)
-        let checkpoint =
-          match \exhaustive\ f.MakeCheckpointConfig(dir, revision, every)
-          | let cfg: f.CheckpointConfig => cfg
-          | let _: f.CheckpointConfigError => error
-          end
+        let checkpoint = _checkpoint(env, dir_arg, every)?
         let peer = if env.args.size() == 8 then _peer(env.args)? end
         _RecoverableMode(port, checkpoint, stream_id, peer)
       else error

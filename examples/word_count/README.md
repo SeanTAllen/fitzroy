@@ -74,23 +74,66 @@ Press Ctrl-D in the sender terminal to finish. The worker prints `records 1`.
 
 ## Run with checkpoints and recovery
 
-Create a private, non-symlink checkpoint directory and an input file with one frame per line. Start the raw TCP receiver in the first terminal, then start the recoverable worker in the second terminal.
+Use a private checkpoint directory that is not a symlink. Start the raw TCP receiver in the first terminal, then start the recoverable worker in the second terminal.
 
 ```sh
 CKPT_DIR=$(mktemp -d)
-printf 'Blue,,blue\nRED\n' > "$CKPT_DIR/input.txt"
 build/release/word_count 9001 checkpoint "$CKPT_DIR" 1 demo-stream
 ```
 
-The worker prints `listening 127.0.0.1 PORT`. In the third terminal, run the [replay sender](../replay_sender/README.md) with that port, the same `CKPT_DIR` input file and the same stream ID.
+The worker prints `listening 127.0.0.1 PORT`. In the third terminal, create an input file outside the checkpoint directory. Run the [replay sender](../replay_sender/README.md) with that port and the same stream ID. Keep both terminals open for the restart.
 
 ```sh
-build/release/replay_sender 127.0.0.1 PORT "$CKPT_DIR/input.txt" demo-stream
+INPUT=$(mktemp)
+printf 'Blue,,blue\nRED\n' > "$INPUT"
+build/release/replay_sender 127.0.0.1 PORT "$INPUT" demo-stream
 ```
 
 The worker saves a checkpoint after every `1` completed frame (the fourth argument, `EVERY_FRAMES`) and saves a final checkpoint on a clean end of stream when unsaved frames remain. On each checkpoint, the worker serializes all word counters and syncs disk while input pauses. Use a larger `EVERY_FRAMES` value for larger runs. If the worker stops after a checkpoint, restart it with the same checkpoint directory and stream ID. It restores the saved word counters and input position, sends `RESUME` with that position and stream ID, and continues from the next frame.
 
 Checkpoints are unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. The replay connection uses plaintext TCP on loopback. Use a trusted host.
+
+## Verify a stopped copy
+
+After the worker prints `records 2` and exits successfully, use the worker terminal to save a copy. Keep the original input in the sender terminal.
+
+```sh
+SAVED=$(mktemp -d)
+cp "$CKPT_DIR/lock" "$CKPT_DIR/current" "$SAVED/"
+build/release/word_count verify "$CKPT_DIR" demo-stream
+build/release/word_count verify "$SAVED" demo-stream
+```
+
+Check that both commands exit successfully. Both lines must start with `checkpoint 2 no-marker` and end with the same digest. Word Count has no windows, so it saves no final window marker. Verification uses the application codecs and opens no sockets.
+
+Restart the receiver. In the worker terminal, start the original worker again.
+
+```sh
+build/release/word_count 9001 checkpoint "$CKPT_DIR" 1 demo-stream
+```
+
+In the sender terminal, append one frame. Use the new listening port for `PORT`.
+
+```sh
+printf 'blue\n' >> "$INPUT"
+build/release/replay_sender 127.0.0.1 PORT "$INPUT" demo-stream
+```
+
+The receiver prints only `blue, 3`. After the worker prints `records 3` and exits successfully, restart the receiver. In the worker terminal, move the original directory aside. Start a replacement from a working copy of the saved files.
+
+```sh
+WORK=$(mktemp -d)
+OLD=$(mktemp -d)
+mv "$CKPT_DIR" "$OLD/original"
+cp "$SAVED/lock" "$SAVED/current" "$WORK/"
+build/release/word_count 9001 checkpoint "$WORK" 1 demo-stream
+```
+
+Run the sender again with the new port and the same three-frame file. Do not append another frame. The receiver prints `blue, 3` again. The replacement restores the count of two and requests input after frame two. Raw TCP can repeat output.
+
+Keep the complete input file with its original frame numbers. The sender treats a file that ends at the saved position as complete. Neither the sender nor the verifier can detect a missing tail in that file. A source that knows it lost the next frame must report `UNAVAILABLE`.
+
+This exercise uses local storage. For a backup, stop the writer before copying and keep it stopped during the copy. Keep the previous backup until the storage system confirms the new copy is durable. Retain input for the oldest copy you might need even if the running worker acknowledges later frames. Prevent the old worker from restarting before you start the replacement.
 
 ## Recover with two workers
 

@@ -455,6 +455,16 @@ Each checkpoint records the application name, revision, source name, replay prot
 
 Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. The final checkpoint for [replayable sliding windows](#replayable-sliding-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
 
+#### Verify a single-worker checkpoint
+
+Call `Fitzroy.verify_checkpoint(env, name, app, checkpoint)` in a separate process with the worker stopped. Use the same `Application[Replayable]`, application name, revision and stream ID as the run. Use a private, writable directory with the existing `lock` and `current` files. The interval does not affect verification. This command supports one worker with a raw TCP sink.
+
+The command locks the store and restores `current` with the application codecs. It checks the image digest and the end of the file. It opens no sockets and leaves the files unchanged. It ignores `pending`. A later launch can still fail, for example if the worker cannot remove `pending`.
+
+The command can return before the check finishes. Read stdout through EOF and check the process exit status. On failure, read stderr and discard any output. On success, stdout contains one line of the form `checkpoint POSITION MARKER DIGEST`. The position counts completed input frames. The marker is `finalized` if the image records the final window flush. Otherwise it is `no-marker`, even after a successful run without windows. The digest is the stored SHA-256 value in lowercase hexadecimal.
+
+Two images can have the same position and different window state. Repeating `END` on an earlier image can repeat the final output. A digest cannot tell you which copy is newer. The check cannot establish that a copy is durable or that later input is available. See [Word Count](examples/word_count/#verify-a-stopped-copy) for a restart from a saved copy.
+
 #### Committed output
 
 Use a [CommittedApplication](fitzroy/committed_application.pony) with a replay source and one worker or [a pair of workers](#commit-with-two-workers). The [Committed Word Count walkthrough](examples/committed_word_count/) shows both arrangements and how to check the ledger after a restart.
