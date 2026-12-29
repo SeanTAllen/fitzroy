@@ -179,7 +179,7 @@ The connector reports the left input count. The listener reports the combined in
 
 ### Keyed windows
 
-Use one window stage on one worker. Plain TCP inputs support all window types. Replay supports [aligned sliding windows](#replayable-sliding-windows) and [count windows](#count-windows). [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
+Use one window stage on one worker. Plain TCP inputs support all window types. Replay supports [aligned range windows](#replayable-range-windows) and [count windows](#count-windows). [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
 
 ```pony
 let windows = f.Fitzroy.range_windows(5_000_000_000)
@@ -201,9 +201,9 @@ Each key starts at its first watermark minus a random offset of up to 80 percent
 
 An event in the current window contributes to its total, even at the last nanosecond. When the watermark passes that nanosecond, Fitzroy closes the window and starts the next one at the watermark. It skips the gap on a large jump. An event at the new start contributes to the new window.
 
-For each input, Fitzroy checks only its key. The worker schedules a sweep two ranges after it starts reading input and two ranges after each completed sweep. Timer resolution, pending computations and writes can delay a sweep. An ordinary sweep checks all keys against the last watermark that reached the window stage.
+For each input, Fitzroy checks only its key. [Replay](#replayable-range-windows) flushes open windows on `END`. With plain TCP, the worker schedules a sweep two ranges after it starts reading input and two ranges after each completed sweep. Timer resolution, pending computations and writes can delay a sweep. An ordinary sweep checks all keys against the last watermark that reached the window stage.
 
-After four ranges without input to that stage, the next sweep flushes outstanding windows. The worker then skips scans until input resumes. Closing the input between frames also flushes windows. For each key, the worker adds one range to the greater of the first watermark for that key and its highest event timestamp. If this time passes the window end, the worker closes the window and uses this time as the next start. For example, with a range of 10 and events at 0 and 9, a flush closes the window at 9 and sets the next start to 19. A returning event at 10 is late.
+With plain TCP, the next sweep after four ranges without input to that stage flushes outstanding windows. The worker then skips scans until input resumes. Closing the input between frames also flushes windows. For each key, the worker adds one range to the greater of the first watermark for that key and its highest event timestamp. If this time passes the window end, the worker closes the window and uses this time as the next start. For example, with a range of 10 and events at 0 and 9, a flush closes the window at 9 and sets the next start to 19. A returning event at 10 is late.
 
 #### Sliding windows and delayed results
 
@@ -233,9 +233,11 @@ For example, with range 10, slide 4, no delay and first start 0, an event at 101
 
 Choose a slide that keeps the number of results practical. Divide the range plus the rounded delay by the slide and round up to bound the number of windows that can close per key in one jump. Each closure calls `combine` once per occupied pane in the window and calls `output` even for an empty window. A late event can add one more result. The worker yields during long scans and finishes the frame before accepting another.
 
-#### Replayable sliding windows
+<a id="replayable-sliding-windows"></a>
 
-Use one replay source, one worker and one raw TCP sink. Supply an event time decoder and a codec for the accumulator. Call `aligned()` and set a slide smaller than the range. The [Windowed Alerts example](examples/alerts_windowed/) shows how to save and restore a running total.
+#### Replayable range windows
+
+Use one replay source, one worker and one raw TCP sink. Supply an event time decoder and a codec for the accumulator. Call `aligned()`. Keep the default slide for tumbling windows or set a shorter slide for overlapping windows. The [Windowed Alerts example](examples/alerts_windowed/) shows how to save and restore a running total.
 
 ```pony
 let windows = f.Fitzroy.range_windows(10).with_slide(3).aligned()
@@ -315,7 +317,7 @@ The worker resets the group even when `output` returns `None`. Timestamps can re
 
 For replay, supply an event time decoder and pass a state codec as the third argument to `to_window`. Use one worker and one raw TCP sink. Before `END`, each checkpoint saves the count and accumulator for every key, including keys that just completed a group. A filter can advance the source watermark without passing a value to the stage. The worker saves both watermarks.
 
-Replay closes partial groups only on `END`. A timer could close a group at a different point after a restart. The worker visits keys in reverse order of first use and skips empty groups. As with [sliding windows](#replayable-sliding-windows), repeat `END` after a failure. A crash before the final save can repeat raw output. Once the worker saves the completion marker, another `END` produces no results. Use a new stream ID and directory for new input.
+Replay closes partial groups only on `END`. A timer could close a group at a different point after a restart. The worker visits keys in reverse order of first use and skips empty groups. As with [range windows](#replayable-range-windows), repeat `END` after a failure. A crash before the final save can repeat raw output. Once the worker saves the completion marker, another `END` produces no results. Use a new stream ID and directory for new input.
 
 ### Two workers
 
@@ -457,7 +459,7 @@ Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-
 
 Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, selector kinds, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
 
-Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. For a nonempty stream, the final checkpoint for [sliding windows](#replayable-sliding-windows) and [count windows](#count-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
+Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. For a nonempty stream, the final checkpoint for [range windows](#replayable-range-windows) and [count windows](#count-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
 
 #### Verify a single-worker checkpoint
 

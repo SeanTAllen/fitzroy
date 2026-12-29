@@ -27,6 +27,8 @@ actor Main
         let src = f.Fitzroy.replay_source[_Transaction]("Transactions", replay)
         let groups: f.Windows[_Transaction, String, _Total] =
           if env.args.size() == 5 then _SlidingAlerts()
+          elseif env.args(5)? == "tumbling" then
+            range.aligned().over(_Sum.with_end())
           elseif env.args(5)? == "count" then
             f.Fitzroy.count_windows(4).over(_Sum)
           else error
@@ -63,7 +65,7 @@ actor Main
       env.err.print(
         "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|" +
-            "checkpoint DIR STREAM_ID [count]]")
+            "checkpoint DIR STREAM_ID [count|tumbling]]")
       env.exitcode(1)
     end
 
@@ -103,7 +105,7 @@ class val _Sum is f.Aggregation[_Transaction, String, _Total]
 
   new val create() => _show_end = false
 
-  new val sliding() => _show_end = true
+  new val with_end() => _show_end = true
 
   fun name(): String => "Total"
 
@@ -133,7 +135,7 @@ primitive _Encode
 primitive _SlidingAlerts
   fun apply(): f.RangeWindows[_Transaction, String, _Total] =>
     f.Fitzroy.range_windows(5_000_000_000).with_slide(2_000_000_000)
-      .with_delay(2_000_000_000).aligned().over(_Sum.sliding())
+      .with_delay(2_000_000_000).aligned().over(_Sum.with_end())
 
 primitive _Totals is f.StateCodec[_Total]
   fun schema(): String => "total/f64/1"

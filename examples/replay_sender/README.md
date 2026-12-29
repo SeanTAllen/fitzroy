@@ -53,7 +53,7 @@ red, 1
 blue, 2
 ```
 
-Keep the same format and stream ID on restart. The worker resumes by frame number. For Word Count, preserve every earlier frame when you append new messages between runs. For [sliding windows](../../#replayable-sliding-windows) and [count windows](../../#count-windows), keep the same final frame for the stream ID.
+Keep the same format and stream ID on restart. The worker resumes by frame number. For Word Count, preserve every earlier frame when you append new messages between runs. For [range windows](../../#replayable-range-windows) and [count windows](../../#count-windows), keep the same final frame for the stream ID.
 
 ## Error handling
 

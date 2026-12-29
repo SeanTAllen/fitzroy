@@ -256,7 +256,7 @@ actor \nodoc\ Main is pt.TestList
         elseif program == "alerts_windowed" then
           "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|" +
-            "checkpoint DIR STREAM_ID [count]]\n"
+            "checkpoint DIR STREAM_ID [count|tumbling]]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [all] " +
             "[listen|connect PORT]\n"
