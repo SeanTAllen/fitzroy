@@ -5,17 +5,30 @@ interface val _MergedLaunch
 class val _MergedDirect[A: Any val] is _MergedLaunch
   let _path: _MergedPath[A]
   let _output: TCPSinkConfig[A]
+  let _rest: Array[TCPSinkConfig[A]] val
 
-  new val create(path: _MergedPath[A], output: TCPSinkConfig[A]) =>
+  new val create(
+    path: _MergedPath[A],
+    output: TCPSinkConfig[A],
+    rest: Array[TCPSinkConfig[A]] val = [])
+  =>
+    _rest = rest
     _path = path
     _output = output
 
   fun endpoints(): (_MergedEndpoints | String) =>
-    if not _Address(_output._address()) then
-      return "expected numeric sink IP address"
+    let extra =
+      match \exhaustive\ _Outputs.validate[A](_output, _rest)
+      | let reason: String => return reason
+      | let sinks: _ExtraSinks => sinks
+      end
+    match \exhaustive\ _path.endpoints(_output._address(), _output._service())
+    | let reason: String => reason
+    | (let left: _Endpoints, let right: _Endpoints) =>
+      if extra.size() == 0 then (left, right)
+      else (left.with_sinks(extra), right)
+      end
     end
-    if _output._service() == 0 then return "sink port must be nonzero" end
-    _path.endpoints(_output._address(), _output._service())
 
   fun val bind(): (_Head, _Head) =>
-    _path.bind(_Write[A](_output._encode_with()))
+    _path.bind(_Outputs.bind[A](_output, _rest))

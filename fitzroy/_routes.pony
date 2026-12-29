@@ -1,5 +1,8 @@
 primitive _RouteEdges
-  fun apply[A: Any val](path: _Path[A], codecs: _Registrations)
+  fun apply[A: Any val](
+    path: _Path[A],
+    codecs: _Registrations,
+    encoded: Bool = true)
     : (Array[_Edge] | String)
   =>
     let coverage: _Coverage = _Coverage
@@ -12,7 +15,7 @@ primitive _RouteEdges
     match path.describe(coverage)
     | let reason: String => return reason
     end
-    coverage.raw(_Encoded)
+    if encoded then coverage.raw(_Encoded) end
     coverage.edges
 
   fun preferred(edges: Array[_Edge] val): USize =>
@@ -31,7 +34,9 @@ primitive _RouteEdges
       | _Encoded if local_prefix => return i
       end
     end
-    1
+    // A group encodes on the sink worker. Keep a local prefix on the
+    // source worker by sending the final typed result across the cut.
+    if local_prefix then edges.size() - 1 else 1 end
 
   fun one_per_frame(edges: Array[_Edge] val, index: USize): Bool =>
     // A keyed stage yields one value. Other stages can filter or expand.

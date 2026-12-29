@@ -8,7 +8,7 @@ actor _Source is
   var _aborted: Bool = false
   var _resuming: Bool = false
   let _run: _Run
-  let _sink: _Writer
+  let _sink: _PlainWriter
   let _driver: _Driver
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _frames: _Frames
@@ -21,7 +21,7 @@ actor _Source is
     auth: net.TCPServerAuth,
     fd: U32,
     input: _PlainInput iso,
-    sink: _Writer,
+    sink: _PlainWriter,
     framing: _Framing)
   =>
     _run = run
@@ -129,7 +129,8 @@ actor _Source is
 
   fun ref _dispatch(action: _Action) =>
     match \exhaustive\ action
-    | let output: Array[ByteSeq] val => _sink.write(output, this)
+    | let output: (_SinkBuffers | _Batch) =>
+      _DispatchOutput(_sink, output, this)
     | let reason: String => _fail(reason)
     | None =>
       _resuming = true

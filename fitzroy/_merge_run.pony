@@ -53,7 +53,7 @@ class _MergePort
 actor _MergeRun is (_SinkOwner & _Written & _Watch)
   let _env: Env
   let _label: String
-  let _sink: _Sink
+  let _sink: _LocalSink
   embed _startup: _Startup = _Startup(this)
   embed _left: _MergePort
   embed _right: _MergePort
@@ -74,7 +74,7 @@ actor _MergeRun is (_SinkOwner & _Written & _Watch)
     _right = _MergePort(right)
     (let a, let b) = launch.bind()
     _turns = _MergeTurns(a, b)
-    _sink = _Sink(this, net.TCPConnectAuth(env.root), left)
+    _sink = _OpenOutputs(this, net.TCPConnectAuth(env.root), left)
     _startup.start()
 
   fun ref _port(side: _InputSide): _MergePort =>
@@ -146,8 +146,8 @@ actor _MergeRun is (_SinkOwner & _Written & _Watch)
     while true do
       match \exhaustive\ _turns.next()
       | let done: _MergeLane => _port(done.side).credit()
-      | let output: Array[ByteSeq] val =>
-        _sink.write(output, this)
+      | let output: (_SinkBuffers | _Batch) =>
+        _DispatchOutput(_sink, output, this)
         return
       | let reason: String =>
         _fail(reason)

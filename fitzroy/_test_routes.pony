@@ -71,6 +71,7 @@ primitive \nodoc\ _RunFrame
       turns = turns + 1
       if turns > 100 then error end
       match \exhaustive\ action
+      | let _: _Batch => error
       | let out: Array[ByteSeq] val =>
         match receiver
         | let other: _Driver =>

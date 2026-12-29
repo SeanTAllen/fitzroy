@@ -77,6 +77,13 @@ actor Main
       let replay_merge = replay_keys.merge[U32](replay_keys)
         .to[String, _State](_Convert, 1).to_sink(sink)
       f.Fitzroy.build_merged_application(env, "Typed", replay_merge)
+      f.Fitzroy.to_sinks[U32](pipeline)
+      f.Fitzroy.to_sinks[U32](pipeline, output, [sink])
+      f.Fitzroy.to_sinks[U32](replay_pipe, output, [])
+      merged.to_sinks(sink, [output])
+      let replay_many = replay_keys.merge[U32](replay_keys)
+        .to[String, _State](_Convert, 1).to_sinks(sink, [sink])
+      f.Fitzroy.build_merged_application(env, "Typed", replay_many)
       let replay_app =
         replay_pipe.to[U32](_Echo, 1)
           .key_by(_Key)

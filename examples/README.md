@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, keyed windows, two keyed inputs, a computation with multiple outputs and finally checkpointing with the replay sender.
+Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, multiple sinks, rekeying, local aggregation, keyed windows, two keyed inputs, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -17,6 +17,10 @@ Uses `Pipeline.to` to filter amounts. The computation returns an empty iterator 
 ## [alphabet](alphabet/)
 
 Keeps a running total for each lowercase ASCII letter. Use this example to see how `key_by` selects state and how `to` changes the pipeline's output type from `Votes` to `LetterTotal`. The example registers a worker codec for each type.
+
+## [two_sinks](two_sinks/)
+
+Uses `local_key_by` to count votes for each letter and `Fitzroy.to_sinks` to send each total to two TCP receivers. One gets text and the other gets fixed-size binary records. Use one worker or split the computation and the encoders across two workers.
 
 ## [alerts_stateful](alerts_stateful/)
 

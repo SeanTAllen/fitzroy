@@ -48,6 +48,21 @@ class \nodoc\ iso _TestJob is pt.UnitTest
     _endpoints(h, expected)?
     _stages(h)?
     _size(h, app, expected.size())?
+    _outputs(h)?
+
+  fun _outputs(h: pt.TestHelper) ? =>
+    let src = Pipeline[String]._from("Input", _Words())
+    let first = TCPSinkConfig[String](_Text, "::1", 1)
+    let second = TCPSinkConfig[String](_Text, "::1", 2)
+    let third = TCPSinkConfig[String](_Text, "::1", 3)
+    let both = Fitzroy.to_sinks[String](src, first, [second])
+    let changed = Fitzroy.to_sinks[String](src, first, [third])
+    let job = both._job("A", "1") as _Job
+    let other = changed._job("A", "1") as _Job
+    let hello = _Join(_Signals.encode(_Hello, job)?).trim(4)
+    h.assert_true(_Signals.decode(hello, job)? is _Hello)
+    h.assert_true(_Signals.decode(hello, other)? is _Mismatch)
+    _size(h, both, job.description.size())?
 
   fun _endpoints(h: pt.TestHelper, expected: String) ? =>
     let cases: Array[Application] val =

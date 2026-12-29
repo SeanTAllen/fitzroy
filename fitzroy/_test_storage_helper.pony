@@ -207,6 +207,7 @@ primitive \nodoc\ _StorageHelper
     var next = driver.start(text.array())
     while true do
       match \exhaustive\ next
+      | let _: _Batch => error
       | let chunks: Array[ByteSeq] val =>
         for chunk in chunks.values() do out.append(chunk) end
         if not driver.written() then error end

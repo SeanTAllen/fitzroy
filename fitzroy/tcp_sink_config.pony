@@ -8,7 +8,7 @@ class val TCPSinkConfig[A: Any val]
 
   new val create(encoder: TCPSinkEncoder[A], host: String, port: U16) =>
     """
-    Set the encoder and receiver address. Fitzroy checks both endpoints
+    Set the encoder and receiver address. Fitzroy checks all endpoints
     at launch before it connects to the receiver. Pony treats 0.0.0.0
     and :: as loopback destinations.
     """

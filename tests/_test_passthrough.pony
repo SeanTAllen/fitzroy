@@ -39,6 +39,7 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
   let _next: ((USize, String) | None)
   let _input: String
   let _expected: String
+  let _extra: (String | None)
   let _result: _ExpectedExit
   let _mode: (String | None)
   let _paired: Bool
@@ -53,8 +54,10 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
     program: String = "passthrough",
     pause: U64 = 0,
     paired: Bool = false,
-    mode: (String | None) = None)
+    mode: (String | None) = None,
+    extra: (String | None) = None)
   =>
+    _extra = extra
     _mode = mode
     _paired = paired
     _case = case_name
@@ -88,7 +91,8 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
         timers,
         _pause,
         _paired,
-        _mode)
+        _mode,
+        _extra)
     h.dispose_when_done(probe)
     h.dispose_when_done(timers)
     // Leave five seconds for the process monitor to reap the child.
@@ -135,6 +139,10 @@ actor \nodoc\ _Probe is
   let _mode: (String | None)
   let _paired: Bool
   var _peer: (proc.ProcessMonitor | None) = None
+  var _second: (_ExtraReceiver | None) = None
+  var _second_port: String = ""
+  var _second_ready: Bool = false
+  var _second_closed: Bool = false
   var _announcement: String = ""
   var _port: U16 = 0
   var _pause: U64
@@ -164,7 +172,8 @@ actor \nodoc\ _Probe is
     timers: time.Timers,
     pause: U64,
     paired: Bool,
-    mode: (String | None))
+    mode: (String | None),
+    extra: (String | None))
   =>
     _h = h
     _mode = mode
@@ -176,13 +185,35 @@ actor \nodoc\ _Probe is
     _expected = expected
     _result = result
     _path = path
-    _receiver =
-      _Receiver(this, net.TCPListenAuth(h.env.root), result is _AwaitDrain)
+    let auth = net.TCPListenAuth(h.env.root)
+    _receiver = _Receiver(this, auth, result is _AwaitDrain)
+    match extra
+    | let bytes: String => _second = _ExtraReceiver(this, auth, bytes)
+    end
 
   be listened(port: U16) =>
     if _state isnt _Running then return end
-    _launch = time.Time.nanos()
     _port = port
+    _launch_ready()
+
+  be extra_listened(port: U16) =>
+    _second_port = port.string()
+    _launch_ready()
+
+  be extra_ready() =>
+    _second_ready = true
+    _start()
+
+  be extra_closed() =>
+    _second_closed = true
+    _complete()
+
+  fun ref _launch_ready() =>
+    if (_state isnt _Running) or (_port == 0) then return end
+    if (_second isnt None) and (_second_port == "") then return end
+    let port = _port
+    let extra = _second_port
+    _launch = time.Time.nanos()
     if _result is _OccupiedPort then
       let args: Array[String] val =
         [ _path.path; port.string(); "listen"; port.string()
@@ -190,8 +221,16 @@ actor \nodoc\ _Probe is
       _child = _launch_child(this, args)
     elseif _paired then
       let args: Array[String] val =
-        [_path.path; port.string(); "listen"; "0"; "--ponymaxthreads=2"]
+        if _second isnt None then
+          [ _path.path; port.string(); extra; "listen"; "0"
+            "--ponymaxthreads=2" ]
+        else [_path.path; port.string(); "listen"; "0"; "--ponymaxthreads=2"]
+        end
       _peer = _launch_child(_ListenerCapture(this), args)
+    elseif _second isnt None then
+      let args: Array[String] val =
+        [_path.path; port.string(); extra; "--ponymaxthreads=2"]
+      _child = _launch_child(this, args)
     else
       let args: Array[String] val =
         match _mode
@@ -220,7 +259,11 @@ actor \nodoc\ _Probe is
           _port.string()
         end
       let args: Array[String] val =
-        [_path.path; sink; "connect"; port; "--ponymaxthreads=2"]
+        if _second isnt None then
+          [ _path.path; sink; _second_port; "connect"; port
+            "--ponymaxthreads=2" ]
+        else [_path.path; sink; "connect"; port; "--ponymaxthreads=2"]
+        end
       _child = _launch_child(this, args)
     else
       _fail("invalid peer address")
@@ -246,6 +289,7 @@ actor \nodoc\ _Probe is
 
   fun _label(): String =>
     match files.Path.base(_path.path)
+    | "two_sinks" => "Votes / Input / "
     | "word_count" => "Word Count / Input / "
     | "alphabet" => "Alphabet / Input / "
     | "alerts_stateless" | "alerts_windowed" => "Alerts / Transactions / "
@@ -363,6 +407,7 @@ actor \nodoc\ _Probe is
 
   fun ref _start() =>
     if not _receiver_ready then return end
+    if (_second isnt None) and (not _second_ready) then return end
     if _state isnt _Running then return end
     if _started or (not _connected) or (not _ready) then return end
     _started = true
@@ -374,7 +419,10 @@ actor \nodoc\ _Probe is
       return
     end
     if _result is _LoseSink then
-      _receiver.shutdown()
+      match _second
+      | let second: _ExtraReceiver => second.dispose()
+      else _receiver.shutdown()
+      end
       return
     end
     if _input.size() == 0 then
@@ -521,6 +569,7 @@ actor \nodoc\ _Probe is
         _CheckStream(_h, "stdout", prefix, out)
         let why =
           if _paired then "peer / connection lost"
+          elseif _second isnt None then "sink 2 / output / sink closed"
           else "output / sink closed"
           end
         _CheckStream(_h, "stderr", label + why + "\n", err)
@@ -541,6 +590,7 @@ actor \nodoc\ _Probe is
     then
       return
     end
+    if (_second isnt None) and (not _second_closed) then return end
     if _receiver_closed then
       _state = _Done
       _h.assert_eq[USize](_expected.size(), _received)
@@ -579,6 +629,9 @@ actor \nodoc\ _Probe is
     end
 
   be dispose() =>
+    match _second
+    | let second: _ExtraReceiver => second.dispose()
+    end
     _receiver.shutdown()
     _state = _Done
     _stop_children()

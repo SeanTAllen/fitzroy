@@ -25,7 +25,7 @@ actor _Run is net.TCPListenerActor
   let _config: _Endpoints
   var _input: (_PlainInput iso | None)
   embed _startup: _Startup = _Startup(this)
-  var _sink: (_Sink | _Connect | _CoordConnect | _CommittedLaunch | None)
+  var _sink: (_LocalSink | _Connect | _CoordConnect | _CommittedLaunch | None)
   var _socket: net.TCPListener = net.TCPListener.none()
   var _source: (_Source | _ReplaySource | None) = None
   var _session: (_ReplaySession iso | _ConnectorSession iso | None) = None
@@ -43,7 +43,7 @@ actor _Run is net.TCPListenerActor
     _config = config
     _input = consume input
     _life = _Lifecycle(_Connecting)
-    _sink = _Sink(this, net.TCPConnectAuth(env.root), config)
+    _sink = _OpenOutputs(this, net.TCPConnectAuth(env.root), config)
     _startup.start()
 
   new connect(
@@ -215,7 +215,7 @@ actor _Run is net.TCPListenerActor
     end
     let source =
       match (_input = None, _session = None, _sink)
-      | (let d: _PlainInput iso, None, let writer: (_Sink | _Connect)) =>
+      | (let d: _PlainInput iso, None, let writer: (_LocalSink | _Connect)) =>
         _Source(this, auth, fd, consume d, writer, _config.framing)
       | (None, let local: _ReplaySession iso, let sink: _Sink) =>
         _ReplaySource(this, auth, fd, consume local, sink)
@@ -233,7 +233,7 @@ actor _Run is net.TCPListenerActor
     if not _life.starting() then return end
     match \exhaustive\ _sink
     | let peer: (_Connect | _CoordConnect) => peer.input_ready()
-    | let _: (_Sink | _CommittedLaunch) => _ready()
+    | let _: (_LocalSink | _CommittedLaunch) => _ready()
     | None => _Unreachable()
     end
 
@@ -255,7 +255,7 @@ actor _Run is net.TCPListenerActor
     _records = count
     match \exhaustive\ _sink
     | let _: _CommittedLaunch => None
-    | let local: _Sink => local.drain(count)
+    | let local: _LocalSink => local.drain(count)
     | let peer: (_Connect | _CoordConnect) => peer.drain(count)
     | None => _Unreachable()
     end
@@ -329,7 +329,7 @@ actor _Run is net.TCPListenerActor
     end
     match \exhaustive\ _sink
     | let _: _CommittedLaunch => _Unreachable()
-    | let local: _Sink => local.dispose()
+    | let local: _LocalSink => local.dispose()
     | let peer: (_Connect | _CoordConnect) => peer.dispose()
     | None => None
     end

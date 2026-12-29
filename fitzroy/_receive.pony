@@ -9,7 +9,7 @@ actor _Receive is
   embed _link: _Link[_Control, _Message]
   embed _replies: _Replies
   var _head: (_Inbound iso | None)
-  var _sink: (_Sink | None) = None
+  var _sink: (_LocalSink | None) = None
   var _suffix: (_Suffix | None) = None
 
   new create(
@@ -102,12 +102,12 @@ actor _Receive is
         | let value: _Inbound iso => consume value
         else error
         end
-      let sink = _Sink(this, _auth, _job.endpoints)
+      let sink = _OpenOutputs(this, _auth, _job.endpoints)
       _sink = sink
       _suffix = _Suffix(this, consume head, sink)
     | _Ready => _link.signal(_Ready)?
     | _Started => _owner.started()
-    | _End => (_sink as _Sink).drain(_replies.count)
+    | _End => (_sink as _LocalSink).drain(_replies.count)
     | _Busy => _link.signal((_Busy, seq))?
     | _ReplaceBusy => _link.replace_heartbeat((_Credit, seq))?
     | _ScheduleCredit => _next((_Credit, seq))
@@ -142,7 +142,7 @@ actor _Receive is
   fun ref _stop() =>
     _link.abort()
     match _sink
-    | let sink: _Sink => sink.dispose()
+    | let sink: _LocalSink => sink.dispose()
     end
     match _suffix
     | let suffix: _Suffix => suffix.dispose()

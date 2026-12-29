@@ -12,9 +12,15 @@ actor _Sink is
 
   new create(run: _SinkOwner, auth: net.TCPConnectAuth, config: _Endpoints) =>
     _run = run
+    _connect(auth, config.destination, config.service)
+
+  new at(run: _SinkOwner, auth: net.TCPConnectAuth, host: String, port: U16) =>
+    _run = run
+    _connect(auth, host, port)
+
+  fun ref _connect(auth: net.TCPConnectAuth, host: String, port: U16) =>
     _socket =
-      net.TCPConnection.client(
-        auth, config.destination, config.service.string(), "", this, this)
+      net.TCPConnection.client(auth, host, port.string(), "", this, this)
 
   fun ref _connection(): net.TCPConnection => _socket
 

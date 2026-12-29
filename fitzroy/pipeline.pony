@@ -41,6 +41,12 @@ class val Pipeline[A: Any val, R: SourceMode = Plain]
     """
     Application[R]._create(_Direct[A](_name, _path, output))
 
+  fun _to_sinks(first: TCPSinkConfig[A], rest: Array[TCPSinkConfig[A]] val)
+    : Application[R]
+  =>
+    if rest.size() == 0 then return to_sink(first) end
+    Application[R]._create(_Direct[A](_name, _path, first, rest))
+
   fun to[B: Any val](
     computation: StatelessComputation[A, B],
     max_outputs: USize)

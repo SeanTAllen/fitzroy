@@ -84,6 +84,16 @@ too many arguments
       f.Fitzroy.build_merged_application(env, "Typed", ready, None)
 argument not assignable to parameter
       f.Fitzroy.build_merged_application(env, "Typed", replay_merge)
+not enough arguments
+      f.Fitzroy.to_sinks[U32](pipeline)
+array element not a subtype of specified array type
+      f.Fitzroy.to_sinks[U32](pipeline, output, [sink])
+argument not assignable to parameter
+      f.Fitzroy.to_sinks[U32](replay_pipe, output, [])
+array element not a subtype of specified array type
+      merged.to_sinks(sink, [output])
+argument not assignable to parameter
+      f.Fitzroy.build_merged_application(env, "Typed", replay_many)
 can't lookup private methods from outside the module
       f.CheckpointConfig._create(ckpt_dir, "v1", 1)
 argument not assignable to parameter

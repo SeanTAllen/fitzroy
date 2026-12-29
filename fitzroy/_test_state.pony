@@ -69,6 +69,7 @@ primitive \nodoc\ _Value
     expected: String)
   =>
     match \exhaustive\ output
+    | let _: _Batch => h.fail("unexpected sink group")
     | let buffers: Array[ByteSeq] val =>
       h.assert_eq[USize](1, buffers.size())
       try h.assert_eq[String](expected, buffers(0)? as String)

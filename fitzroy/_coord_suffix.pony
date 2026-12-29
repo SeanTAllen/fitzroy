@@ -58,6 +58,7 @@ actor _CoordSuffix
 
   fun ref _dispatch(action: _Action) =>
     match \exhaustive\ action
+    | let _: _Batch => _Unreachable()
     | let output: Array[ByteSeq] val =>
       match _sink
       | let sink: _Sink => sink.write(output, this)

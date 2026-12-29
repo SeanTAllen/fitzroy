@@ -87,6 +87,7 @@ class \nodoc\ _CutRun
     while turns < 100 do
       turns = turns + 1
       match \exhaustive\ action
+      | let _: _Batch => error
       | let chunks: Array[ByteSeq] val =>
         if not driver.blocked() then error end
         _check_progress(driver, completed, original)?
