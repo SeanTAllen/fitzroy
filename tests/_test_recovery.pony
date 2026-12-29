@@ -2055,6 +2055,9 @@ class \nodoc\ iso _TestReplaySenderFraming is pt.UnitTest
           h.assert_true(fm.write(pad))
           let suffix: Array[U8] val = ['a'; 10; 'b'; 0; 255]
           h.assert_true(fm.write(suffix))
+          h.assert_true(fm.write("\x00\x00\x00\x03big"))
+          h.assert_true(fm.write("\x00\x00\x00\x00\x00\x00\x00\x00"))
+          h.assert_true(fm.write("\x00\x00\x00\x04tail"))
         else
           let spaces = recover val Array[U8].init(' ', 70_000) end
           h.assert_true(fm.write("\n"))
@@ -2146,7 +2149,8 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
             | 4 => "\x00"
             | 5 => "\x00\x00"
             | 6 => "\x00\x00\x00"
-            else "\x00\x00\x00\x02x"
+            | 7 => "\x00\x00\x00\x02x"
+            else "\x00\x00\x00\x02"
             end
           let path =
             files.FilePath.from(_root, "bad-" + round.string(), _root.caps)?
@@ -2224,7 +2228,7 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
       | let ex: proc.Exited if (ex.exit_code() == 1) and (err == want) and
         (out == "") and (not overflow)
       =>
-        if _binary and (_round < 7) then _start_round(_round + 1)
+        if _binary and (_round < 8) then _start_round(_round + 1)
         else _succeed()
         end
       else
@@ -2242,7 +2246,11 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
       return
     end
     if (run_id % 10) == 0 then
-      let want_rec = if _round == 1 then "records 0\n" else "records 3\n" end
+      let want_rec =
+        if _round == 1 then "records 0\n"
+        elseif _binary then "records 7\n"
+        else "records 3\n"
+        end
       if not out.contains(want_rec) then
         _fail("round " + _round.string() + " missing " + want_rec)
         return
@@ -2265,7 +2273,8 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
     | 2 =>
       let expected: String val =
         if _binary then
-          "big, 1\na, 1\nb" + String.from_array([0; 255]) + ", 1\n"
+          "big, 1\na, 1\nb" + String.from_array([0; 255]) +
+            ", 1\nbig, 2\ntail, 1\n"
         else
           "big, 1\ntail, 1\n"
         end

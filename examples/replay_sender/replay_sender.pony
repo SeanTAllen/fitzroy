@@ -139,7 +139,8 @@ primitive _LengthPrefixed
     : (Array[Array[U8] val] iso^ | String)
   =>
     let empty: Array[U8] val = []
-    let input = buffered.Reader
+    let input = m.ZeroCopyReader
+    let min_space = Array[U8](1).space()
     let frames = recover iso Array[Array[U8] val] end
     try
       while true do
@@ -149,6 +150,8 @@ primitive _LengthPrefixed
           if input.size() != 0 then return "truncated frame" end
           return consume frames
         end
+        var first_view = frames.size()
+        var copy_bytes: USize = 0
         input.append(chunk)
         while input.size() >= 4 do
           let size = input.peek_u32_be()?.usize()
@@ -156,7 +159,23 @@ primitive _LengthPrefixed
           if input.size() < (4 + size) then break end
           input.skip(4)?
           if size == 0 then frames.push(empty)
-          else frames.push(input.block(size)?)
+          else
+            // Only the first body can start in a previous read. The reader
+            // copies that body and returns views for the rest of this read.
+            if input.size() > chunk.size() then
+              first_view = frames.size() + 1
+            else
+              copy_bytes = copy_bytes + size.max(min_space)
+            end
+            frames.push(input.block(size)?)
+          end
+        end
+        // A small view can keep the whole read alive.
+        if (copy_bytes > 0) and (copy_bytes < ((chunk.space() * 15) / 16)) then
+          while first_view < frames.size() do
+            let body = frames(first_view)?
+            if body.size() > 0 then frames(first_view)? = body.clone() end
+            first_view = first_view + 1
           end
         end
       end
