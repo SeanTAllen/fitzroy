@@ -38,17 +38,22 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
 
   fun to_window[B: Any val, S: Any ref](
     windows: Windows[A, B, S],
-    max_keys: USize)
+    max_keys: USize,
+    state_codec: (StateCodec[S] | None) = None)
     : Pipeline[B, R]
   =>
     """
     Group each key by count or time. Allow at most max_keys retained
     keys. Only ephemeral windows release keys during a run. Use one
-    window stage on a single plain TCP worker. A result can feed
-    another computation or a sink.
+    window stage on one worker. For replay, use an aligned sliding
+    range, an event time decoder and a raw TCP sink. Supply a codec
+    for each pane's accumulator. A result can feed another computation
+    or a sink.
     """
     Pipeline[B, R]._from(
-      _name, _WindowPath[A, B, S](_path, _key, windows, max_keys))
+      _name,
+      _WindowPath[A, B, S](
+        _path, _key, windows, max_keys, state_codec, _scope))
 
   fun val merge[B: Any val](other: KeyedPipeline[B, R])
     : MergedKeyedPipeline[A, B, R]

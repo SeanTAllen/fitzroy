@@ -2,13 +2,13 @@
 Report totals outside -2000 to 2000 for each user. Group transactions
 by time, by count or by the lifetime of a short-lived key.
 """
+use files = "files"
 use buffered = "buffered"
 use f = "fitzroy"
 
 actor Main
   new create(env: Env) =>
     try
-      if (env.args.size() < 2) or (env.args.size() > 3) then error end
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
@@ -17,15 +17,27 @@ actor Main
       let output = f.TCPSinkConfig[String](_Encode, "127.0.0.1", port)
       let transactions = f.Fitzroy.source[_Transaction]("Transactions", input)
       let range = f.Fitzroy.range_windows(5_000_000_000)
+      if env.args.size() == 5 then
+        if env.args(2)? != "checkpoint" then error end
+        let dir = files.FilePath(files.FileAuth(env.root), env.args(3)?)
+        let config = f.MakeCheckpointConfig(dir, "v1", 2) as f.CheckpointConfig
+        let id = env.args(4)?
+        let replay =
+          f.ReplaySourceConfig[_Transaction](_Decode, "127.0.0.1", 0, id)
+        let src = f.Fitzroy.replay_source[_Transaction]("Transactions", replay)
+        let app = src.key_by(_User).to_window(_SlidingAlerts(), 26, _Totals)
+          .to_sink(output)
+        f.Fitzroy.build_recoverable_application(env, "Alerts", app, config)
+        return
+      end
+      if env.args.size() > 3 then error end
       let windows: f.Windows[_Transaction, String, _Total] =
         if env.args.size() == 2 then
           range.over(_Sum)
         else
           match env.args(2)?
           | "count" => f.Fitzroy.count_windows(4).over(_Sum)
-          | "sliding" =>
-            range.with_slide(2_000_000_000).with_delay(2_000_000_000)
-              .aligned().over(_Sum.sliding())
+          | "sliding" => _SlidingAlerts()
           | "ephemeral" =>
             let policy = f.LateDataPolicy.fire_per_message()
             f.Fitzroy.ephemeral_windows(5_000_000_000, 2_000_000_000)
@@ -44,7 +56,7 @@ actor Main
     else
       env.err.print(
         "usage: alerts_windowed SINK_PORT " +
-            "[count|fire|oldest|ephemeral|sliding]")
+            "[count|fire|oldest|ephemeral|sliding|checkpoint DIR STREAM_ID]")
       env.exitcode(1)
     end
 
@@ -110,3 +122,23 @@ class val _Sum is f.Aggregation[_Transaction, String, _Total]
 primitive _Encode
   fun apply(line: String, writer: buffered.Writer): Array[ByteSeq] val =>
     [line]
+
+primitive _SlidingAlerts
+  fun apply(): f.RangeWindows[_Transaction, String, _Total] =>
+    f.Fitzroy.range_windows(5_000_000_000).with_slide(2_000_000_000)
+      .with_delay(2_000_000_000).aligned().over(_Sum.sliding())
+
+primitive _Totals is f.StateCodec[_Total]
+  fun schema(): String => "total/f64/1"
+
+  fun encode(state: _Total box, writer: buffered.Writer): Array[ByteSeq] val =>
+    writer.u64_be(state.amount.bits())
+    writer.done()
+
+  fun decode(data: Array[U8] val): _Total ? =>
+    if data.size() != 8 then error end
+    let raw = data.read_u64(0)?
+    let total = _Total
+    total.amount =
+      F64.from_bits(ifdef littleendian then raw.bswap() else raw end)
+    total

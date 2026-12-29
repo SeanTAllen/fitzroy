@@ -190,7 +190,7 @@ actor \nodoc\ Main is pt.TestList
         if program == "word_count" then words
         elseif program == "alerts_windowed" then
           "usage: alerts_windowed SINK_PORT " +
-            "[count|fire|oldest|ephemeral|sliding]\n"
+            "[count|fire|oldest|ephemeral|sliding|checkpoint DIR STREAM_ID]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
         else "usage: " + program + " SINK_PORT\n"

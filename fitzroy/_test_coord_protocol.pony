@@ -1672,6 +1672,8 @@ class \nodoc\ _CoordReplayCtx is (_ReplayContext & _Sender)
   fun has_unsaved_work(): Bool => _session.has_unsaved_work()
   fun driver_pending(): Bool => _session.driver_pending()
 
+  fun ref flush_windows(): Bool => false
+
   fun ref driver_start(payload: Array[U8] val): _Action =>
     _session.driver_start(payload)
 

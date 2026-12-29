@@ -47,7 +47,7 @@ Use the new listening port for `PORT`. Send a deposit of 2001 at two seconds.
 printf '\000\000\000\021\141\000\000\000\000\167\065\224\000\100\237\104\000\000\000\000\000' | nc -N 127.0.0.1 PORT
 ```
 
-The worker uses five-second windows with a two-second slide and a two-second delay. The first window starts at zero. The second starts at two seconds. Both include the deposit. Closing the input flushes both totals. The worker reports `records 1`. Only sliding mode prints the last nanosecond of each window.
+The worker uses five-second windows with a two-second slide and a two-second delay. The first window starts at zero. The second starts at two seconds. Both include the deposit. Closing the input flushes both totals. The worker reports `records 1`. Sliding and checkpoint modes print the last nanosecond of each window.
 
 ```text
 DepositAlert for a: 2001 ending 4999999999
@@ -133,3 +133,40 @@ The worker schedules a sweep five seconds after it starts reading input and five
 Send a four-byte big-endian length of 17. The body contains one lowercase ASCII letter for the user, an unsigned 64-bit timestamp in nanoseconds and an IEEE 754 binary64 amount. Both numbers use big-endian byte order. The decoder rejects NaN and infinite amounts. This example uses floating-point addition. The worker adds transactions in arrival order within each pane. Sliding windows combine the pane totals in time order. Floating-point addition is not associative. Regrouping the amounts can change the total enough to trigger or suppress an alert.
 
 See [Keyed windows](../../#keyed-windows) for the range timestamp limit, late events and the timing of partial groups.
+
+## Restart between panes
+
+Use a replay sender to preserve partial totals across worker restarts. Start the receiver as above. In a second terminal, create an empty checkpoint directory and start the worker.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/state"
+build/release/alerts_windowed 9001 checkpoint "$work/state" demo
+```
+
+In a third terminal, create four transactions one second apart. Each deposits 1500 for user `a`. The sender uses a newline between frames. These four binary payloads contain no newline bytes. Use a sender with binary framing for other payloads.
+
+```sh
+frames=$(mktemp)
+python3 - "$frames" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], "wb") as out:
+    for second in range(4):
+        out.write(struct.pack(">cQd", b"a", second * 1_000_000_000, 1500))
+        out.write(b"\n")
+PY
+build/release/replay_sender 127.0.0.1 PORT "$frames" demo
+```
+
+Replace `PORT` with the worker's listening port. The worker saves the occupied panes after every two frames. It flushes the windows on `END` and saves the final state. The receiver prints two alerts.
+
+```text
+DepositAlert for a: 6000 ending 4999999999
+DepositAlert for a: 3000 ending 6999999999
+```
+
+Check the worker’s exit status. It can fail after acknowledging frame four. Restart after a worker failure even if the sender succeeded.
+
+To resume after an interruption, restart the receiver and worker with the same directory. Run the sender with the same input file, stream ID and the new listening port. A crash can repeat output since the last checkpoint. If the worker already saved the final state, the receiver gets no more alerts. Use a new directory and stream ID for a different input file.

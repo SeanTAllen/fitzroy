@@ -45,7 +45,8 @@ primitive Fitzroy
 
   fun range_windows(range: U64): RangeWindowsBuilder =>
     """
-    Build event-time windows on one plain TCP worker.
+    Build event-time windows on one worker. Replay requires an aligned
+    range with a shorter slide, an EventTime decoder and a state codec.
     Supply a positive duration in nanoseconds up to U64.max_value() / 4.
     The slide defaults to the range and the delay defaults to zero.
     By default Fitzroy drops late events. Use with_late_data_policy

@@ -28,7 +28,7 @@ class val _KeyedStage
     limit = limit'
     schema = schema'
 
-type _CheckpointStage is (_StatelessStage | _KeyedStage)
+type _CheckpointStage is (_StatelessStage | _KeyedStage | _PaneStage)
 
 primitive _PlainU32
 
@@ -39,8 +39,11 @@ class val _PlainFramed
 
 class val _ReplaySourceDesc
   let stream_id: String
+  let timed: Bool
 
-  new val create(stream_id': String) => stream_id = stream_id'
+  new val create(stream_id': String, timed': Bool = false) =>
+    stream_id = stream_id'
+    timed = timed'
 
 type _SourceDesc is (_PlainU32 | _PlainFramed | _ReplaySourceDesc)
 
@@ -97,6 +100,7 @@ primitive _CheckpointDescribe
         m.MessagePackEncoder.uint(out, s.position.u64())
         _Describe._bin(out, s.name)?
         m.MessagePackEncoder.uint(out, s.limit.u64())
+      | let w: _PaneStage => w.describe(out)?
       | let k: _KeyedStage =>
         m.MessagePackEncoder.array(out, 5)
         m.MessagePackEncoder.uint(out, 2)
@@ -127,6 +131,7 @@ class val _CheckpointSpec
     for stage in stages.values() do
       match \exhaustive\ stage
       | let keyed: _KeyedStage => built.push(keyed.limit)
+      | let w: _PaneStage => built.push(w.limit())
       | let _: _StatelessStage => None
       end
     end
@@ -388,6 +393,15 @@ class _RestoreLoading
       "checkpoint / read / missing driver"
     end
 
+  fun ref valid_windows(): Bool =>
+    match (_driver = None)
+    | let driver: _Driver iso =>
+      let valid = driver._valid_windows()
+      _driver = consume driver
+      valid
+    else false
+    end
+
   fun ref take_driver(): _Driver iso^ ? =>
     match (_driver = None)
     | let d: _Driver iso =>
@@ -439,7 +453,13 @@ primitive _CheckpointError
       | _SlotKeyTooLarge => "key too large"
       | _SlotValueTooLarge => "state value too large"
       | _SlotDuplicateKey => "duplicate key"
-      | _SlotKeyLimit => "key limit " + slot.limit().string()
+      | _SlotKeyLimit =>
+        let limit =
+          match slot
+          | let w: _FinalWindow box => w.key_limit()
+          else slot.limit()
+          end
+        "key limit " + limit.string()
       | _SlotDecodeFailed => "state decode failed"
       end
     stage("checkpoint / read", slot, detail)
@@ -704,13 +724,27 @@ class _Snapshot
           return _fail(work, "checkpoint / write / invalid stage index")
         end
       if not work.opened then
-        match work.writer.section(current.count.u64())
+        var total = current.count
+        match current.entries
+        | let panes: _CountEntries =>
+          match panes.count_step(work.pause.position)
+          | let count: USize => total = count
+          | _SlotOrderError =>
+            return _fail(
+              work, _CheckpointError.entry(current.slot, _SlotOrderError))
+          else
+            progressed = true
+            entries_done = entries_done + 1
+            continue
+          end
+        end
+        match work.writer.section(total.u64())
         | let problem: _ImageError =>
           return _fail(
             work, _CheckpointError.image("checkpoint / write", problem))
         end
         work.opened = true
-        work.remaining = current.count
+        work.remaining = total
         progressed = true
         bytes_done =
           _StepBudget.add(bytes_done, _Image.section_header_size(), _max_bytes)
@@ -734,6 +768,9 @@ class _Snapshot
           progressed = true
           entries_done = entries_done + 1
           bytes_done = _StepBudget.add(bytes_done, framed_bytes, _max_bytes)
+        | _SlotSkip =>
+          progressed = true
+          entries_done = entries_done + 1
         | _SlotEnd =>
           return _fail(
             work, _CheckpointError.entry(current.slot, _SlotOrderError))
@@ -744,7 +781,7 @@ class _Snapshot
       (_, _, let end_status) = current.entries.next()
       match \exhaustive\ end_status
       | _SlotEnd => None
-      | None =>
+      | None | _SlotSkip =>
         return _fail(
           work, _CheckpointError.entry(current.slot, _SlotOrderError))
       | let problem: _SlotEntryError =>
@@ -761,7 +798,7 @@ class _Snapshot
         (_, _, let status) = stage.entries.next()
         match \exhaustive\ status
         | _SlotEnd => None
-        | None =>
+        | None | _SlotSkip =>
           return _fail(
             work, _CheckpointError.entry(stage.slot, _SlotOrderError))
         | let problem: _SlotEntryError =>
@@ -942,6 +979,9 @@ class _Restore
     match work.reader.finish()
     | let problem: _ImageError =>
       return _fail(_CheckpointError.image("checkpoint / read", problem))
+    end
+    if not work.valid_windows() then
+      return _fail("checkpoint / read / incomplete window state")
     end
     let actual_digest = work.reader.digest()
     match work.expected_digest

@@ -31,9 +31,9 @@ class val RangeWindowsBuilder
   fun with_delay(delay: U64): RangeWindowsBuilder =>
     """
     Wait for late arrivals before closing a window. Fitzroy rounds
-    the delay up to a whole number of slides. The sweep interval is
-    twice the sum of the range and the requested delay. That sum
-    must not exceed U64.max_value() / 4.
+    the delay up to a whole number of slides. For plain TCP the sweep
+    interval is twice the sum of the range and the requested delay.
+    That sum must not exceed U64.max_value() / 4. Replay uses no timer sweeps.
     """
     RangeWindowsBuilder._create(_width, _slide, delay, _aligned, _policy)
 

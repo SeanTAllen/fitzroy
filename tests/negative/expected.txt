@@ -24,8 +24,8 @@ argument not assignable to parameter
       text.to_sink(output)
 argument not assignable to parameter
       builder.over[U32, String, _State](_MutatingOutput)
-too many arguments
-      keyed.to_window[String, _State](windows, 1, None)
+argument not assignable to parameter
+      keyed.to_window[String, _State](windows, 1, _WrongStateEncode)
 argument not assignable to parameter
       keyed.to_window[String, _State](windows, 1).to_sink(output)
 argument not assignable to parameter

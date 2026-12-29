@@ -100,7 +100,7 @@ class \nodoc\ iso _TestWindowConfig is pt.UnitTest
     let job = Fitzroy.replay_source[String]("Input", replay)
       .key_by(_Word).to_window(spec, 1).to_sink(sink)
     h.assert_eq[String](
-      prefix + "windows require a plain TCP source",
+      prefix + "replay requires overlapping range windows",
       job._checkpoint_spec("A", "1") as String)
 
 class \nodoc\ iso _TestWindowTime is pt.UnitTest

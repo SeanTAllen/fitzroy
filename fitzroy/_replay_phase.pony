@@ -18,11 +18,15 @@ trait val _ReplayPhase
   fun dispose(ctx: _ReplayContext)
 
 primitive _ReplayOps
-  fun start_checkpoint(ctx: _ReplayContext, ending: Bool) =>
+  fun start_checkpoint(
+    ctx: _ReplayContext,
+    ending: Bool,
+    acknowledge: Bool = true)
+  =>
     ctx.cancel_deadline()
     match \exhaustive\ ctx.start_checkpoint()
     | None =>
-      ctx.set_phase(_ReplayCheckpointing(ending))
+      ctx.set_phase(_ReplayCheckpointing(ending, acknowledge))
       ctx.schedule_checkpoint_step()
     | _ReplayWaitCommit => ctx.set_phase(_ReplayCommittingDownstream(ending))
     | _ReplayWaitDownstream =>
@@ -282,7 +286,10 @@ primitive _ReplayReading is _ReplayPhase
           _ReplayOps.fail(ctx, "input / unexpected data after end")
           return
         end
-        if ctx.has_unsaved_work() then
+        if ctx.flush_windows() then
+          ctx.set_phase(_ReplayFlushing)
+          ctx.schedule_resume()
+        elseif ctx.has_unsaved_work() then
           _ReplayOps.start_checkpoint(ctx, true)
         else
           _ReplayOps.enter_ended(ctx)
@@ -369,8 +376,11 @@ primitive _ReplayWaitingSink is _ReplayPhase
 
 class val _ReplayCheckpointing is _ReplayPhase
   let ending: Bool
+  let _acknowledge: Bool
 
-  new val create(ending': Bool) => ending = ending'
+  new val create(ending': Bool, acknowledge: Bool = true) =>
+    ending = ending'
+    _acknowledge = acknowledge
 
   fun on_started(ctx: _ReplayContext) => None
   fun on_start_failure(ctx: _ReplayContext) => None
@@ -396,7 +406,9 @@ class val _ReplayCheckpointing is _ReplayPhase
     | _StepProgress =>
       ctx.schedule_checkpoint_step()
     | let pos: U64 =>
-      _ReplayOps.send_ack(ctx, pos, ending)
+      if _acknowledge then _ReplayOps.send_ack(ctx, pos, ending)
+      else _ReplayOps.enter_ended(ctx)
+      end
     | _ReplayWaitDownstream =>
       ctx.set_phase(_ReplayCommittingDownstream(ending))
     | let err: String =>

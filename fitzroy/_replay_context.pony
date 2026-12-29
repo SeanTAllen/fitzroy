@@ -31,6 +31,8 @@ interface ref _ReplayContext
   fun should_checkpoint(): Bool
   fun has_unsaved_work(): Bool
   fun driver_pending(): Bool
+  fun ref flush_windows(): Bool
+
   fun ref driver_start(payload: Array[U8] val): _ReplayAction
   fun ref driver_resume(): _ReplayAction
   fun ref driver_written(): Bool
