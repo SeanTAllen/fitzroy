@@ -1,6 +1,6 @@
 """
-Send newline-delimited frames from a file to a Fitzroy replayable source using
-the MessagePack replay protocol v1.
+Send lines or length-prefixed frames from a file to a Fitzroy replayable
+source with version 1 of the MessagePack replay protocol.
 """
 use buffered = "buffered"
 use files = "files"
@@ -10,7 +10,12 @@ use net = "net"
 actor Main
   new create(env: Env) =>
     try
-      if env.args.size() != 5 then error end
+      let binary =
+        match env.args.size()
+        | 5 => false
+        | 6 if env.args(5)? == "u32-be" => true
+        else error
+        end
       let host = env.args(1)?
       let port_arg = env.args(2)?
       let port = port_arg.u16()?
@@ -21,7 +26,7 @@ actor Main
         error
       end
       let path = files.FilePath(files.FileAuth(env.root), file_arg)
-      match \exhaustive\ _LoadFrames(path)
+      match \exhaustive\ _LoadFrames(path, binary)
       | let frames: Array[Array[U8] val] iso =>
         _ReplaySender(
           env,
@@ -35,18 +40,25 @@ actor Main
         env.exitcode(1)
       end
     else
-      env.err.print("usage: replay_sender HOST PORT FILE STREAM_ID")
+      env.err.print("usage: replay_sender HOST PORT FILE STREAM_ID [u32-be]")
       env.exitcode(1)
     end
 
 primitive _LoadFrames
-  fun apply(path: files.FilePath): (Array[Array[U8] val] iso^ | String) =>
+  fun apply(path: files.FilePath, binary: Bool)
+    : (Array[Array[U8] val] iso^ | String)
+  =>
     let file =
       match files.OpenFile(path)
       | let f: files.File => f
       else return "cannot open file"
       end
     let max_frame: USize = 1_048_576
+    if binary then
+      let result = _LengthPrefixed(file, max_frame)
+      file.dispose()
+      return consume result
+    end
     let empty: Array[U8] val = []
     let frames = recover iso Array[Array[U8] val] end
     var current: (Array[U8] iso | None) = None
@@ -120,6 +132,37 @@ primitive _LoadFrames
       end
     end
     file.dispose()
+    consume frames
+
+primitive _LengthPrefixed
+  fun apply(file: files.File, max_frame: USize)
+    : (Array[Array[U8] val] iso^ | String)
+  =>
+    let empty: Array[U8] val = []
+    let input = buffered.Reader
+    let frames = recover iso Array[Array[U8] val] end
+    try
+      while true do
+        let chunk: Array[U8] val = file.read(65_536)
+        if chunk.size() == 0 then
+          if file.errno() isnt files.FileEOF then return "read failed" end
+          if input.size() != 0 then return "truncated frame" end
+          return consume frames
+        end
+        input.append(chunk)
+        while input.size() >= 4 do
+          let size = input.peek_u32_be()?.usize()
+          if size > max_frame then return "frame exceeds 1 MiB limit" end
+          if input.size() < (4 + size) then break end
+          input.skip(4)?
+          if size == 0 then frames.push(empty)
+          else frames.push(input.block(size)?)
+          end
+        end
+      end
+    else
+      return "internal framing error"
+    end
     consume frames
 
 primitive _SenderWire

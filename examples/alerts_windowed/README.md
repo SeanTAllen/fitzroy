@@ -144,7 +144,7 @@ mkdir "$work/state"
 build/release/alerts_windowed 9001 checkpoint "$work/state" demo
 ```
 
-In a third terminal, create four transactions one second apart. Each deposits 1500 for user `a`. The sender uses a newline between frames. These four binary payloads contain no newline bytes. Use a sender with binary framing for other payloads.
+In a third terminal, create four transactions one second apart. Each deposits 1500 for user `a`. Use the [length-prefixed input format](../replay_sender/#length-prefixed-input) so each transaction can contain any byte.
 
 ```sh
 frames=$(mktemp)
@@ -154,10 +154,9 @@ import sys
 
 with open(sys.argv[1], "wb") as out:
     for second in range(4):
-        out.write(struct.pack(">cQd", b"a", second * 1_000_000_000, 1500))
-        out.write(b"\n")
+        out.write(struct.pack(">IcQd", 17, b"a", second * 1_000_000_000, 1500))
 PY
-build/release/replay_sender 127.0.0.1 PORT "$frames" demo
+build/release/replay_sender 127.0.0.1 PORT "$frames" demo u32-be
 ```
 
 Replace `PORT` with the worker's listening port. The worker saves the occupied panes after every two frames. It flushes the windows on `END` and saves the final state. The receiver prints two alerts.

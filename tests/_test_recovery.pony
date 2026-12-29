@@ -18,6 +18,7 @@ primitive \nodoc\ _RecoveryTests
     test(_TestRecoveryLocked)
     test(_TestReplaySenderExample)
     test(_TestReplaySenderFraming)
+    test(_TestReplaySenderFraming(true))
     test(_TestReplayNoCodecLaunch)
 
 primitive \nodoc\ _RecMsg
@@ -1864,7 +1865,13 @@ actor \nodoc\ _SinkRefusedRunner is
     _cleanup_dir()
 
 class \nodoc\ iso _TestReplaySenderFraming is pt.UnitTest
-  fun name(): String => "integration/recovery/replay-sender-framing"
+  let _binary: Bool
+
+  new iso create(binary: Bool = false) => _binary = binary
+
+  fun name(): String =>
+    "integration/recovery/replay-sender-framing" +
+      if _binary then "/u32-be" else "" end
 
   fun apply(h: pt.TestHelper) ? =>
     let auth = files.FileAuth(h.env.root)
@@ -1880,22 +1887,40 @@ class \nodoc\ iso _TestReplaySenderFraming is pt.UnitTest
         fe.dispose()
         let mixed_f = files.FilePath.from(root, "mixed.txt", root.caps)?
         let fm = files.CreateFile(mixed_f) as files.File
-        let spaces = recover val Array[U8].init(' ', 70_000) end
-        fm.write("\n")
-        fm.write(spaces)
-        fm.write("big\ntail")
+        if _binary then
+          // The third header starts two bytes before a 64 KiB read boundary.
+          h.assert_true(fm.write("\x00\x00\x00\x00"))
+          h.assert_true(fm.write(String.from_array([0; 0; 255; 246])))
+          h.assert_true(fm.write(recover val Array[U8].init(' ', 65_523) end))
+          h.assert_true(fm.write("big"))
+          h.assert_true(fm.write("\x00\x10\x00\x00"))
+          let pad = recover val Array[U8].init(' ', 1_048_571) end
+          h.assert_true(fm.write(pad))
+          let suffix: Array[U8] val = ['a'; 10; 'b'; 0; 255]
+          h.assert_true(fm.write(suffix))
+        else
+          let spaces = recover val Array[U8].init(' ', 70_000) end
+          h.assert_true(fm.write("\n"))
+          h.assert_true(fm.write(spaces))
+          h.assert_true(fm.write("big\ntail"))
+        end
         fm.dispose()
         let over_f = files.FilePath.from(root, "over.txt", root.caps)?
         let fo = files.CreateFile(over_f) as files.File
-        let chunk = recover val Array[U8].init('a', 65_536) end
-        var k: USize = 0
-        while k < 16 do
-          fo.write(chunk)
-          k = k + 1
+        if _binary then
+          h.assert_true(fo.write("\x00\x10\x00\x01"))
+        else
+          let chunk = recover val Array[U8].init('a', 65_536) end
+          var k: USize = 0
+          while k < 16 do
+            h.assert_true(fo.write(chunk))
+            k = k + 1
+          end
+          h.assert_true(fo.write("x\n"))
         end
-        fo.write("x\n")
         fo.dispose()
-        _SenderFramingRunner(h, root, ckpt1, ckpt2, empty_f, mixed_f, over_f)
+        _SenderFramingRunner(
+          h, root, ckpt1, ckpt2, empty_f, mixed_f, over_f, _binary)
       else
         root.remove()
         error
@@ -1911,6 +1936,7 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
   let _empty: files.FilePath
   let _mixed: files.FilePath
   let _over: files.FilePath
+  let _binary: Bool
   let _receiver: _MultiReceiver
   var _sink_port: U16 = 0
   var _worker: (proc.ProcessMonitor | None) = None
@@ -1932,7 +1958,8 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
     ckpt2: files.FilePath,
     empty_f: files.FilePath,
     mixed_f: files.FilePath,
-    over_f: files.FilePath)
+    over_f: files.FilePath,
+    binary: Bool)
   =>
     _h = h
     _root = root
@@ -1941,6 +1968,7 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
     _empty = empty_f
     _mixed = mixed_f
     _over = over_f
+    _binary = binary
     _receiver = _MultiReceiver(this, net.TCPListenAuth(h.env.root))
 
   be sink_listened(port: U16) =>
@@ -1953,13 +1981,27 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
     _worker_ok = false
     _sender_ok = false
     _sink_done = false
-    if round == 3 then
-      let args: Array[String] val =
-        ["127.0.0.1"; "9001"; _over.path; "s-fmt"]
-      match \exhaustive\
-        _RecSpawn(_h.env, "replay_sender", args, this, 31, false)
-      | let p: proc.ProcessMonitor => _sender = p
-      | let err: proc.ProcessError => _fail("spawn over: " + err.string())
+    if round >= 3 then
+      if round > 3 then
+        try
+          let suffix =
+            match round
+            | 4 => "\x00"
+            | 5 => "\x00\x00"
+            | 6 => "\x00\x00\x00"
+            else "\x00\x00\x00\x02x"
+            end
+          let path =
+            files.FilePath.from(_root, "bad-" + round.string(), _root.caps)?
+          let f = files.CreateFile(path) as files.File
+          _h.assert_true(f.write("\x00\x00\x00\x01a" + suffix))
+          f.dispose()
+          _send_file(path.path, 9001)
+        else
+          _fail("cannot create truncated input")
+        end
+      else
+        _send_file(_over.path, 9001)
       end
       return
     end
@@ -1974,8 +2016,15 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
   be proc_listening(run_id: USize, port: U16) =>
     if _stopping or _completed or (run_id != (_round * 10)) then return end
     let file_path = if _round == 1 then _empty.path else _mixed.path end
+    _send_file(file_path, port)
+
+  fun ref _send_file(file_path: String, port: U16) =>
     let args: Array[String] val =
-      ["127.0.0.1"; port.string(); file_path; "s-fmt"]
+      if _binary then
+        ["127.0.0.1"; port.string(); file_path; "s-fmt"; "u32-be"]
+      else
+        ["127.0.0.1"; port.string(); file_path; "s-fmt"]
+      end
     match \exhaustive\
       _RecSpawn(_h.env, "replay_sender", args, this, (_round * 10) + 1, false)
     | let p: proc.ProcessMonitor => _sender = p
@@ -2009,12 +2058,20 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
       _finish_stopping()
       return
     end
-    if _round == 3 then
-      let want = "replay_sender: frame exceeds 1 MiB limit\n"
+    if _round >= 3 then
+      let want =
+        if _round == 3 then "replay_sender: frame exceeds 1 MiB limit\n"
+        else "replay_sender: truncated frame\n"
+        end
       match status
-      | let ex: proc.Exited if (ex.exit_code() == 1) and (err == want) =>
-        _succeed()
-      else _fail("round 3 expected oversize error, got " + err)
+      | let ex: proc.Exited if (ex.exit_code() == 1) and (err == want) and
+        (out == "") and (not overflow)
+      =>
+        if _binary and (_round < 7) then _start_round(_round + 1)
+        else _succeed()
+        end
+      else
+        _fail("round " + _round.string() + " expected " + want + "got " + err)
       end
       return
     end
@@ -2049,7 +2106,13 @@ actor \nodoc\ _SenderFramingRunner is (_RecSinkOwner & _RecProcOwner)
       end
       _start_round(2)
     | 2 =>
-      if _sink2.clone() != "big, 1\ntail, 1\n" then
+      let expected: String val =
+        if _binary then
+          "big, 1\na, 1\nb" + String.from_array([0; 255]) + ", 1\n"
+        else
+          "big, 1\ntail, 1\n"
+        end
+      if _sink2.clone() != expected then
         _fail("mixed file unexpected sink output: " + _sink2.clone())
         return
       end

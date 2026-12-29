@@ -317,7 +317,14 @@ actor \nodoc\ Main is pt.TestList
         "coord-no-codec",
         ["coord-no-codec"; "1"; "."],
         "Typed / Input / config / input / missing codec\n"))
-    let sender_usage = "usage: replay_sender HOST PORT FILE STREAM_ID\n"
+    let sender_usage =
+      "usage: replay_sender HOST PORT FILE STREAM_ID [u32-be]\n"
+    test(
+      _TestStartup.with_args(
+        "replay_sender",
+        "unknown-mode",
+        ["127.0.0.1"; "9001"; "input"; "s1"; "unknown"],
+        sender_usage))
     test(
       _TestStartup.with_args("replay_sender", "missing", [], sender_usage))
     for arg in ["0"; "65536"; "080"; "http"].values() do

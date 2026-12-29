@@ -49,7 +49,7 @@ primitive _Encode
     [data]
 ```
 
-The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. The [Word Count example](examples/word_count/README.md) updates each total as it extracts a word and supports plain and recoverable runs with one or two workers. The [Market Spread example](examples/market_spread/) merges orders and quotes by symbol. The [replay sender example](examples/replay_sender/README.md) feeds newline-delimited frames to a recoverable worker over the replay wire protocol.
+The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. The [Word Count example](examples/word_count/README.md) updates each total as it extracts a word and supports plain and recoverable runs with one or two workers. The [Market Spread example](examples/market_spread/) merges orders and quotes by symbol. The [replay sender example](examples/replay_sender/README.md) feeds lines or length-prefixed frames to a recoverable worker over the replay wire protocol.
 
 ## API Documentation
 
