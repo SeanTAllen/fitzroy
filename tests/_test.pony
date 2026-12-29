@@ -142,7 +142,8 @@ actor \nodoc\ Main is pt.TestList
       let usage: String val =
         if program == "word_count" then words
         elseif program == "alerts_windowed" then
-          "usage: alerts_windowed SINK_PORT [count|fire|oldest|ephemeral]\n"
+          "usage: alerts_windowed SINK_PORT " +
+            "[count|fire|oldest|ephemeral|sliding]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
         else "usage: " + program + " SINK_PORT\n"
@@ -493,6 +494,13 @@ actor \nodoc\ Main is pt.TestList
         initial + crossed + removed + fresh,
         first + second + "DepositAlert for a: 3000\n",
         5 where program = program, mode = "ephemeral"))
+    test(
+      _TestPassthrough(
+        prefix + "sliding",
+        _payment('a', 2_000_000_000, 2001),
+        "DepositAlert for a: 2001 ending 4999999999\n" +
+          "DepositAlert for a: 2001 ending 6999999999\n",
+        1 where program = program, mode = "sliding"))
     let late: String val = start + last + next + high
     test(
       _TestPassthrough(

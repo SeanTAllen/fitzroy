@@ -33,9 +33,30 @@ WithdrawalAlert for a: -2001
 
 The first event has timestamp zero. The first window therefore starts at zero for any random offset. The second transaction arrives at its last nanosecond. The amounts 1000 and 1001 total 2001. The third event at 5,000,000,000 nanoseconds closes that window and starts the next one with −2001. Closing the input flushes the second window. The worker reports `records 3`.
 
+## Report overlapping totals
+
+Restart the receiver. Start the worker with the `sliding` option.
+
+```sh
+build/release/alerts_windowed 9001 sliding
+```
+
+Use the new listening port for `PORT`. Send a deposit of 2001 at two seconds.
+
+```sh
+printf '\000\000\000\021\141\000\000\000\000\167\065\224\000\100\237\104\000\000\000\000\000' | nc -N 127.0.0.1 PORT
+```
+
+The worker uses five-second windows with a two-second slide and a two-second delay. The first window starts at zero. The second starts at two seconds. Both include the deposit. Closing the input flushes both totals. The worker reports `records 1`. Only sliding mode prints the last nanosecond of each window.
+
+```text
+DepositAlert for a: 2001 ending 4999999999
+DepositAlert for a: 2001 ending 6999999999
+```
+
 ## Handle late transactions
 
-Add a fourth transaction just before the closing brace in the command above. It deposits 2001 at timestamp zero after the first window has closed.
+Add a fourth transaction just before the closing brace in the original three-transaction command. It deposits 2001 at timestamp zero after the first window has closed.
 
 ```sh
   printf '\000\000\000\021\141\000\000\000\000\000\000\000\000\100\237\104\000\000\000\000\000'
@@ -109,6 +130,6 @@ The worker schedules a sweep five seconds after it starts reading input and five
 
 ## Record format
 
-Send a four-byte big-endian length of 17. The body contains one lowercase ASCII letter for the user, an unsigned 64-bit timestamp in nanoseconds and an IEEE 754 binary64 amount. Both numbers use big-endian byte order. The decoder rejects NaN and infinite amounts. This example uses floating-point addition. The worker adds transactions in arrival order in one pane. Floating-point addition is not associative. Regrouping the amounts can change the total enough to trigger or suppress an alert.
+Send a four-byte big-endian length of 17. The body contains one lowercase ASCII letter for the user, an unsigned 64-bit timestamp in nanoseconds and an IEEE 754 binary64 amount. Both numbers use big-endian byte order. The decoder rejects NaN and infinite amounts. This example uses floating-point addition. The worker adds transactions in arrival order within each pane. Sliding windows combine the pane totals in time order. Floating-point addition is not associative. Regrouping the amounts can change the total enough to trigger or suppress an alert.
 
 See [Keyed windows](../../#keyed-windows) for the range timestamp limit, late events and the timing of partial groups.

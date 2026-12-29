@@ -23,6 +23,9 @@ actor Main
         else
           match env.args(2)?
           | "count" => f.Fitzroy.count_windows(4).over(_Sum)
+          | "sliding" =>
+            range.with_slide(2_000_000_000).with_delay(2_000_000_000)
+              .aligned().over(_Sum.sliding())
           | "ephemeral" =>
             let policy = f.LateDataPolicy.fire_per_message()
             f.Fitzroy.ephemeral_windows(5_000_000_000, 2_000_000_000)
@@ -40,7 +43,8 @@ actor Main
       f.Fitzroy.build_application(env, "Alerts", alerts.to_sink(output))
     else
       env.err.print(
-        "usage: alerts_windowed SINK_PORT [count|fire|oldest|ephemeral]")
+        "usage: alerts_windowed SINK_PORT " +
+            "[count|fire|oldest|ephemeral|sliding]")
       env.exitcode(1)
     end
 
@@ -75,7 +79,13 @@ primitive _User is f.KeyExtractor[_Transaction]
 class _Total
   var amount: F64 = 0
 
-primitive _Sum is f.Aggregation[_Transaction, String, _Total]
+class val _Sum is f.Aggregation[_Transaction, String, _Total]
+  let _show_end: Bool
+
+  new val create() => _show_end = false
+
+  new val sliding() => _show_end = true
+
   fun name(): String => "Total"
 
   fun initial_accumulator(): _Total => _Total
@@ -89,11 +99,13 @@ primitive _Sum is f.Aggregation[_Transaction, String, _Total]
     total
 
   fun output(key: String, last: U64, acc: _Total box): (String | None) =>
-    if acc.amount > 2000 then
-      "DepositAlert for " + key + ": " + acc.amount.string() + "\n"
-    elseif acc.amount < -2000 then
-      "WithdrawalAlert for " + key + ": " + acc.amount.string() + "\n"
-    end
+    let kind =
+      if acc.amount > 2000 then "DepositAlert"
+      elseif acc.amount < -2000 then "WithdrawalAlert"
+      else return None
+      end
+    let end_time = if _show_end then " ending " + last.string() else "" end
+    kind + " for " + key + ": " + acc.amount.string() + end_time + "\n"
 
 primitive _Encode
   fun apply(line: String, writer: buffered.Writer): Array[ByteSeq] val =>
