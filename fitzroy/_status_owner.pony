@@ -9,6 +9,7 @@ type _StatusPhase is (_Uninitialized | _Running | _Draining | _Finished)
 
 primitive _ClusterQuery
 primitive _SourceIdsQuery
+primitive _EntityCountQuery
 primitive _AllQuery
 primitive _AllCountQuery
 primitive _StatelessQuery
@@ -17,7 +18,8 @@ primitive _StatelessCountQuery
 type _PartitionQuery is
   (_AllQuery | _AllCountQuery | _StatelessQuery | _StatelessCountQuery)
 
-type _Query is (_ClusterQuery | _SourceIdsQuery | _PartitionQuery)
+type _Query is
+  (_ClusterQuery | _SourceIdsQuery | _EntityCountQuery | _PartitionQuery)
 
 primitive _StatusWire
   fun _initializer(): String => "initializer"
@@ -37,6 +39,7 @@ primitive _StatusWire
       | 12 => _AllCountQuery
       | 14 => _SourceIdsQuery
       | 19 => _StatelessQuery
+      | 21 => _EntityCountQuery
       | 23 => _StatelessCountQuery
       end
     else
@@ -73,6 +76,33 @@ primitive _StatusWire
     let reader = buffered.Reader
     reader.append(crypto.MD5(key)?)
     reader.u128_le()?.string()
+
+  fun entities(
+    positions: Array[USize] val,
+    counts: (Array[USize] val | None))
+    : Array[ByteSeq] val ?
+  =>
+    match counts
+    | let live: Array[USize] val if live.size() != positions.size() => error
+    end
+    let out = recover iso String end
+    out.push('{')
+    for (i, position) in positions.pairs() do
+      if i > 0 then out.push(',') end
+      let count: USize =
+        match \exhaustive\ counts
+        | let values: Array[USize] val => values(i)?
+        | None => 0
+        end
+      out
+        .> push('"')
+        .> append(position.string())
+        .> append("\":")
+        .> append(count.string())
+      if out.size() > (U32.max_value().usize() - 3) then error end
+    end
+    out.push('}')
+    _frame(22, consume out)
 
   fun partitions(parts: _Partitions, query: _PartitionQuery)
     : Array[ByteSeq] val ?
@@ -144,6 +174,7 @@ interface tag _StatusOwner
   be status_bound(port: U16)
   be status_query(client: _StatusClient)
   be source_ids_query(client: _StatusClient)
+  be entity_count_query(client: _StatusClient)
   be failed(reason: String)
 
 actor _StatusListener is net.TCPListenerActor
@@ -240,6 +271,7 @@ actor _StatusClient is
     match \exhaustive\ _StatusWire.request(consume data)
     | _ClusterQuery => _owner.status_query(this)
     | _SourceIdsQuery => _owner.source_ids_query(this)
+    | _EntityCountQuery => _owner.entity_count_query(this)
     | let query: _PartitionQuery =>
       try _send(_StatusWire.partitions(_parts, query)?)
       else _socket.hard_close()
@@ -257,6 +289,11 @@ actor _StatusClient is
 
   be sources(slot: ((String, Bool) | None)) =>
     try _send(_StatusWire.sources(slot)?)
+    else _socket.hard_close()
+    end
+
+  be entities(counts: (Array[USize] val | None)) =>
+    try _send(_StatusWire.entities(_parts.state, counts)?)
     else _socket.hard_close()
     end
 

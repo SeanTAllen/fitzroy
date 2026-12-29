@@ -380,6 +380,10 @@ The first two replies contain two JSON objects. `state_partitions` covers keyed 
 
 The assignments are available when the status listener opens. They do not show whether setup succeeded or whether the workers have compared job descriptions. For a two-worker job, check cluster status on both workers before treating the pipeline as running.
 
+To count the keys that this worker holds, send `00 00 00 02 00 15`. Reply ID 22 maps each local state stage position to its current number of keys. Each stage starts with zero keys. A window counts each key once, even when it holds several panes or an empty accumulator. When an ephemeral window removes a key, the count decreases.
+
+The worker reads all its counts in one actor turn. A query can run between outputs of the same input frame. Replies from different workers can cover different points in the stream. See [Count distinct words](examples/word_count/#count-distinct-words) for a live example.
+
 See [Query the workers](examples/multi_worker_forwarding/#query-the-workers) for the shell commands.
 
 ### Worker codecs

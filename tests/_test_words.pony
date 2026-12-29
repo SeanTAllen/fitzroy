@@ -14,6 +14,17 @@ primitive \nodoc\ _WordTests
     let prefix: String val = "blue, 1\nblue, 2\nred, 1\n"
     let empty = "\x00\x00\x00\x00\x00\x00\x00\x03 ,\n"
     let more = "\x00\x00\x00\x08Red blue"
+    for paired in [false; true].values() do
+      let role = if paired then "pair" else "local" end
+      test(
+        _TestPassthrough(
+          "words-status/" + role,
+          first,
+          prefix + "red, 2\nblue, 3\n",
+          2,
+          (prefix.size(), more)
+          where program = program, paired = paired, mode = "status"))
+    end
     test(
       _TestPassthrough(
         "words",

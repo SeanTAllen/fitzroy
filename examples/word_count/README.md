@@ -48,6 +48,30 @@ The second worker decodes the frame. The first splits the text, updates the coun
 
 Both copies use `word-count/1` as the application revision. If you change how the program interprets input, change the revision in both copies. The worker connection uses plaintext TCP on loopback. Use a trusted host.
 
+## Count distinct words
+
+Start the receiver again. Add `status 0` to the plain TCP command to request a status port. You can also add this option after `listen PORT` or `connect PORT` when you run two workers.
+
+```sh
+build/release/word_count 9001 status 0
+```
+
+The worker prints a `status` line before the `listening` line. Use the listening port for `PORT` in the sender terminal. Keep the connection open after sending the frame.
+
+```sh
+{ printf '\000\000\000\016Blue,,blue\nRED'; cat; } | nc -N 127.0.0.1 PORT
+```
+
+Wait for the receiver to print `red, 1`. In another terminal, use the port from the `status` line for `STATUS_PORT`.
+
+```sh
+printf '\000\000\000\002\000\025' | nc -N -w 6 127.0.0.1 STATUS_PORT | tail -c +7
+```
+
+The reply body is `{"2":2}`. Stage 2 holds two keys, `blue` and `red`. The second occurrence of `blue` updates the existing counter. With two workers, the listener holds both keys and the connector returns `{}`.
+
+Press Ctrl-D in the sender terminal to finish. The worker prints `records 1`.
+
 ## Run with checkpoints and recovery
 
 Create a private, non-symlink checkpoint directory and an input file with one frame per line. Start the raw TCP receiver in the first terminal, then start the recoverable worker in the second terminal.

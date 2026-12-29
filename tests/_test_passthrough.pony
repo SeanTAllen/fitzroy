@@ -150,6 +150,7 @@ actor \nodoc\ _Probe is
   var _pending_input: String = ""
   var _checks: (_StatusChecks | None) = None
   var _checking: Bool = false
+  var _updated: (_StatusChecks | None) = None
   var _port: U16 = 0
   var _pause: U64
   var _paused: Bool = false
@@ -214,6 +215,8 @@ actor \nodoc\ _Probe is
     _second_closed = true
     _complete()
 
+  fun _word_count(): Bool => files.Path.base(_path.path) == "word_count"
+
   fun _status_enabled(): Bool =>
     match _mode
     | "status" => true
@@ -271,7 +274,7 @@ actor \nodoc\ _Probe is
       _announcement = prefix.trim(0, offset + line.size() + 1)
       if _status_enabled() then
         _pending_port = port
-        let waiting = _StatusChecks.waiting(_listener_status)
+        let waiting = _StatusChecks.waiting(_listener_status, _word_count())
         _checks = waiting
         if not waiting.start_next(this, _h.env.root) then error end
         return
@@ -409,7 +412,10 @@ actor \nodoc\ _Probe is
         if _result is _AwaitClient then return end
         if _status_enabled() then
           _pending_input = port
-          _query_sources()
+          let checks =
+            _StatusChecks.before_input(_status_port, _paired, _word_count())
+          _checks = checks
+          if not checks.start_next(this, _h.env.root) then error end
           return
         end
         _open_input(port)
@@ -427,14 +433,6 @@ actor \nodoc\ _Probe is
     _socket =
       net.TCPConnection.client(
         net.TCPConnectAuth(_h.env.root), "127.0.0.1", port, "", this, this)
-
-  fun _query_sources() =>
-    _StatusQuery(
-      this,
-      _h.env.root,
-      _status_port,
-      _StatusExpected.sources(_paired, false)
-      where request = "\x00\x00\x00\x02\x00\x0e")
 
   fun ref _connection(): net.TCPConnection => _socket
 
@@ -455,15 +453,17 @@ actor \nodoc\ _Probe is
 
   be status_received() =>
     if _state isnt _Running then return end
-    if _pending_port != "" then
+    if (_pending_port != "") or (_pending_input != "") then
       match _checks
       | let waiting: _StatusChecks =>
         if waiting.start_next(this, _h.env.root) then return end
         _checks = None
       else
-        _fail("missing listener status checks")
+        _fail("missing startup status checks")
         return
       end
+    end
+    if _pending_port != "" then
       let args = _peer_args(_port.string(), "connect", _pending_port)
       _pending_port = ""
       _child = _launch_child(this, args)
@@ -471,7 +471,7 @@ actor \nodoc\ _Probe is
       _open_input(_pending_input = "")
     else
       _checking = false
-      _start()
+      if _started then _continue() else _start() end
     end
 
   fun ref _start() =>
@@ -485,7 +485,13 @@ actor \nodoc\ _Probe is
         match _checks
         | let existing: _StatusChecks => existing
         else
-          let pending = _StatusChecks(_status_port, _listener_status, _paired)
+          let words = _word_count()
+          if words then
+            _updated =
+              _StatusChecks.updated(_status_port, _listener_status, _paired)
+          end
+          let pending =
+            _StatusChecks(_status_port, _listener_status, _paired, words)
           _checks = pending
           pending
         end
@@ -534,6 +540,13 @@ actor \nodoc\ _Probe is
         _paused = true
         _timers(time.Timer(_ResumeInput(this), time.Nanos.from_seconds(_pause)))
         return
+      end
+      match _updated
+      | let checks: _StatusChecks =>
+        if _checking then return end
+        _checking = checks.start_next(this, _h.env.root)
+        if _checking then return end
+        _updated = None
       end
       _next = None
       _write(input)

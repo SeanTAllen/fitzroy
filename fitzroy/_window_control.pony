@@ -14,6 +14,9 @@ class _WindowHead is _Head
     _head = head
     control = windows
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _head.key_counts(consume out)
+
   fun ref apply(input: _Bytes, frame: U64): _Result => _head(input, frame)
 
 class _WindowStep[A: Any val, B: Any val, S: Any ref]
@@ -47,6 +50,10 @@ class _WindowStep[A: Any val, B: Any val, S: Any ref]
     _label = label
     _clock = clock
     _output = _WindowOutput[B](dest)
+
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    out.push(_states.size())
+    _output.key_counts(consume out)
 
   fun interval(): U64 => _windows._range() * 2
 

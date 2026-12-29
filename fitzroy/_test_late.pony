@@ -159,6 +159,9 @@ primitive \nodoc\ _LateFilter is Aggregation[String, _LateResult, _LateAcc]
 class \nodoc\ _LateSink is _Step[_LateResult]
   embed seen: Array[String] = Array[String]
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(input: _LateResult, frame: U64): _Result =>
     match input
     | (let ts: U64, let size: USize, let combined: Bool) =>

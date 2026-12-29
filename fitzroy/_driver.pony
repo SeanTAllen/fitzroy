@@ -107,6 +107,9 @@ class _Driver
     _completed_frame = head.original_frame()
     _checkpoint = checkpoint
 
+  fun key_counts(): Array[USize] val =>
+    _head.key_counts(recover iso Array[USize] end)
+
   fun records(): U64 => _records
   fun completed(): U64 => _completed
 

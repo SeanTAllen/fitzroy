@@ -13,6 +13,9 @@ actor _Suffix
     _driver = _Driver(_head)
     _sink = sink
 
+  be entity_count_query(client: _StatusClient) =>
+    client.entities(_driver.key_counts())
+
   be process(data: _Bytes) =>
     if not _stopped then _dispatch(_driver.start(data)) end
 

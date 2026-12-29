@@ -48,6 +48,12 @@ actor _Receive is
     let auth = net.TCPServerAuth(net.TCPListenAuth(env.root))
     _link.socket = net.TCPConnection.server(auth, fd, this, this)
 
+  be entity_count_query(client: _StatusClient) =>
+    match \exhaustive\ _suffix
+    | let suffix: _Suffix => suffix.entity_count_query(client)
+    | None => client.entities(None)
+    end
+
   fun ref _connection(): net.TCPConnection => _link.socket
 
   fun ref _on_start_failure(reason: net.StartFailureReason) =>

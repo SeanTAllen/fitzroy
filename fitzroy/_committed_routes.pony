@@ -73,6 +73,9 @@ class _PackCommitted[A: Any val] is _Step[A]
     _send = _Transfer.for_epoch(epoch)?
     _codec = codec
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(input: A, frame: U64): _Result =>
     match \exhaustive\ _EncodeOutput[A](_codec, input)
     | let chunks: Array[ByteSeq] val =>
