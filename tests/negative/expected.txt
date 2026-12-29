@@ -28,6 +28,12 @@ too many arguments
       keyed.to_window[String, _State](windows, 1, None)
 argument not assignable to parameter
       keyed.to_window[String, _State](windows, 1).to_sink(output)
+argument not assignable to parameter
+      builder.with_late_data_policy(U16(1))
+couldn't find 'with_late_data_policy' in 'CountWindowsBuilder'
+      f.Fitzroy.count_windows(4).with_late_data_policy(f.LateDataPolicy.drop())
+argument not assignable to parameter
+      sessions.with_late_data_policy(place)
 couldn't find 'aligned' in 'CountWindowsBuilder'
       f.Fitzroy.count_windows(4).aligned()
 argument not assignable to parameter

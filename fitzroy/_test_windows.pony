@@ -29,31 +29,41 @@ class \nodoc\ iso _TestTumbling is pt.UnitTest
 
   fun apply(h: pt.TestHelper) ? =>
     let spec = Fitzroy.range_windows(10).over(_WindowCount)
+    let drop = spec._policy()
     let pane = _Tumbling[String, String, _Counter]("a", spec, 100, 3)
-    h.assert_true(pane("one", 100, 100) is None)
-    h.assert_true(pane("x", 106, 106) is None)
-    h.assert_true(pane("late", 96, 106) is None)
-    h.assert_eq[String]("a/106/4", pane("ab", 107, 107) as String)
-    h.assert_eq[String]("a/116/2", pane("z", 150, 150) as String)
-    h.assert_true(pane("late", 149, 150) is None)
+    h.assert_true(_ordinary(h, pane("one", 100, 100, drop)) is None)
+    h.assert_true(_ordinary(h, pane("x", 106, 106, drop)) is None)
+    h.assert_true(_ordinary(h, pane("late", 96, 106, drop)) is None)
+    h.assert_eq[String](
+      "a/106/4", _ordinary(h, pane("ab", 107, 107, drop)) as String)
+    h.assert_eq[String](
+      "a/116/2", _ordinary(h, pane("z", 150, 150, drop)) as String)
+    h.assert_true(_ordinary(h, pane("late", 149, 150, drop)) is None)
     h.assert_eq[String]("a/159/1", pane.flush() as String)
     h.assert_true(pane.flush() is None)
-    h.assert_true(pane("late", 159, 159) is None)
-    h.assert_true(pane("new", 160, 160) is None)
+    h.assert_true(_ordinary(h, pane("late", 159, 159, drop)) is None)
+    h.assert_true(_ordinary(h, pane("new", 160, 160, drop)) is None)
     h.assert_eq[String]("a/169/3", pane.advance(170) as String)
     h.assert_eq[String]("a/179/0", pane.advance(180) as String)
 
     let other = _Tumbling[String, String, _Counter]("b", spec, 1, 7)
-    h.assert_true(other("1", 1, 1) is None)
+    h.assert_true(_ordinary(h, other("1", 1, 1, drop)) is None)
     // A different key can advance the watermark past this pane.
-    h.assert_eq[String]("b/9/3", other("22", 8, 20) as String)
+    h.assert_eq[String](
+      "b/9/3", _ordinary(h, other("22", 8, 20, drop)) as String)
     h.assert_true(other.flush() is None)
     let near = U64.max_value() - 10
     let end_key = _Tumbling[String, String, _Counter]("z", spec, near, 0)
-    h.assert_true(end_key("x", near, near) is None)
+    h.assert_true(_ordinary(h, end_key("x", near, near, drop)) is None)
     h.assert_eq[String](
       "z/18446744073709551614/1", end_key.flush() as String)
     h.assert_true(end_key.flush() is None)
+
+  fun _ordinary(h: pt.TestHelper, outputs: ((String | None), (String | None)))
+    : (String | None)
+  =>
+    h.assert_true(outputs._2 is None)
+    outputs._1
 
 class \nodoc\ iso _TestWindowConfig is pt.UnitTest
   fun name(): String => "windows/config"

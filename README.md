@@ -81,7 +81,7 @@ let totals = votes.key_by(ByLetter).to(AddVotes where max_keys = 26)
 let app = totals.to_sink(output)
 ```
 
-`key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Use `to_window` for [tumbling windows](#tumbling-windows). For a running total, call `to` with a [StateComputation](fitzroy/state_computation.pony). Each successful call to the computation returns one value. An array or `None` also counts as one value.
+`key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Use `to_window` for [keyed windows](#keyed-windows). For a running total, call `to` with a [StateComputation](fitzroy/state_computation.pony). Each successful call to the computation returns one value. An array or `None` also counts as one value.
 
 Use `local_key_by` with a plain TCP source to keep a keyed computation on the worker that receives its input. It returns the same `KeyedPipeline` as `key_by`. With two workers, Fitzroy keeps the stages through the local computation and subsequent filters on the source worker. The next `key_by` sends the selected key and value to the sink worker. If you attach a sink directly, only the encoded output crosses the connection. After a global `key_by`, all subsequent stages stay on the sink worker.
 
@@ -108,9 +108,11 @@ Fitzroy calls `state_codec` in recoverable runs with raw or committed output. It
 
 If you declare a structural interface for `KeyedPipeline.to`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`.
 
-### Tumbling windows
+<a id="tumbling-windows"></a>
 
-Use one window stage on a single plain TCP worker. [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time or by count.
+### Keyed windows
+
+Use one window stage on a single plain TCP worker. [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
 
 ```pony
 let windows = f.Fitzroy.range_windows(5_000_000_000)
@@ -118,7 +120,7 @@ let windows = f.Fitzroy.range_windows(5_000_000_000)
 let alerts = transactions.key_by(User).to_window(windows, 26)
 ```
 
-Implement [Aggregation](fitzroy/aggregation.pony) to create and update an accumulator. Give `combine` and `output` read-only access to the accumulators. Fitzroy calls `output` with the key, a timestamp and the accumulator. Return `None` to suppress a result. Fitzroy copies each new key and retains it for the run. Set a positive `max_keys`.
+Implement [Aggregation](fitzroy/aggregation.pony) to create and update an accumulator. Give `combine` and `output` read-only access to the accumulators. Fitzroy calls `output` with the key, a timestamp and the accumulator. Return `None` to suppress a result. Set a positive `max_keys` to limit the number of keys the worker retains. Fitzroy copies each new key. Range and count windows retain it for the run. Ephemeral windows release it after a retention period.
 
 For compile-time checking, declare `is f.EventTime[A]` on the source handler and implement `fun event_time_ns(input: A): U64`. Fitzroy recognizes that method even without the declaration. If the handler lacks a matching method, Fitzroy uses the wall clock at decode. The source watermark is the largest timestamp seen so far. All values from one frame share its timestamp and watermark.
 
@@ -130,15 +132,62 @@ Supply a range in nanoseconds from 1 through `U64.max_value() / 4`. Fitzroy call
 
 Each key starts at its first watermark minus a random offset of up to 80 percent of the range. The start cannot precede zero. Call `range_windows(...).aligned()` to remove the offset. Keys that first arrive at different watermarks can still start at different times.
 
-Fitzroy drops events before the current start. An event at the last nanosecond still contributes to the total. When the watermark passes that nanosecond, Fitzroy closes the window and starts the next one at the watermark. It skips the gap on a large jump. An event at the new start contributes to the new window.
+An event in the current window contributes to its total, even at the last nanosecond. When the watermark passes that nanosecond, Fitzroy closes the window and starts the next one at the watermark. It skips the gap on a large jump. An event at the new start contributes to the new window.
 
 For each input, Fitzroy checks only its key. The worker schedules a sweep two ranges after it starts reading input and two ranges after each completed sweep. Timer resolution, pending computations and writes can delay a sweep. An ordinary sweep checks all keys against the last watermark that reached the window stage.
 
-After four ranges without input to that stage, the next sweep flushes outstanding windows. The worker then skips scans until input resumes. Closing the input between frames also flushes windows. For each key, the worker adds one range to the greater of the first watermark for that key and its highest event timestamp. If this time passes the window end, the worker closes the window and uses this time as the next start. For example, with a range of 10 and events at 0 and 9, a flush closes the window at 9 and sets the next start to 19. The worker drops a returning event at 10.
+After four ranges without input to that stage, the next sweep flushes outstanding windows. The worker then skips scans until input resumes. Closing the input between frames also flushes windows. For each key, the worker adds one range to the greater of the first watermark for that key and its highest event timestamp. If this time passes the window end, the worker closes the window and uses this time as the next start. For example, with a range of 10 and events at 0 and 9, a flush closes the window at 9 and sets the next start to 19. A returning event at 10 is late.
+
+#### Late events
+
+An event before the current start is late. An event in a gap that the watermark skips is also late. For example, suppose a window covers 0 through 9 and a different key advances the watermark to 30. An event at 15 closes the old window and falls before the new start at 30.
+
+By default, Fitzroy drops late events. To change this behavior, use the builder that `with_late_data_policy` returns. The original builder keeps its settings.
+
+```pony
+let windows = f.Fitzroy.range_windows(5_000_000_000)
+  .with_late_data_policy(f.LateDataPolicy.fire_per_message())
+  .over[Transaction, String, Total](Sum)
+```
+
+Choose a [LateDataPolicy](fitzroy/late_data_policy.pony) for range windows.
+
+- `drop()` ignores the late event.
+- `fire_per_message()` updates a fresh accumulator with just the late event. Fitzroy calls `output` with the event timestamp and skips `combine`. The result follows any result from the window that just closed. Both results share the source frame's downstream output limits.
+- `place_in_oldest_window()` adds the event to the window that remains open. If the usual flush time falls short of closing a populated window, Fitzroy closes it and advances the start by one range. Each flush with new late data can advance the start again. Fitzroy caps both the last nanosecond and the next start at `U64.max_value()`.
+
+A late event can be the first event for a key. Even if the worker drops it or emits it separately, the key can still produce a result for an empty window. Timestamps can repeat or decrease. The key and timestamp together cannot identify a result uniquely.
+
+If a variable can select any of the three policies, declare its type explicitly. For example, `var policy: f.LateDataPolicyValue = f.LateDataPolicy.drop()` lets you assign `place_in_oldest_window()` later.
+
+#### Ephemeral windows
+
+Use an ephemeral window when each key needs one total and the worker can release the key. The first update starts a window at the source watermark. Further updates contribute until the window triggers.
+
+```pony
+let sessions = f.Fitzroy.ephemeral_windows(5_000_000_000, 2_000_000_000)
+  .with_late_data_policy(f.LateDataPolicy.fire_per_message())
+  .over[Transaction, String, Total](Sum)
+let alerts = transactions.key_by(User).to_window(sessions, 26)
+```
+
+The first argument sets the trigger range in nanoseconds. Fitzroy adds the incoming update before it checks the watermark. When the watermark passes the trigger, Fitzroy calls `output` with that watermark. It releases the accumulator even if `output` returns `None`. Ephemeral windows never call `combine`.
+
+The second argument sets how long to keep the key past the trigger, in nanoseconds. During that period the worker drops updates by default. Choose `fire_per_message()` to check each one separately at its event timestamp. The compiler rejects `place_in_oldest_window()` because there is no open window for the update.
+
+The worker checks for removal after processing the update. It removes a triggered key once the time since the start reaches the sum of both ranges. With zero retention, the worker removes the key as soon as the window triggers. A watermark equal to the trigger time leaves the window open. After removal, the next update for the key starts a new window.
+
+The worker also checks keys on a timer. Each ordinary sweep uses the last watermark that reached the window stage. The sweep interval equals the trigger range plus the optional `with_delay` value. The delay changes the sweep interval and the idle timeout. It leaves the trigger and retention ranges unchanged. Supply a positive trigger range and an interval of at most `U64.max_value() / 2` nanoseconds. At a sweep after two intervals without an update to any key in the stage, or when input closes between frames, Fitzroy reports open windows with timestamp `U64.max_value()` and removes all keys. The live watermark stays unchanged.
+
+Sweep timing can affect totals. Suppose the ranges are 10 and 5. Key A arrives at 0 and key B at 20. A sweep at that watermark reports A and removes it. A new update for A at 21 then starts another window. Without that sweep the update at 21 contributes to A's original total.
+
+If timestamps stop advancing while updates continue, keys can stay open indefinitely. A single event at `U64.max_value()` keeps the source watermark there for the rest of the run. Keys that start at that watermark can trigger only on idle or input close.
+
+Allow room in `max_keys` for keys that await a sweep, including keys that have already triggered. At capacity, a new key stops the run even if its timestamp would let a sweep remove older keys.
 
 #### Count windows
 
-Use `count_windows` to group up to a fixed number of updates per key. Supply a positive count. The same [Windows](fitzroy/windows.pony) parameter accepts either definition.
+Use `count_windows` to group up to a fixed number of updates per key. Supply a positive count. The same [Windows](fitzroy/windows.pony) parameter accepts all three window definitions.
 
 ```pony
 let groups = f.Fitzroy.count_windows(4).over[Transaction, String, Total](Sum)

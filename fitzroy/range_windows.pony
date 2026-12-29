@@ -6,12 +6,21 @@ class val RangeWindows[A: Any val, B: Any val, S: Any ref]
   """
   let _width: U64
   let _aligned: Bool
+  let _late: LateDataPolicyValue
   let _agg: Aggregation[A, B, S]
 
-  new val _create(width: U64, align: Bool, agg: Aggregation[A, B, S]) =>
+  new val _create(
+    width: U64,
+    align: Bool,
+    agg: Aggregation[A, B, S],
+    late: LateDataPolicyValue)
+  =>
     _width = width
     _aligned = align
     _agg = agg
+    _late = late
+
+  fun _policy(): LateDataPolicyValue => _late
 
   fun _range(): U64 => _width
   fun _align(): Bool => _aligned
