@@ -30,7 +30,7 @@ The replay connection runs over unencrypted, unauthenticated TCP. Use a trusted 
 
 Each `\n` ends one frame without including `\n` in the payload. A final `\n` ends the last frame without adding a trailing empty frame. A nonempty final line without `\n` is also a frame. An empty file produces zero frames (`END(0)`). Carriage returns (`\r`) stay in the payload. Any frame larger than 1 MiB stops the sender before connecting.
 
-For [Committed Word Count](../committed_word_count/), use the stream ID `lines` and keep the input file outside both storage directories. Preserve the bytes of every earlier frame. Add new frames between runs only. If the file ends with an unterminated line, add its missing `\n` before you append more data. Otherwise you change a frame the worker may already have processed.
+For [Committed Word Count](../committed_word_count/), use the stream ID `lines` and keep the input file outside the receiver directory and all worker directories. Preserve the bytes of every earlier frame. Add new frames between runs only. If the file ends with an unterminated line, add its missing `\n` before you append more data. Otherwise you change a frame the worker may already have processed.
 
 ## Error handling
 

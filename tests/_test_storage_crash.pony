@@ -230,7 +230,11 @@ actor \nodoc\ _CrashSequence is _StepSink
           elseif _mode.at("receiver-resolve-") then "resolve"
           else "init"
           end
-        _launch(phase, _mode)
+        if _mode.at("worker-live-recover-") then
+          _launch("before-recovery", "worker-live-" + _first_crash())
+        else
+          _launch(phase, _mode)
+        end
       else
         _h.fail("failed to create storage directory")
         _finish(false)
@@ -291,14 +295,21 @@ actor \nodoc\ _CrashSequence is _StepSink
       else
         _launch("verify", "worker-recover-check-" + point)
       end
-    | "live-publication" =>
-      let cut: String = _mode.substring(12)
+    | "before-recovery" | "live-publication" =>
+      let cut: String =
+        if tag_name == "before-recovery" then _first_crash()
+        else _mode.substring(12)
+        end
       if not _ExpectExit.killed(_h, cut, status, out, err, overflow, "") then
         _finish(false)
         return
       end
       if not _witness(cut) then return end
-      _launch("verify", "worker-live-check-" + cut)
+      if tag_name == "before-recovery" then
+        _launch("live-publication", _mode)
+      else
+        _launch("verify", "worker-live-check-" + cut)
+      end
     | "epoch" | "epoch-retry" =>
       let point: String = _mode.substring(13)
       let cut = if tag_name == "epoch" then point else "reserve-publish" end
@@ -450,6 +461,11 @@ actor \nodoc\ _CrashSequence is _StepSink
       let ok = _ExpectExit(_h, tag_name, status, out, err, overflow, _expected)
       _finish(ok and ((not _mode.at("receiver-writer-")) or
         _writer_files("restart")))
+    end
+
+  fun _first_crash(): String =>
+    if _mode.at("worker-live-recover-discard") then "prepare-confirm"
+    else "decide-confirm"
     end
 
   fun ref _witness(point: String): Bool =>

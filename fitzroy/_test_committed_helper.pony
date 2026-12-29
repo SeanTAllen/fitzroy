@@ -9,8 +9,8 @@ primitive \nodoc\ _TestCommittedHelper
     let parts: Array[String] val = mode.split(":")
     let action = parts(0)?
     let stage = parts(1)?
-    if action == "paired" then
-      _TestPairRun(env, root, ledger, parts)?
+    if action.at("paired-") then
+      _TestPairRun(env, root, ledger, parts, action.substring(7).usize()?)?
       return
     end
     if (action == "crash") or (action == "replies") then
@@ -19,6 +19,50 @@ primitive \nodoc\ _TestCommittedHelper
     end
     let job = _WorkerFrames.job()?
     match action
+    | "pair" if stage == "cancel" =>
+      let dir = f.path(root, "cancel")?
+      if not dir.mkdir() then error end
+      let spec = _PairContract(_TestDeclaration(), _CoordListenerRole)?
+      _PairStorage.init_listener(dir, spec.identity, w.id()) as _Bytes
+      let output =
+        recover iso
+          _ReceiverStdout(_OwnedFD._create(-1) where role = "worker")
+        end
+      _RunPair(env, "Job", dir, spec, w.id(), 0, consume output)
+    | "pair" if (stage == "no-codec") or (stage == "no-stdout") =>
+      let src = ReplaySourceConfig[U8](_CutByte, "127.0.0.1", 0, "s")
+      let pipe = Fitzroy.replay_source[U8]("Input", src)
+      let raw =
+        Fitzroy.to_committed_sink[U8](pipe, _CutFinal, _TestDeclaration.id())
+      let checkpoint = MakeCheckpointConfig(worker, "1", 1) as CheckpointConfig
+      let app =
+        if stage == "no-codec" then raw
+        else
+          if not _OwnedFD._create(1).close_checked() then error end
+          raw.with_codec[U8](_CutWire)
+        end
+      Fitzroy.build_committed_pair(
+        env,
+        "Job",
+        app,
+        checkpoint,
+        _TestDeclaration.lineage(),
+        999,
+        MakePeerConfig.listen(0))
+    | "pair" if stage == "locked" =>
+      let dir = f.path(root, "locked")?
+      if not dir.mkdir() then error end
+      let app = _TestDeclaration()
+      let spec = _PairContract(app)?
+      let id = _PairStorage.init_connector(dir, spec.identity) as _Bytes
+      let store = _PairStorage.open(dir, spec, id) as _OpeningPair
+      try Fitzroy.init_committed_connector(env, "Job", app, dir, "1")
+      then store.dispose()
+      end
+    | "pair" if stage == "closed" =>
+      let app = _TestDeclaration()
+      if not _OwnedFD._create(1).close_checked() then error end
+      Fitzroy.init_committed_connector(env, "Job", app, worker, "1")
     | "init" if stage == "closed" =>
       // Close only the test child's stdout, immediately before provisioning.
       let app = _TestDeclaration()

@@ -8,11 +8,16 @@ use w = "../examples/word_count"
 actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
-      if env.args(1)? == "--fitzroy-publication-sender" then
+      if (env.args(1)? == "--fitzroy-publication-sender") or
+        (env.args(1)? == "--fitzroy-end-sender")
+      then
         try
           let port = env.args(2)?.u16()?
           if (port == 0) or (env.args.size() != 3) then error end
-          _PublicationSender(env, port)
+          if env.args(1)? == "--fitzroy-end-sender" then
+            _EndSender(env, port)
+          else _PublicationSender(env, port)
+          end
         else env.exitcode(2)
         end
         return
@@ -43,9 +48,13 @@ actor \nodoc\ Main is pt.TestList
     _WordTests(test)
     _LaunchUsage.tests(test)
     test(_TestCommittedLaunch)
+    test(_TestPairLaunch)
     test(_TestCommittedCrash(false))
     test(_TestCommittedCrash(true))
-    test(_TestPairedCrash)
+    test(_TestPublicationLedger)
+    for cut in [as USize: 0; 1; 2; 3; 4; 5].values() do
+      test(_TestPairedCrash(cut))
+    end
     for mode in ["genesis"; "partial"; "mismatch"; "lineage"; "bind"]
       .values()
     do
@@ -260,13 +269,14 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStorageConcurrentLock)
     for cut in
       [ "prepare-step"; "prepare-close"; "prepare-rename"; "prepare-confirm"
-        "decide-step"; "decide-close" ].values()
+        "decide-step"; "decide-close"; "recover-discard"
+        "recover-discarded" ].values()
     do
       test(_TestStorageCrash("worker-live-" + cut, "1 a=1=1\n"))
     end
     for cut in
       [ "decide-rename"; "decide-confirm"; "promote-rename"
-        "promote-confirm" ].values()
+        "promote-confirm"; "recover-promote"; "recover-promoted" ].values()
     do
       test(_TestStorageCrash("worker-live-" + cut, "4 a=3=4\n"))
     end

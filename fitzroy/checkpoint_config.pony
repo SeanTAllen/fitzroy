@@ -57,6 +57,8 @@ class val CheckpointConfig
   A single worker with a committed sink uses the prefix "output."
   for its files.
   Provision its directory with Fitzroy.init_committed_application.
+  A pair uses the prefix "pair." in both directories. Provision each role
+  with Fitzroy.init_committed_connector or Fitzroy.init_committed_listener.
   Keep receiver, raw checkpoint and committed worker directories separate.
 
   Fitzroy saves a checkpoint after every every_frames completed input frames.
@@ -95,7 +97,9 @@ primitive MakeCheckpointConfig
 
   For a committed sink, use the directory and revision from initialization.
   Fitzroy.build_committed_application checks the stored job and lineage.
-  You can change every_frames on restart.
+  Fitzroy.build_committed_pair checks the job, role and cluster ID.
+  You can change every_frames on restart. Use the same value on both
+  workers in a pair.
   """
   fun apply(
     directory: files.FilePath,

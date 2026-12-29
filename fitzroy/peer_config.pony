@@ -26,7 +26,8 @@ class val PeerConfig
 
 primitive MakePeerConfig
   """
-  Configure the peer connection for Fitzroy.build_recoverable_application.
+  Configure the peer connection for Fitzroy.build_recoverable_application
+  or Fitzroy.build_committed_pair.
   """
   fun listen(port: U16): PeerConfig =>
     """

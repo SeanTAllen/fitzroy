@@ -3,13 +3,33 @@ use files = "files"
 class val CommittedApplication
   """
   A replayable pipeline that commits output to one Fitzroy receiver.
-  Use Fitzroy.to_committed_sink to create it. Provision the worker once
-  with Fitzroy.init_committed_application. Use the saved worker lineage
-  for every call to Fitzroy.build_committed_application.
+  Use Fitzroy.to_committed_sink to create it. For one worker, call
+  Fitzroy.init_committed_application and save the worker lineage for
+  Fitzroy.build_committed_application. For two workers, start with
+  Fitzroy.init_committed_connector and Fitzroy.init_committed_listener.
+  Use the shared cluster ID for Fitzroy.build_committed_pair.
   """
   let _terminal: _CommittedDefinition
+  let _codecs: _Registrations
 
-  new val _create(terminal: _CommittedDefinition) => _terminal = terminal
+  new val _create(
+    terminal: _CommittedDefinition,
+    codecs: _Registrations = _Registrations)
+  =>
+    _terminal = terminal
+    _codecs = codecs
+
+  fun with_codec[A: Any val](codec: Codec[A]): CommittedApplication =>
+    """
+    Return a new application with a transfer codec for A. Register each
+    custom stream type once before you provision or run a pair. String
+    and Array[U8] val have built-in codecs. Both workers need the same
+    codec schemas. These registrations do not change the sink encoding.
+    Single-worker runs ignore them.
+    """
+    CommittedApplication._create(_terminal, _codecs.push(_Registered[A](codec)))
+
+  fun _registrations(): _Registrations => _codecs
 
   fun _label(name: String): String => name + " / " + _terminal.source()
 

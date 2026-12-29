@@ -12,7 +12,12 @@ actor Main
       env.err.print(
         "usage: committed_word_count init DIR RECEIVER_ID\n" +
           "       committed_word_count run DIR RECEIVER_ID LINEAGE " +
-          "RECEIVER_PORT EVERY_FRAMES")
+          "RECEIVER_PORT EVERY_FRAMES\n" +
+          "       committed_word_count init-connector DIR RECEIVER_ID\n" +
+          "       committed_word_count init-listener DIR RECEIVER_ID " +
+          "CLUSTER\n" +
+          "       committed_word_count (listen|connect) DIR RECEIVER_ID " +
+          "CLUSTER RECEIVER_PORT EVERY_FRAMES PEER_PORT")
       env.exitcode(1)
     end
 
@@ -20,7 +25,8 @@ actor Main
     let args = env.args
     let verb = args(1)?
     match (verb, args.size())
-    | ("init", 4) | ("run", 7) => None
+    | ("init", 4) | ("run", 7) | ("init-connector", 4)
+    | ("init-listener", 5) | ("listen", 8) | ("connect", 8) => None
     else error
     end
     let path = args(2)?
@@ -32,7 +38,12 @@ actor Main
     let app = _job(args(3)?)
     let name = "Word Count"
     let revision = "word-count/1"
-    if verb == "init" then
+    match verb
+    | "init-connector" =>
+      f.Fitzroy.init_committed_connector(env, name, app, dir, revision)
+    | "init-listener" =>
+      f.Fitzroy.init_committed_listener(env, name, app, dir, revision, args(4)?)
+    | "init" =>
       f.Fitzroy.init_committed_application(env, name, app, dir, revision)
     else
       let port = args(5)?.u16(10)?
@@ -47,8 +58,19 @@ actor Main
         | let config: f.CheckpointConfig => config
         | let _: f.CheckpointConfigError => error
         end
-      f.Fitzroy.build_committed_application(
-        env, name, app, checkpoint, args(4)?, port)
+      if verb == "run" then
+        f.Fitzroy.build_committed_application(
+          env, name, app, checkpoint, args(4)?, port)
+      else
+        let service = args(7)?.u16(10)?
+        if service.string() != args(7)? then error end
+        let peer =
+          if verb == "listen" then f.MakePeerConfig.listen(service)
+          else f.MakePeerConfig.connect(service) as f.PeerConfig
+          end
+        f.Fitzroy.build_committed_pair(
+          env, name, app, checkpoint, args(4)?, port, peer)
+      end
     end
 
   fun _job(receiver_id: String): f.CommittedApplication =>
@@ -60,6 +82,7 @@ actor Main
         w.AddCount where max_keys = 1_000_000, state_codec = w.WordCounts)
     f.Fitzroy.to_committed_sink[w.WordTotal](
       totals, w.WordTotalWire, receiver_id)
+      .with_codec[w.WordTotal](w.WordTotalWire)
 
 primitive _Decode
   fun decode(body: Array[U8] val): String => String.from_array(body)
