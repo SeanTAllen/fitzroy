@@ -227,7 +227,8 @@ primitive Fitzroy
     directory a name of .incoming. and eight ASCII letters or digits.
     Pass that name alone. Finish the transfer and sync and close current
     before calling this command. Include only current and an empty lock.
-    Keep all other writers out of the archive during publication.
+    Create fresh private files without external hard links. Keep published
+    generations unchanged. Exclude other writers during publication.
 
     Use the worker's application, name, revision and stream ID. Grant
     the file capabilities that CheckpointConfig lists. The lock files

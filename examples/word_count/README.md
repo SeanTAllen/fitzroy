@@ -134,13 +134,13 @@ Check that the verification line matches the saved copy. Run the sender again wi
 
 Keep the complete input file with its original frame numbers. The sender treats a file that ends at the saved position as complete. Neither the sender nor the verifier can detect a missing tail in that file. If the next frame exists but the sender cannot supply it, the sender must reply with `UNAVAILABLE`.
 
-This exercise uses local storage. For a backup, stop the writer before copying and keep it stopped during the copy. Keep the previous backup until the storage system confirms the new copy is durable. Retain input for the oldest copy you might need even if the running worker acknowledges later frames. Prevent the old worker from restarting before you start the replacement.
+This exercise uses local storage. For this manual copy, stop the writer and keep it stopped during the copy. Keep the previous backup until the storage system confirms the new copy is durable. Retain input for the oldest copy you might need even if the running worker acknowledges later frames. Prevent the old worker from restarting before you start the replacement.
 
 ## Archive a checkpoint from a running worker
 
 Use this procedure on a separate backup host. It copies the latest visible checkpoint from a single worker with a raw TCP sink. The worker can continue to process input. You can miss intermediate checkpoints. You can also copy an image before the worker acknowledges it. Each poll transfers the entire image, even if the image has not changed.
 
-Use a trusted Linux host with Bash, GNU coreutils, flock and the same Word Count executable as the worker. The backup host needs read access to the worker directory over SSH. Give only the backup operator write access to the archive. Use a local filesystem with atomic rename, directory sync and file locks. Keep the archive and the complete input on storage that survives loss of the worker. A worker acknowledgment gives no information about the backup.
+Use a trusted Linux host with Bash, GNU coreutils, flock and the same Word Count executable as the worker. Test the executable on both hosts. By default, `ponyc` can use instructions specific to the build host. For two x86-64 hosts with different CPUs, build with `--cpu=x86-64`. The backup host needs read access to the worker directory over SSH. Give only the backup operator write access to the archive. Use a local filesystem with atomic rename, directory sync and file locks. Keep the archive and the complete input on storage that survives loss of the worker. A worker acknowledgment gives no information about the backup.
 
 ### Prepare the archive
 
@@ -154,11 +154,11 @@ mkdir "$archive" &&
   sync "$archive/archive.id" "$archive" /srv
 ```
 
-The empty `archive.id` prevents a worker or receiver from using the archive root. Each generation inside the archive has the layout of a worker directory. Never start a worker in a generation. It would replace the saved image.
+The empty `archive.id` prevents a worker or receiver from using the archive root. Each generation inside the archive has the layout of a worker directory. Never start a worker in a generation. It would replace the saved image. Use fresh private files for staging and recovery. Never use hard links to other files. Keep each published generation unchanged.
 
 ### Take one copy
 
-Adapt the fixed host name and paths for your installation. Before scheduling transfers, check that the source directory belongs to one raw worker. It must contain only `lock`, `current` and an optional `pending`. Keep it dedicated to that worker. Confirm the SSH host identity before scheduling the command. Configure a timer on the backup host to run this Bash script. Set a deadline for the entire job, including `dd` and the archive command. Configure the service manager to stop the whole process group on timeout and wait for all processes to exit before retrying. Allow time for the largest image. Keep the instance lock and logs outside the archive.
+Adapt the fixed host name and paths for your installation. Before scheduling transfers, check that the source directory belongs to one raw worker. It must contain only `lock`, `current` and an optional `pending`. Keep it dedicated to that worker. Confirm the SSH host identity before scheduling the command. Configure a timer on the backup host to run this Bash script. Set a deadline for the entire job, including `dd` and the archive command. Configure the service manager to terminate the entire service control group on timeout. Include nested process groups such as the one that `timeout` creates for SSH. Have the manager wait for all local processes to exit and reap them before retrying. Allow time for the largest image. Keep the instance lock and logs outside the archive.
 
 ```sh
 #!/usr/bin/env bash
@@ -191,11 +191,11 @@ The publisher keeps all generations. Each run scans the archive in batches of 64
 
 ### Restore a generation
 
-Stop the timer. Wait for all local and remote transfers and publication jobs to exit. Stop the original worker and prevent it from restarting. If you cannot reach it, isolate it from all inputs and sinks before continuing. Use a generation from a successful run. Its name is `checkpoint-POSITION-n-DIGEST` for `no-marker` or `checkpoint-POSITION-f-DIGEST` for `finalized`. Compare positions as numbers. At the same position the final flush comes last. Word Count always uses `n`.
+Stop the timer. Close the transfer connection and wait for every transfer and publication process on the backup host to exit. The remote reader has no access to the archive. Stop the original worker and prevent it from restarting. If you cannot reach it, isolate it from all inputs and sinks before continuing. Use a generation from a successful run. Its name is `checkpoint-POSITION-n-DIGEST` for `no-marker` or `checkpoint-POSITION-f-DIGEST` for `finalized`. Compare positions as numbers. At the same position the final flush comes last. Word Count always uses `n`.
 
 If storage reports an error, protect the last confirmed copy and investigate the failure. Replace failed storage. Only reconfirm a publication on healthy storage. If you lost the publication result, copy the visible latest generation to a fresh staging directory with the same transfer checks. Run the archive command on that stage. Require a successful `unchanged` result with the same identity. If you cannot confirm it, use a previous confirmed generation.
 
-Verify the selected generation. Copy its two files into a fresh private working directory on the replacement host. Sync the files, the directory and its parent. Run `word_count verify` on the working copy. Check both verification lines against the selected position, marker and digest before starting the worker. Start the receiver and the replacement worker with the working directory and the original stream ID. Run `replay_sender` with the new port, the same stream ID and the complete unchanged input from frame one. The replacement requests frames after the saved position. Raw TCP output can be lost or repeated. Before the first successful backup, recovery requires all input from frame one.
+Verify the selected generation. Copy its two files into a fresh private working directory on the replacement host. Sync the files, the directory and its parent. Run `word_count verify` on the working copy. Check both verification lines against the selected position, marker and digest before starting the worker. Start the receiver and the replacement worker with the working directory and the original stream ID. Run `replay_sender` with the new port, the same stream ID, the original framing mode and the complete unchanged input from frame one. If the original sender used `u32-be`, use it again. The replacement requests frames after the saved position. Raw TCP output can be lost or repeated. Before the first successful backup, recovery requires all input from frame one.
 
 Keep the old archive while you start a new archive for the replacement. Take a copy immediately. If the replacement receives no new input, it may never write another checkpoint.
 

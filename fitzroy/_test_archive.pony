@@ -94,7 +94,22 @@ class \nodoc\ iso _TestArchive is pt.UnitTest
     h.assert_eq[String](
       "archive / conflicting checkpoint",
       _run(archive, leaf, spec)? as String)
-    _WriteAllBytes(_path(stage, "current")?, final_image)?
+    let input = _path(stage, "current")?
+    let alternate: _Driver = spec.bind()
+    for value in ["1"; "3"; "5"; "9"].values() do
+      _CollectOutputs(h, alternate, value)?
+    end
+    let branch = _CaptureImage
+    _FinishSnap(h, _Checkpoint.snapshot(alternate, branch, 1, 1) as _Snapshot)?
+    h.assert_false(_DigestBytes.equal(before, branch.data()))
+    _WriteAllBytes(input, branch.data())?
+    h.assert_eq[String](
+      "archive / conflicting checkpoint",
+      _run(archive, leaf, spec)? as String)
+    h.assert_array_eq[U8](branch.data(), _ReadAllBytes(input)?)
+    h.assert_array_eq[U8](before, _ReadAllBytes(old)?)
+    _WriteAllBytes(input, final_image)?
+    _invalid_layout(h, archive, leaf, spec, prior, stage)?
     let extra = _path(stage, "pending")?
     _WriteAllBytes(extra, [])?
     h.assert_eq[String](
@@ -119,7 +134,6 @@ class \nodoc\ iso _TestArchive is pt.UnitTest
       h.assert_true(stage.exists())
     end
 
-    // The directory entry is visible even though the first sync failed.
     let failure = _LedgerTrace("parent-sync")
     h.assert_eq[String](
       "archive / directory sync failed, check publication",
@@ -164,6 +178,45 @@ class \nodoc\ iso _TestArchive is pt.UnitTest
     h.assert_eq[String](
       "archive / generation mismatch",
       _run(archive, leaf, spec)? as String)
+
+  fun _invalid_layout(
+    h: pt.TestHelper,
+    archive: files.FilePath,
+    leaf: String,
+    spec: _CheckpointSpec,
+    prior: files.FilePath,
+    stage: files.FilePath)
+    ?
+  =>
+    let old = _path(prior, "current")?
+    let before = _ReadAllBytes(old)?
+    let input = _path(stage, "current")?
+    let data = _ReadAllBytes(input)?
+    for name' in ["archive.id"; "unexpected"].values() do
+      let entry = _path(archive, name')?
+      _WriteAllBytes(entry, [1])?
+      h.assert_eq[String](
+        "archive / invalid inventory", _run(archive, leaf, spec)? as String)
+      h.assert_true(entry.remove())
+      if name' == "archive.id" then _WriteAllBytes(entry, [])? end
+    end
+    for dir in [prior; stage].values() do
+      let phase = if dir is prior then "latest" else "incoming" end
+      let invalid: String = phase + " / archive / invalid image directory"
+      let lock = _path(dir, "lock")?
+      _WriteAllBytes(lock, [1])?
+      h.assert_eq[String](invalid, _run(archive, leaf, spec)? as String)
+      h.assert_true(lock.remove())
+      h.assert_eq[String](invalid, _run(archive, leaf, spec)? as String)
+      _WriteAllBytes(lock, [])?
+    end
+    h.assert_array_eq[U8](data, _ReadAllBytes(input)?)
+    h.assert_true(input.remove())
+    h.assert_eq[String](
+      "incoming / archive / invalid image directory",
+      _run(archive, leaf, spec)? as String)
+    _WriteAllBytes(input, data)?
+    h.assert_array_eq[U8](before, _ReadAllBytes(old)?)
 
   fun _path(dir: files.FilePath, name': String): files.FilePath ? =>
     files.FilePath.from(dir, name', dir.caps)?
