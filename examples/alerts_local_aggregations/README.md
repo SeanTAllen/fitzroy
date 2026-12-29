@@ -39,3 +39,22 @@ a 4
 The last transaction for b has no match. It contributes nothing to the reported total. A new run starts with empty state.
 
 To run the pipeline in one process, start the receiver again. Run `build/release/alerts_local_aggregations 9001` and send the same input to its listening port.
+
+## Count pairs across users
+
+Restart the receiver. Run these commands in the second and third terminals. Use the new peer port.
+
+```sh
+build/release/alerts_local_aggregations 9001 all listen 0
+build/release/alerts_local_aggregations 9001 all connect PEER_PORT
+```
+
+Send the same seven transactions to the new input port. The source worker uses `local_collect()` to group consecutive transactions into pairs across users. The sink worker uses `collect()` to count the transactions in all complete pairs. Each line gives the user who completed the pair and the running total.
+
+```text
+b 2
+a 4
+a 6
+```
+
+The first pair contains one transaction from a and one from b. The last transaction from b has no partner. Only the source worker receives input frames. Use `build/release/alerts_local_aggregations 9001 all` to run both stages in one process.

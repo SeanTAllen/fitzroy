@@ -83,11 +83,22 @@ let app = totals.to_sink(output)
 
 `key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Use `to_window` for [keyed windows](#keyed-windows). For a running total, call `to` with a [StateComputation](fitzroy/state_computation.pony). Each successful call to the computation returns one value. An array or `None` also counts as one value.
 
-Use `local_key_by` with a plain TCP source to keep a keyed computation on the worker that receives its input. It returns the same `KeyedPipeline` as `key_by`. With two workers, Fitzroy keeps the stages through the local computation and subsequent filters on the source worker. The next `key_by` sends the selected key and value to the sink worker. If you attach one sink directly, only the encoded output crosses the connection. With multiple sinks, the final typed result crosses the connection. After a global `key_by`, all subsequent stages stay on the sink worker.
+Use `local_key_by` with a plain TCP source to keep a keyed computation on the worker that receives its input. It returns the same `KeyedPipeline` as `key_by`. With two workers, Fitzroy keeps the stages through the local computation and subsequent filters on the source worker. The next `key_by` sends the selected key and value to the sink worker. If you attach one sink directly, only the encoded output crosses the connection. With multiple sinks, the final typed result crosses the connection. After a global `key_by` or `collect`, all subsequent stages stay on the sink worker.
+
+Use `collect()` to group all inputs under one key. Use `local_collect()` to group inputs under one key per worker. Both return a `KeyedPipeline`. Pass 1 for `max_keys`. Each stage owns its state. For windows, `Aggregation.output` receives the same key for every window. Treat that key as an internal identifier.
+
+The `all` mode in [worker-local Alerts](examples/alerts_local_aggregations/) groups payments across users. The local stage forms pairs. The global stage counts the payments in complete pairs. Each output identifies the user who completed the pair.
+
+```pony
+let pairs = payments.local_collect().to(_Pair, 1).to(_Complete, 1)
+let totals = pairs.collect().to(_Count, 1)
+```
+
+When the pipeline splits at `collect()`, the receiver derives the constant key locally. Peers and checkpoints distinguish these selectors from ordinary key extractors even if an extractor returns the same key.
 
 If a local stage expands one frame into several values, each retained value needs a separate transfer. The source worker waits for each transfer to finish before it sends the next value.
 
-The [worker-local Alerts example](examples/alerts_local_aggregations/) counts transactions in complete pairs. It sends one update for every two transactions from the same user. This example has one input connection, so only one worker receives source frames. Replayable pipelines reject `local_key_by` at startup.
+In its default mode, the example sends one update for every two transactions from the same user. In both modes, only one worker receives source frames because the example has one input connection. Replayable pipelines reject `local_key_by` and `local_collect` at startup.
 
 `AddVotes` declares `is f.StateComputation[Votes, LetterTotal, LetterState]`. This lets Pony infer the output and state types. If you implement the methods without that declaration, use `.to[LetterTotal, LetterState](AddVotes where max_keys = 26)`.
 
@@ -137,6 +148,8 @@ let app = left.merge[Quote](right)
   .to_sink(output)
 f.Fitzroy.build_merged_application(env, "Market Spread", app)
 ```
+
+To share a single state across both inputs, select `collect()` on both sides before `merge`. You can also select `local_collect()` on both sides. Fitzroy rejects a mix of these selectors or a collect selector paired with a user key extractor.
 
 Call `merge[B]` with another keyed pipeline. Each branch can have its own computations and key extractor, even if both carry the same type. The shared computation accepts the union of the input types. Use distinct types to distinguish values from the two sources. Equal keys share one state and both inputs count toward the same `max_keys` limit. The worker copies each new key and limits keys to 1 MiB throughout a merged run.
 
@@ -306,7 +319,7 @@ f.Fitzroy.build_application(env, "Word Count", app, worker)
 
 The peer connection uses plaintext TCP on IPv4 loopback. Fitzroy does not authenticate the processes. After each worker validates its configuration and binds its stages, it has 30 seconds to complete network setup. This includes the connection from the input sender.
 
-Before opening application sockets, the workers compare the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, whether each keyed stage is local or global, codec schemas for the stream types in the pipeline and where the pipeline splits. Use the same spelling for addresses. Each encoded job description can use up to 1 MiB, excluding the handshake header.
+Before opening application sockets, the workers compare the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, the selector kind and scope for each keyed stage, codec schemas for the stream types in the pipeline and where the pipeline splits. Use the same spelling for addresses. Each encoded job description can use up to 1 MiB, excluding the handshake header.
 
 Give both workers the same nonempty application revision. Change it when you change callback behavior. For example, two handlers can interpret the same four header bytes differently. Fitzroy cannot detect that change from the header length.
 
@@ -332,7 +345,7 @@ Give each combination of type and format revision a unique, nonempty schema name
 
 Change the schema name when the format changes. A codec converts one value to a sequence of buffers and back. The decoded value must give downstream stages the same data and key bytes. An empty encoding still represents one value. Raise an error if the codec cannot encode or decode the value.
 
-Workers exchange MessagePack records. Each record carries a transfer sequence number and the original frame number. If the pipeline splits after key selection, the record also carries the key.
+Workers exchange MessagePack records. Each record carries a transfer sequence number and the original frame number. At a split after `key_by`, the record also carries the selected key. At a split after `collect`, the sender omits the constant key.
 
 Each encoded value sent between workers must fit in 1 MiB across at most 64 buffers. A key has a separate 1 MiB allowance. Fitzroy checks the key at extraction and checks the encoded value on transfer. Stages on the same worker can pass a value directly, so a size error can depend on placement. Plain local runs retain the input and output limits below.
 
@@ -375,7 +388,7 @@ Fitzroy locks the worker's `lock` file before it releases the directory lock. It
 
 Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-256 digest for corruption detection. A local worker with a raw sink writes `pending`, syncs `pending`, renames `pending` to `current` atomically and syncs the directory. The replay TCP connection runs unencrypted. Use a trusted host and trusted network.
 
-Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
+Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, selector kinds, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
 
 Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. The final checkpoint for [replayable sliding windows](#replayable-sliding-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
 

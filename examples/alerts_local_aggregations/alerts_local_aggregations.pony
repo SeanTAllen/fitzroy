@@ -1,5 +1,5 @@
 """
-Send one update per pair of transactions for the same user.
+Send one update per pair of transactions. Group by user by default.
 """
 use buffered = "buffered"
 use f = "fitzroy"
@@ -9,12 +9,14 @@ actor Main
     try
       let port = _port(env.args(1)?)?
       if port == 0 then error end
+      let all = (env.args.size() > 2) and (env.args(2)? == "all")
+      let role: USize = if all then 3 else 2 end
       let worker =
-        match env.args.size()
-        | 2 => None
-        | 4 =>
-          let peer = _port(env.args(3)?)?
-          match env.args(2)?
+        match env.args.size() - role
+        | 0 => None
+        | 2 =>
+          let peer = _port(env.args(role + 1)?)?
+          match env.args(role)?
           | "listen" => f.WorkerConfig.listen("pairs/1", peer)
           | "connect" if peer != 0 => f.WorkerConfig.connect("pairs/1", peer)
           else error
@@ -24,13 +26,21 @@ actor Main
       let input = f.TCPSourceConfig[String].u32_be(_User, "127.0.0.1", 0)
       let output = f.TCPSinkConfig[String](_Encode, "127.0.0.1", port)
       let payments = f.Fitzroy.source[String]("Input", input)
-      let pairs = payments.local_key_by(_User).to(_Pair, 26).to(_Complete, 1)
-      let totals = pairs.key_by(_User).to(_Count, 26)
+      let totals =
+        if all then
+          let pairs = payments.local_collect().to(_Pair, 1).to(_Complete, 1)
+          pairs.collect().to(_Count, 1)
+        else
+          let pairs =
+            payments.local_key_by(_User).to(_Pair, 26).to(_Complete, 1)
+          pairs.key_by(_User).to(_Count, 26)
+        end
       f.Fitzroy.build_application(
         env, "Pairs", totals.to_sink(output), worker)
     else
       env.err.print(
-        "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]")
+        "usage: alerts_local_aggregations SINK_PORT [all] " +
+          "[listen|connect PORT]")
       env.exitcode(1)
     end
 

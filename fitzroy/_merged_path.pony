@@ -43,6 +43,9 @@ class val _KeyedMerge[
       | let reason: String => return "right / " + reason
       | let config: _Endpoints => config
       end
+    if _left._collect_scope() isnt _right._collect_scope() then
+      return "merge requires matching collect selectors"
+    end
     if (left.port != 0) and (left.port == right.port) and
       (left.host == right.host)
     then

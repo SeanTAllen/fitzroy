@@ -14,6 +14,10 @@ argument not assignable to parameter
       pipeline.key_by(_BadKey)
 couldn't find 'to_sink' in 'KeyedPipeline'
       keyed.to_sink(output)
+couldn't find 'to_sink' in 'KeyedPipeline'
+      pipeline.collect().to_sink(output)
+argument not assignable to parameter
+      pipeline.local_collect().to[String, _State](_WrongInput, 1)
 argument not assignable to parameter
       keyed.to[String, _State](_WrongInput, 1)
 argument not assignable to parameter

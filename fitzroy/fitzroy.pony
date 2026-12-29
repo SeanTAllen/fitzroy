@@ -2,6 +2,7 @@
 Build an immutable stream processing application in Pony. A TCP source
 decodes one value per frame. Stateless stages can emit zero or more
 values per input. Keyed stages update a separate state for each key.
+Use collect for one global key or local_collect for one key per worker.
 Use one or more TCP sinks for plain input. Send replay results to one
 TCP sink or commit them to a Fitzroy receiver.
 """

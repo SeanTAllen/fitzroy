@@ -220,12 +220,7 @@ actor \nodoc\ _Probe is
           "--ponymaxthreads=2" ]
       _child = _launch_child(this, args)
     elseif _paired then
-      let args: Array[String] val =
-        if _second isnt None then
-          [ _path.path; port.string(); extra; "listen"; "0"
-            "--ponymaxthreads=2" ]
-        else [_path.path; port.string(); "listen"; "0"; "--ponymaxthreads=2"]
-        end
+      let args = _peer_args(port.string(), "listen", "0")
       _peer = _launch_child(_ListenerCapture(this), args)
     elseif _second isnt None then
       let args: Array[String] val =
@@ -258,15 +253,18 @@ actor \nodoc\ _Probe is
         else
           _port.string()
         end
-      let args: Array[String] val =
-        if _second isnt None then
-          [ _path.path; sink; _second_port; "connect"; port
-            "--ponymaxthreads=2" ]
-        else [_path.path; sink; "connect"; port; "--ponymaxthreads=2"]
-        end
+      let args = _peer_args(sink, "connect", port)
       _child = _launch_child(this, args)
     else
       _fail("invalid peer address")
+    end
+
+  fun _peer_args(sink: String, role: String, port: String): Array[String] val =>
+    let option = if _second isnt None then _second_port else _mode end
+    match option
+    | let value: String =>
+      [_path.path; sink; value; role; port; "--ponymaxthreads=2"]
+    else [_path.path; sink; role; port; "--ponymaxthreads=2"]
     end
 
   fun ref _launch_child(observer: _Observer, args: Array[String] val)

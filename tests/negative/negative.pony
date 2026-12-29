@@ -24,6 +24,8 @@ actor Main
       pipeline.key_by(_BadKey)
       let keyed = pipeline.key_by(_Key)
       keyed.to_sink(output)
+      pipeline.collect().to_sink(output)
+      pipeline.local_collect().to[String, _State](_WrongInput, 1)
       keyed.to[String, _State](_WrongInput, 1)
       keyed.to[U32, _State](_Convert, 1)
       keyed.to[String, Array[U32]](_Convert, 1)
