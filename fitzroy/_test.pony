@@ -22,6 +22,18 @@ actor \nodoc\ Main is pt.TestList
     let probe = _LockProbe(env, dir)
     Env(env.root, env.input, probe, env.err, env.args, env.vars, env.exitcode)
 
+  fun tag test_seed(vars: Array[String] val): U64 ? =>
+    let prefix = "FITZROY_TEST_SEED="
+    for entry in vars.values() do
+      if entry.at(prefix) then
+        let text = entry.trim(prefix.size())
+        let seed = text.u64()?
+        if seed.string() != text then error end
+        return seed
+      end
+    end
+    42
+
   fun tag coord_epoch(cut: USize, listener: Bool, bytes: String)
     : (String, U64, U64) ?
   =>
@@ -106,6 +118,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestBadTransfer)
     test(_TestRoutes)
     test(_TestTopologies)
+    test(_TestTopologies(true))
     test(_TestLocal)
     test(_TestCollect)
     test(_TestCollectMerge)

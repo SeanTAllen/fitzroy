@@ -1,17 +1,57 @@
 use buffered = "buffered"
 use c = "collections"
 use pt = "pony_test"
+use random = "random"
 
 class \nodoc\ iso _TestTopologies is pt.UnitTest
-  fun name(): String => "topology/every-edge"
+  let _seeded: Bool
+
+  new iso create(seeded: Bool = false) => _seeded = seeded
+
+  fun name(): String =>
+    if _seeded then "topology/seeded" else "topology/every-edge" end
 
   fun apply(h: pt.TestHelper) ? =>
+    if _seeded then
+      _longer(h)?
+      return
+    end
     let sample = _TopologyModel("dlg")
     h.assert_eq[String]("a0xl1g1;a0yl1g2;", sample.frame("a0")?)
     h.assert_eq[String]("b0xl2g1;b0yl2g2;", sample.frame("b0")?)
     let shapes = c.Set[String]
     _visit(h, "", shapes)?
     h.assert_eq[USize](399, shapes.size())
+
+  fun _longer(h: pt.TestHelper) ? =>
+    let seed =
+      try Main.make().test_seed(h.env.vars)?
+      else
+        h.fail("FITZROY_TEST_SEED must be a decimal U64 without leading zeros")
+        return
+      end
+    h.log("FITZROY_TEST_SEED=" + seed.string())
+    _check(h, "dddmmmmm")?
+    let sample = _LongShapes(42)?
+    h.assert_array_eq[String](sample, _LongShapes(42)?)
+    h.assert_ne[String](
+      "|".join(sample.values()), "|".join(_LongShapes(0)?.values()))
+    let shapes = _LongShapes(seed)?
+    h.assert_eq[USize](32, shapes.size())
+    let families = c.Set[String]
+    for shape in shapes.values() do
+      h.assert_true((shape.size() >= 4) and (shape.size() <= 8), shape)
+      h.assert_true(shape.count("d") <= 3, shape)
+      for prefix in ["ddd"; "df"; "lC"; "gg"].values() do
+        if shape.at(prefix) then families.set(prefix) end
+      end
+      try _check(h, shape)?
+      else
+        h.fail("cannot check " + shape)
+        error
+      end
+    end
+    h.assert_eq[USize](4, families.size())
 
   fun _visit(h: pt.TestHelper, prefix: String, seen: c.Set[String]) ? =>
     for letter in "mfdglCL".values() do
@@ -63,10 +103,13 @@ class \nodoc\ iso _TestTopologies is pt.UnitTest
     after: (_Driver | None) = None)
     ?
   =>
+    // One start plus up to eight values and eight exhausted iterators
+    // per stage. Three doubles followed by five maps take 102 turns.
+    let limit: USize = if _seeded then 129 else 100 end
     for (i, input) in inputs.pairs() do
       let at: String val = context + " input " + i.string()
       try
-        let result = _RunFrame(before, input.array(), after)?
+        let result = _RunFrame(before, input.array(), after, limit)?
         h.assert_eq[String](expected(i)?, result, at)
         h.assert_true(before.idle(), at)
         h.assert_eq[U64](i.u64() + 1, before.completed(), at)
@@ -95,6 +138,37 @@ class \nodoc\ iso _TestTopologies is pt.UnitTest
         end
     end
     pipe
+
+// Each prefix forces one interaction. Vary the available operations
+// for the rest of the chain without exceeding eight values per frame.
+primitive \nodoc\ _LongShapes
+  fun apply(seed: U64): Array[String] val ? =>
+    let rng = random.Rand.from_u64(seed)
+    let shapes = recover iso Array[String](32) end
+    for prefix in ["ddd"; "df"; "lC"; "gg"].values() do
+      var i: USize = 0
+      while i < 8 do
+        let size = 4 + (i % 5)
+        let choices = Array[U8]
+        for op in "mfglCL".values() do
+          if rng.int(2) == 1 then choices.push(op) end
+        end
+        // Keep the double last so we can exclude it after three uses.
+        let singles = choices.size()
+        if rng.int(2) == 1 then choices.push('d') end
+        let shape = prefix.clone()
+        var doubles = prefix.count("d")
+        while shape.size() < size do
+          let n = if doubles == 3 then singles else choices.size() end
+          let op: U8 = if n == 0 then 'm' else choices(rng.int[USize](n))? end
+          if op == 'd' then doubles = doubles + 1 end
+          shape.push(op)
+        end
+        shapes.push(consume shape)
+        i = i + 1
+      end
+    end
+    consume shapes
 
 primitive \nodoc\ _FirstByte
   fun apply(input: String): String => input.substring(0, 1)
