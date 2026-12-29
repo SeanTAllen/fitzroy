@@ -527,3 +527,10 @@ make test config=debug
 `make build` compiles the examples, the test runner and fixtures in `build/release/`. Set `config=debug` to use `build/debug/`. Run `make integration` for process tests only. `make test` and `make integration` run tests sequentially. When tests overlap, a child process can keep another test’s socket open.
 
 `make test` includes `make typecheck`. `make typecheck` compiles a valid application and checks the expected compiler errors from [invalid calls](tests/negative/negative.pony).
+
+The seeded two-worker recovery tests use seed 42 by default. Changing the seed can change the checkpoint interval and the words after the first two frames. Set `FITZROY_TEST_SEED` to a decimal U64 without leading zeros to repeat a run. Use the same seed to compare failures before and after the commit decision.
+
+```sh
+make config=debug build
+FITZROY_TEST_SEED=42 build/debug/tests --ponymaxthreads=2 --sequential --only=integration/coord/seeded
+```

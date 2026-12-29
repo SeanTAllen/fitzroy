@@ -6,6 +6,7 @@ use time = "time"
 
 primitive \nodoc\ _CoordLaunchTests
   fun apply(test: pt.PonyTest) =>
+    test(_TestRecoveryRounds)
     let empty = _Round(0, 2, [], [], "")
     let seed = _Round(0, 1, ["a"], [1], "a, 1\n")
     let again = _Round(1, 1, ["a"], [2], "a, 2\n")
@@ -47,6 +48,7 @@ primitive \nodoc\ _CoordLaunchTests
       // Only a failed promotion on the sink follows the commit point.
       let retry = if fault == "sink-current" then again else seed end
       test(_TestPair(fault, [blocked; retry]))
+      test(_TestSeededRecovery(fault))
     end
     let lost = _Round(1, 1, [], [], "" where fault' = "unavailable")
     test(_TestPair("unavailable", [seed; lost; again]))
