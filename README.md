@@ -459,11 +459,13 @@ Fitzroy saves a checkpoint after every `every_frames` completed input frames and
 
 Call `Fitzroy.verify_checkpoint(env, name, app, checkpoint)` in a separate process with the worker stopped. Use the same `Application[Replayable]`, application name, revision and stream ID as the run. Use a private, writable directory with the existing `lock` and `current` files. The interval does not affect verification. This command supports one worker with a raw TCP sink.
 
+Verification runs application callbacks before it checks the digest. Use deterministic callbacks without external side effects even on malformed input. Reserve POSIX stdout and the process exit code for the command. Keep redirected output outside the store.
+
 The command locks the store and restores `current` with the application codecs. It checks the image digest and the end of the file. It opens no sockets and leaves the files unchanged. It ignores `pending`. A later launch can still fail, for example if the worker cannot remove `pending`.
 
-The command can return before the check finishes. Read stdout through EOF and check the process exit status. On failure, read stderr and discard any output. On success, stdout contains one line of the form `checkpoint POSITION MARKER DIGEST`. The position counts completed input frames. The marker is `finalized` if the image records the final window flush. Otherwise it is `no-marker`, even after a successful run without windows. The digest is the stored SHA-256 value in lowercase hexadecimal.
+The command can return before the check finishes. Drain stdout and stderr concurrently through EOF. Check the process exit status. On failure, use the diagnostic on stderr and discard stdout. On success, stdout contains one line of the form `checkpoint POSITION MARKER DIGEST`. The position counts completed input frames. The marker is `finalized` if the image records the final window flush. Otherwise it is `no-marker`, even after a successful run without windows. The digest is the stored SHA-256 value in lowercase hexadecimal.
 
-Two images can have the same position and different window state. Repeating `END` on an earlier image can repeat the final output. A digest cannot tell you which copy is newer. The check cannot establish that a copy is durable or that later input is available. See [Word Count](examples/word_count/#verify-a-stopped-copy) for a restart from a saved copy.
+Two images can have the same position and different window state. Repeating `END` on an earlier image can repeat the final output. A digest cannot tell you which copy is newer. Keep the input after the oldest position you may restore, even if the running worker acknowledges later frames. The check cannot establish that a copy is durable or that later input is available. See [Word Count](examples/word_count/#verify-a-stopped-copy) for a restart from a saved copy.
 
 #### Committed output
 
@@ -551,7 +553,7 @@ External senders implement this contract outside the `fitzroy` package (see [rep
 2. Verify `stream_id`. Close and fail if it does not match.
 3. If `last_completed` exceeds `total_frames`, or if `last_completed` is less than `total_frames` and the sender cannot serve `last_completed + 1`, reply with `UNAVAILABLE(earliest_frame)` and close after the write completes. If `last_completed` equals `total_frames`, skip to step 6 and send `END(total_frames)`.
 4. Set `last_acked = last_completed` and `last_sent = last_completed`. Send `DATA(frame, body)` in order starting at `last_completed + 1`, updating `last_sent` as you send each frame.
-5. Concurrently read `CHECKPOINTED(pos)` while pipelining `DATA`. Verify `last_acked < pos <= last_sent`, update `last_acked = pos` and discard retained frames up to `pos`.
+5. Concurrently read `CHECKPOINTED(pos)` while pipelining `DATA`. Verify `last_acked < pos <= last_sent`, then update `last_acked = pos`. You can release frames through `pos` if you recover only from the live store. If you keep older backups, retain every frame after the oldest position you may restore, at the sender or in independent storage.
 6. After the last frame, send `END(total_frames)` and keep the read side open until Fitzroy closes. A write-side half-close after `END` is valid. Fitzroy sends a final `CHECKPOINTED(total_frames)` only when `total_frames` exceeds the last checkpointed position.
 
 For raw sinks, Fitzroy enforces 30-second deadlines on network setup, partial input frames, `CHECKPOINTED` writes and graceful close after `END`. Recovery provides at-least-once frame processing and local sink socket writes: on replay, Fitzroy can emit results again when it wrote them after the last checkpoint before a crash. As with plain TCP, a raw TCP sink cannot confirm receipt or durability at the receiver.

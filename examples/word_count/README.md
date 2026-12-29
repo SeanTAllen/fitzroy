@@ -98,9 +98,9 @@ Checkpoints are unencrypted mode `0600` files with an unkeyed SHA-256 digest for
 After the worker prints `records 2` and exits successfully, use the worker terminal to save a copy. Keep the original input in the sender terminal.
 
 ```sh
-SAVED=$(mktemp -d)
-cp "$CKPT_DIR/lock" "$CKPT_DIR/current" "$SAVED/"
-build/release/word_count verify "$CKPT_DIR" demo-stream
+SAVED=$(mktemp -d) &&
+cp "$CKPT_DIR/lock" "$CKPT_DIR/current" "$SAVED/" &&
+build/release/word_count verify "$CKPT_DIR" demo-stream &&
 build/release/word_count verify "$SAVED" demo-stream
 ```
 
@@ -122,16 +122,17 @@ build/release/replay_sender 127.0.0.1 PORT "$INPUT" demo-stream
 The receiver prints only `blue, 3`. After the worker prints `records 3` and exits successfully, restart the receiver. In the worker terminal, move the original directory aside. Start a replacement from a working copy of the saved files.
 
 ```sh
-WORK=$(mktemp -d)
-OLD=$(mktemp -d)
-mv "$CKPT_DIR" "$OLD/original"
-cp "$SAVED/lock" "$SAVED/current" "$WORK/"
+WORK=$(mktemp -d) &&
+OLD=$(mktemp -d) &&
+mv "$CKPT_DIR" "$OLD/original" &&
+cp "$SAVED/lock" "$SAVED/current" "$WORK/" &&
+build/release/word_count verify "$WORK" demo-stream &&
 build/release/word_count 9001 checkpoint "$WORK" 1 demo-stream
 ```
 
-Run the sender again with the new port and the same three-frame file. Do not append another frame. The receiver prints `blue, 3` again. The replacement restores the count of two and requests input after frame two. Raw TCP can repeat output.
+Check that the verification line matches the saved copy. Run the sender again with the new port and the same three-frame file. Do not append another frame. The receiver prints `blue, 3` again. The replacement restores the count of two and requests input after frame two. Raw TCP can repeat output.
 
-Keep the complete input file with its original frame numbers. The sender treats a file that ends at the saved position as complete. Neither the sender nor the verifier can detect a missing tail in that file. A source that knows it lost the next frame must report `UNAVAILABLE`.
+Keep the complete input file with its original frame numbers. The sender treats a file that ends at the saved position as complete. Neither the sender nor the verifier can detect a missing tail in that file. If the next frame exists but the sender cannot supply it, the sender must reply with `UNAVAILABLE`.
 
 This exercise uses local storage. For a backup, stop the writer before copying and keep it stopped during the copy. Keep the previous backup until the storage system confirms the new copy is durable. Retain input for the oldest copy you might need even if the running worker acknowledges later frames. Prevent the old worker from restarting before you start the replacement.
 

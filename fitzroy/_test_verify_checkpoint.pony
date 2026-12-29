@@ -38,7 +38,7 @@ class \nodoc\ iso _TestVerifyCheckpoint is pt.UnitTest
     handle.dispose()
     let mode = files.FileInfo(lock)?.mode.u32()
     h.assert_ne[U32](0x180, mode)
-    let before = _read(dir, spec)? as _VerifiedCheckpoint
+    let before = _read(h, dir, spec)? as _VerifiedCheckpoint
     h.assert_eq[U64](4, before.position)
     h.assert_false(before.finalized)
     h.assert_array_eq[U8](bytes.trim(bytes.size() - 32), before.digest)
@@ -46,22 +46,23 @@ class \nodoc\ iso _TestVerifyCheckpoint is pt.UnitTest
     h.assert_array_eq[U8](bytes, _ReadAllBytes(current)?)
     h.assert_array_eq[U8](bytes, _ReadAllBytes(pending)?)
     h.assert_true(current.remove())
-    _read(dir, spec)? as String
+    _read(h, dir, spec)? as String
     h.assert_false(current.exists())
     h.assert_array_eq[U8](bytes, _ReadAllBytes(pending)?)
     h.assert_true(current.mkdir())
-    h.assert_true((_read(dir, spec)? as String).contains("invalid checkpoint"))
+    h.assert_true(
+      (_read(h, dir, spec)? as String).contains("invalid checkpoint"))
     h.assert_true(current.remove())
     _WriteAllBytes(current, bytes)?
     let other = _PaneFixture.app()._checkpoint_spec("B", "1") as _CheckpointSpec
-    h.assert_true((_read(dir, other)? as String).contains("incompatible"))
+    h.assert_true((_read(h, dir, other)? as String).contains("incompatible"))
     let reject = _PaneFixture.app(where codec = _RejectVerifiedState)
       ._checkpoint_spec("A", "1") as _CheckpointSpec
-    h.assert_true((_read(dir, reject)? as String).contains("decode failed"))
+    h.assert_true((_read(h, dir, reject)? as String).contains("decode failed"))
 
     let extra: _Bytes = recover val bytes.clone() .> push(0) end
     _WriteAllBytes(current, extra)?
-    _read(dir, spec)? as String
+    _read(h, dir, spec)? as String
     let last = bytes.size() - 1
     let bad: _Bytes =
       recover val
@@ -70,17 +71,17 @@ class \nodoc\ iso _TestVerifyCheckpoint is pt.UnitTest
         consume changed
       end
     _WriteAllBytes(current, bad)?
-    _read(dir, spec)? as String
+    _read(h, dir, spec)? as String
     _WriteAllBytes(current, bytes)?
     let epoch = files.FilePath.from(dir, "epoch", dir.caps)?
     _WriteAllBytes(epoch, [])?
-    h.assert_true((_read(dir, spec)? as String).contains("incompatible"))
+    h.assert_true((_read(h, dir, spec)? as String).contains("incompatible"))
     h.assert_true(epoch.remove())
     h.assert_array_eq[U8](bytes, _ReadAllBytes(pending)?)
 
     h.assert_true(pending.remove())
     h.assert_true(pending.mkdir())
-    h.assert_eq[U64](4, (_read(dir, spec)? as _VerifiedCheckpoint).position)
+    h.assert_eq[U64](4, (_read(h, dir, spec)? as _VerifiedCheckpoint).position)
     h.assert_true(files.FileInfo(pending)?.directory)
     h.assert_true(pending.remove())
 
@@ -96,9 +97,10 @@ class \nodoc\ iso _TestVerifyCheckpoint is pt.UnitTest
     else error
     then worker.dispose()
     end
-    let after = _read(dir, spec)? as _VerifiedCheckpoint
+    let after = _read(h, dir, spec)? as _VerifiedCheckpoint
     h.assert_eq[U64](4, after.position)
     h.assert_true(after.finalized)
+    h.assert_true(after.line().at("checkpoint 4 finalized "))
     let saved = _ReadAllBytes(current)?
     h.assert_array_eq[U8](saved.trim(saved.size() - 32), after.digest)
     h.assert_false(_DigestBytes.equal(before.digest, after.digest))
@@ -112,7 +114,7 @@ class \nodoc\ iso _TestVerifyCheckpoint is pt.UnitTest
     then reopened.dispose()
     end
 
-  fun _read(dir: files.FilePath, spec: _CheckpointSpec)
+  fun _read(h: pt.TestHelper, dir: files.FilePath, spec: _CheckpointSpec)
     : (_VerifiedCheckpoint | String) ?
   =>
     let op =
@@ -123,7 +125,9 @@ class \nodoc\ iso _TestVerifyCheckpoint is pt.UnitTest
     var i: USize = 0
     while i < 1000 do
       match \exhaustive\ op.step()
-      | _StepProgress => i = i + 1
+      | _StepProgress =>
+        if i == 0 then h.assert_true(_Storage.open(dir) is _StoreLocked) end
+        i = i + 1
       | let err: String => return err
       | let saved: _VerifiedCheckpoint =>
         if i == 0 then error end

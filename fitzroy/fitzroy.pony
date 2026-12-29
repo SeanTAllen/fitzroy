@@ -196,9 +196,15 @@ primitive Fitzroy
     The command locks the existing store and restores current with the
     application codecs. It ignores pending and opens no network connections.
 
+    Verification calls application code before checking the digest.
+    Use deterministic callbacks without external side effects even on
+    malformed input. Reserve POSIX stdout and the process exit code for
+    this command. Keep redirected output outside the store. Drain stdout
+    and stderr concurrently through EOF.
     Run this command alone. It can return before verification finishes.
-    On success it prints checkpoint POSITION MARKER DIGEST. MARKER is
-    finalized for a completed replay window and no-marker otherwise.
+    On success it prints checkpoint POSITION MARKER DIGEST. POSITION
+    counts completed input frames. MARKER is finalized if the checkpoint
+    records the final window flush. Otherwise it is no-marker.
     DIGEST is the image digest in lowercase hexadecimal. Check the process
     exit status even after output. Errors go to stderr and set exit code 1.
 
