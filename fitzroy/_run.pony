@@ -109,6 +109,15 @@ actor _Run is net.TCPListenerActor
     else _open_local()
     end
 
+  be source_ids_query(client: _StatusClient) =>
+    if _life.status() is _Finished then
+      client.dispose()
+    elseif _life.source_bound() then
+      client.sources((_config.source, _config_is_pair()))
+    else
+      client.sources(None)
+    end
+
   be status_query(client: _StatusClient) =>
     client.reply(_life.status(), _config_is_pair())
 

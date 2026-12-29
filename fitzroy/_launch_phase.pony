@@ -19,6 +19,9 @@ class _Lifecycle
 
   fun status(): _StatusPhase => _phase.status()
 
+  fun source_bound(): Bool =>
+    listening() or starting() or (_phase is _Running) or (_phase is _Draining)
+
   fun restoring(): Bool => _phase is _Restoring
   fun listening(): Bool => _phase is _Listening
   fun starting(): Bool => _phase is _Starting
