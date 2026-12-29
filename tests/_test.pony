@@ -192,7 +192,8 @@ actor \nodoc\ Main is pt.TestList
           "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|checkpoint DIR STREAM_ID]\n"
         elseif program == "alerts_local_aggregations" then
-          "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
+          "usage: alerts_local_aggregations SINK_PORT [all] " +
+            "[listen|connect PORT]\n"
         else "usage: " + program + " SINK_PORT\n"
         end
       for arg in ["0"; "65536"; "080"; "http"].values() do
@@ -641,6 +642,14 @@ actor \nodoc\ Main is pt.TestList
     let b = "\x00\x00\x00\x01b"
     let inputs: String = a + b + a + a + b + a + b
     let lines = "a 2\nb 2\na 4\n"
+    let all = "b 2\na 4\na 6\n"
+    test(
+      _TestPassthrough(
+        "pairs/all", inputs, all, 7 where program = program, mode = "all"))
+    test(
+      _TestPassthrough(
+        "pairs/collect", inputs, all, 7
+        where program = program, mode = "all", paired = true))
     test(
       _TestPassthrough("pairs/local", inputs, lines, 7 where program = program))
     test(
@@ -664,7 +673,7 @@ actor \nodoc\ Main is pt.TestList
           where program = program))
     end
     let usage =
-      "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
+      "usage: alerts_local_aggregations SINK_PORT [all] [listen|connect PORT]\n"
     test(_TestStartup.with_args(program, "role", ["1"; "other"; "2"], usage))
     test(_TestStartup.with_args(program, "peer", ["1"; "connect"; "0"], usage))
 

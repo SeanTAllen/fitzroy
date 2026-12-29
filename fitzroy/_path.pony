@@ -237,7 +237,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     match _path.describe(coverage)
     | let reason: String => return reason
     end
-    let stage = _Computed(_computation.name(), _max, _scope)
+    let stage = _Computed(_computation.name(), _max, _scope, collects())
     if not (coverage.add[A](_position, _Selected) and
       coverage.add[B](_position, stage))
     then
@@ -249,7 +249,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     | let reason: String => return reason
     end
     if _scope is _WorkerLocal then
-      return label() + "local_key_by requires a plain TCP source"
+      return label() + _WorkerLocal.unsupported[A](_key)
     end
     let stage_name = _computation.name()
     let codec =
@@ -261,7 +261,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     if schema.size() == 0 then
       return _StageLabel(_position, stage_name) + "empty state codec schema"
     end
-    stages.push(_KeyedStage(_position, stage_name, _max, schema))
+    stages.push(_KeyedStage(_position, stage_name, _max, schema, collects()))
     None
 
   fun val bind(
@@ -288,7 +288,10 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
       return _path.before(cut, slots, epoch)?
     end
     match cut.edge.kind
-    | _Selected => _path.bind(_Pack[A](cut.edge, _key, epoch)?, cut, slots)
+    | _Selected =>
+      // The receiver derives the collect key locally.
+      let selector = if not collects() then _key end
+      _path.bind(_Pack[A](cut.edge, selector, epoch)?, cut, slots)
     | let stage: _Computed =>
       bind(_Pack[B](cut.edge where epoch = epoch)?, cut, slots)
     else error
@@ -310,7 +313,9 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
       if cut.edge.position != _position then
         _path.after(cut, keyed, slots, base_frame, expected_epoch)?
       elseif cut.edge.kind is _Selected then
-        _Unpack[A].selected(cut, keyed, base_frame, expected_epoch)?
+        if collects() then _Unpack[A](cut, keyed, base_frame, expected_epoch)?
+        else _Unpack[A].selected(cut, keyed, base_frame, expected_epoch)?
+        end
       else error
       end
     match slots
@@ -318,6 +323,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
     end
     inbound
 
+  fun collects(): Bool => _key is _CollectKey[A]
   fun key(input: A): String => _key(input)
   fun limit(): USize => _max
   fun computation(): StateComputation[A, B, S] => _computation

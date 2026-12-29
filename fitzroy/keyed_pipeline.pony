@@ -61,6 +61,8 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     """
     Share the next state computation with another keyed input. Each
     input selects its own key. Equal keys share state across inputs.
+    If either input uses collect, both must use collect. The same
+    rule applies to local_collect.
     Use two plain TCP sources without window stages on one worker.
     """
     MergedKeyedPipeline[A, B, R]._create(this, other)
@@ -84,6 +86,9 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     else
       "header size must be 1 to " + _Limits.bytes().string()
     end
+
+  fun _collect_scope(): (_Scope | None) =>
+    if _key is _CollectKey[A] then _scope end
 
   fun _selector(): KeyExtractor[A] => _key
 

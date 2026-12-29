@@ -53,7 +53,7 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
     | let reason: String => return reason
     end
     if _scope is _WorkerLocal then
-      return _label() + "local_key_by requires a plain TCP source"
+      return _label() + _WorkerLocal.unsupported[A](_key)
     end
     let windows =
       match _windows
@@ -86,7 +86,8 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
       _limit,
       schema,
       w._timing(),
-      w._policy())
+      w._policy(),
+      _key is _CollectKey[A])
 
   fun val bind(
     dest: _Step[B],

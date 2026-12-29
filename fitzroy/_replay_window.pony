@@ -111,6 +111,7 @@ class _ReplayWindow[A: Any val, B: Any val, S: Any ref]
         _keys = count.usize()
       | let count: USize if _remaining == 0 =>
         if (size() >= count) or (data.size() != 24) then error end
+        if _stage.collect and (key != _CollectKey[A].value()) then error end
         if _states.contains(key) then return _SlotDuplicateKey end
         let start = _number(data, 0)?
         let highest = _number(data, 8)?

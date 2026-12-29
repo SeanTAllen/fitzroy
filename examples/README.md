@@ -28,7 +28,7 @@ Changes the key between two state computations on one worker. The first `key_by`
 
 ## [alerts_local_aggregations](alerts_local_aggregations/)
 
-Groups transactions into pairs per user with `local_key_by`. A filter on the source worker emits one update per complete pair. The source worker selects the user with `key_by`. The sink worker counts the transactions in complete pairs for that user.
+Groups transactions into pairs per user with `local_key_by`. A filter on the source worker emits one update per complete pair. The sink worker counts transactions in complete pairs for each user. Pass `all` to pair transactions across users with `local_collect` and count them with `collect`.
 
 ## [alerts_windowed](alerts_windowed/)
 

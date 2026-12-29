@@ -51,20 +51,29 @@ primitive _Encoded
 type _Kind is (_Body | _Decoded | _Selected | _Computed | _Encoded)
 
 primitive _Global
+
 primitive _WorkerLocal
+  fun unsupported[A: Any val](key: KeyExtractor[A]): String =>
+    if key is _CollectKey[A] then "local_collect requires a plain TCP source"
+    else "local_key_by requires a plain TCP source"
+    end
+
 type _Scope is (_Global | _WorkerLocal)
 
 class val _Computed
   let name: String
   let limit: USize
   let scope: (_Scope | None)
+  let collect: Bool
 
   new val create(
     name': String,
     limit': USize,
-    scope': (_Scope | None) = None)
+    scope': (_Scope | None) = None,
+    collect': Bool = false)
   =>
     scope = scope'
+    collect = collect'
     name = name'
     limit = limit'
 

@@ -16,13 +16,16 @@ class val _KeyedStage
   let name: String
   let limit: USize
   let schema: String
+  let collect: Bool
 
   new val create(
     position': USize,
     name': String,
     limit': USize,
-    schema': String)
+    schema': String,
+    collect': Bool = false)
   =>
+    collect = collect'
     position = position'
     name = name'
     limit = limit'
@@ -103,7 +106,7 @@ primitive _CheckpointDescribe
       | let w: _PaneStage => w.describe(out)?
       | let k: _KeyedStage =>
         m.MessagePackEncoder.array(out, 5)
-        m.MessagePackEncoder.uint(out, 2)
+        m.MessagePackEncoder.uint(out, if k.collect then 4 else 2 end)
         m.MessagePackEncoder.uint(out, k.position.u64())
         _Describe._bin(out, k.name)?
         m.MessagePackEncoder.uint(out, k.limit.u64())

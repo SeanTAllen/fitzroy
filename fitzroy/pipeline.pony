@@ -22,8 +22,8 @@ class val Pipeline[A: Any val, R: SourceMode = Plain]
     """
     Keep state on the worker that receives the input. With one TCP
     source, the source worker runs the local stages and any following
-    stateless computations until key_by selects a global key. After
-    a global selection, local stages stay on the sink worker.
+    stateless computations until key_by or collect selects a global
+    key. After a global selection, local stages stay on the sink worker.
 
     Use a plain TCP source. Replayable runs reject local state at startup.
     """
@@ -34,6 +34,20 @@ class val Pipeline[A: Any val, R: SourceMode = Plain]
     Select a key for the next state computation or window.
     """
     KeyedPipeline[A, R]._create(_name, _path, key)
+
+  fun collect(): KeyedPipeline[A, R] =>
+    """
+    Select a single global key for all inputs to the next computation
+    or window. Set max_keys to 1. Use key_by for per-user totals.
+    """
+    key_by(_CollectKey[A])
+
+  fun local_collect(): KeyedPipeline[A, R] =>
+    """
+    Select one key for all inputs on this worker. Set max_keys to 1.
+    The same routing and source restrictions apply as for local_key_by.
+    """
+    local_key_by(_CollectKey[A])
 
   fun to_sink(output: TCPSinkConfig[A]): Application[R] =>
     """

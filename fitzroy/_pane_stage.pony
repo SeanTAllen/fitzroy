@@ -7,6 +7,7 @@ class val _PaneStage
   let keys: USize
   let schema: String
   let timing: _WindowTiming
+  let collect: Bool
   let _policy: LateDataPolicyValue
 
   new val create(
@@ -15,8 +16,10 @@ class val _PaneStage
     keys': USize,
     schema': String,
     timing': _WindowTiming,
-    policy: LateDataPolicyValue)
+    policy: LateDataPolicyValue,
+    collect': Bool)
   =>
+    collect = collect'
     position = position'
     name = name'
     keys = keys'
@@ -31,7 +34,7 @@ class val _PaneStage
 
   fun describe(out: buffered.Writer) ? =>
     m.MessagePackEncoder.array(out, 9)
-    m.MessagePackEncoder.uint(out, 3)
+    m.MessagePackEncoder.uint(out, if collect then 5 else 3 end)
     m.MessagePackEncoder.uint(out, position.u64())
     _Describe._bin(out, name)?
     m.MessagePackEncoder.uint(out, keys.u64())

@@ -108,6 +108,9 @@ class _Keyed[A: Any val, B: Any val, S: Any ref]
     if _processed then return _SlotOrderError end
     if key.size() > _Limits.bytes() then return _SlotKeyTooLarge end
     if data.size() > _Limits.bytes() then return _SlotValueTooLarge end
+    if _stage.collects() and (key != _CollectKey[A].value()) then
+      return _SlotDecodeFailed
+    end
     if _states.contains(key) then return _SlotDuplicateKey end
     if _states.size() >= _stage.limit() then return _SlotKeyLimit end
     let state =
