@@ -36,7 +36,8 @@ actor \nodoc\ _Worker
     run_timeout: U64,
     report: _Report,
     stop_after_output: Bool = false,
-    dir: (files.FilePath | None) = None)
+    dir: (files.FilePath | None) = None,
+    stdout_limit: USize = 4096)
   =>
     _report = report
     _run_timeout = run_timeout
@@ -51,7 +52,7 @@ actor \nodoc\ _Worker
       proc.StartProcess(
         proc.StartProcessAuth(env.root),
         bp.ApplyReleaseBackpressureAuth(env.root),
-        _Capture(this, stop_after_output),
+        _Capture(this, stop_after_output where stdout_limit = stdout_limit),
         path,
         args,
         [] where wdir = dir)
@@ -135,7 +136,7 @@ class \nodoc\ iso _Deadline is time.TimerNotify
 
 class \nodoc\ iso _Capture is proc.ProcessNotify
   let _worker: _Observer
-  embed _out: _Transcript = _Transcript
+  embed _out: _Transcript
   embed _err: _Transcript = _Transcript
   embed _completion: _Completion = _Completion
   let _stop_after_output: Bool
@@ -144,8 +145,10 @@ class \nodoc\ iso _Capture is proc.ProcessNotify
   new iso create(
     worker: _Observer,
     stop_after_output: Bool = false,
-    lines: USize = 2)
+    lines: USize = 2,
+    stdout_limit: USize = 4096)
   =>
+    _out = _Transcript(stdout_limit)
     _lines = lines
     _worker = worker
     _stop_after_output = stop_after_output

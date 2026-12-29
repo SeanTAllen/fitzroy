@@ -46,6 +46,10 @@ Totals five seconds of transactions per user and drops late transactions by defa
 
 Uses `KeyedPipeline.merge` to check orders against quotes for the same symbol. Two TCP senders share one table of prices. A stateless stage sends only rejected orders to the receiver.
 
+## [external_sender](external_sender/)
+
+Queries the loopback status port of one worker and prints a JSON object. Use Wallaroo’s `--type state-entity-count-query` to count the keys at each stateful stage. You can also check cluster status, source IDs and stage assignments.
+
 ## [word_count](word_count/)
 
 Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words and send them to a keyed counter. Run the same program locally, split it across two processes with `WorkerConfig` or run with checkpoints on one or two workers. In plain TCP mode, add `status 0` to query the number of distinct words. Pass a `PeerConfig` to `Fitzroy.build_recoverable_application` to coordinate recovery across two workers.

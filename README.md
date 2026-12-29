@@ -384,7 +384,13 @@ To count the keys that this worker holds, send `00 00 00 02 00 15`. Reply ID 22 
 
 The worker reads all its counts in one actor turn. A query can run between outputs of the same input frame. Replies from different workers can cover different points in the stream. See [Count distinct words](examples/word_count/#count-distinct-words) for a live example.
 
-See [Query the workers](examples/multi_worker_forwarding/#query-the-workers) for the shell commands.
+Use [external_sender](examples/external_sender/) to print a JSON reply. The command accepts Wallaroo's JSON query syntax. For example, replace `PORT` with the worker's status port.
+
+```sh
+build/release/external_sender --json --external 127.0.0.1:PORT --type cluster-status-query
+```
+
+See [Query the workers](examples/multi_worker_forwarding/#query-the-workers) for the equivalent netcat commands.
 
 ### Worker codecs
 
