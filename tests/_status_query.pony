@@ -113,29 +113,51 @@ class \nodoc\ _StatusChecks
     Array[(String, U8, String, USize)]
   var _index: USize = 0
 
-  new create(source: String, listener: String, paired: Bool) =>
-    _worker(source, paired, false)
-    if paired then _worker(listener, true, true) end
+  new create(source: String, listener: String, paired: Bool, words: Bool) =>
+    _worker(source, paired, false, words)
+    if paired then _worker(listener, true, true, words) end
 
-  new waiting(port: String) =>
+  new waiting(port: String, words: Bool) =>
     _cases.push((port, 9, "\x00\x00\x00\x02\x00\x0b", 0))
-    _partitions(port, true)
+    _partitions(port, true, words)
 
-  fun ref _worker(port: String, paired: Bool, listener: Bool) =>
+  new before_input(port: String, paired: Bool, words: Bool) =>
+    _cases.push((port, 14, _StatusExpected.sources(paired, false), 0))
+    _entities(port, words and (not paired), 0)
+
+  new updated(source: String, listener: String, paired: Bool) =>
+    _entities(source, not paired, 2)
+    if paired then _entities(listener, true, 2) end
+
+  fun ref _worker(port: String, paired: Bool, listener: Bool, words: Bool) =>
     let retries: USize = if listener then 32 else 0 end
     _cases.push((port, 9, _StatusExpected.running(paired), retries))
     _cases.push((port, 14, _StatusExpected.sources(paired, listener), 0))
-    _partitions(port, listener or (not paired))
+    _partitions(port, listener or (not paired), words)
 
-  fun ref _partitions(port: String, owns_stage: Bool) =>
+  fun ref _partitions(port: String, owns_stage: Bool, words: Bool) =>
     let ids =
       if owns_stage then "{\"1\":{\"initializer\":[\"1\"]}}" else "{}" end
     let counts = if owns_stage then "{\"1\":{\"initializer\":1}}" else "{}" end
     _cases.push((port, 19, _frame(20, ids), 0))
     _cases.push((port, 23, _frame(24, counts), 0))
-    let prefix = "{\"state_partitions\":{},\"stateless_partitions\":"
-    _cases.push((port, 7, _frame(8, prefix + ids + "}"), 0))
-    _cases.push((port, 12, _frame(13, prefix + counts + "}"), 0))
+    let owns_state = words and owns_stage
+    let keyed_ids =
+      if owns_state then "{\"2\":{\"initializer\":[\"2\"]}}" else "{}" end
+    let keyed_counts =
+      if owns_state then "{\"2\":{\"initializer\":1}}" else "{}" end
+    _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
+    _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
+    _entities(port, owns_state, 0)
+
+  fun _both(keyed: String, plain: String): String =>
+    "{\"state_partitions\":" + keyed + ",\"stateless_partitions\":" +
+      plain + "}"
+
+  fun ref _entities(port: String, owns_state: Bool, count: USize) =>
+    let body: String val =
+      if owns_state then "{\"2\":" + count.string() + "}" else "{}" end
+    _cases.push((port, 21, _frame(22, body), 0))
 
   fun _frame(id: U8, body: String): String =>
     String.from_array([0; 0; 0; body.size().u8() + 2; 0; id]) + body

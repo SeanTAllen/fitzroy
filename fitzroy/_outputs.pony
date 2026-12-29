@@ -58,6 +58,9 @@ class _WriteAll[A: Any val] is _Step[A]
     _encoders.push(first._encode_with())
     for sink in rest.values() do _encoders.push(sink._encode_with()) end
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(value: A, frame: U64): (_Batch | _SinkBuffers | String) =>
     let count = _encoders.size()
     let slots = recover trn Array[_SinkBuffers](count) end

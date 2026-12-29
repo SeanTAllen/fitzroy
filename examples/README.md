@@ -48,7 +48,7 @@ Uses `KeyedPipeline.merge` to check orders against quotes for the same symbol. T
 
 ## [word_count](word_count/)
 
-Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words and send them to a keyed counter. Run the same program locally, split it across two processes with `WorkerConfig` or run with checkpoints on one or two workers. Pass a `PeerConfig` to `Fitzroy.build_recoverable_application` to coordinate recovery across two workers. The worker codec for `WordTotal` reuses the word buffer, and `WordCounts` implements `StateCodec` for `WordState`.
+Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words and send them to a keyed counter. Run the same program locally, split it across two processes with `WorkerConfig` or run with checkpoints on one or two workers. In plain TCP mode, add `status 0` to query the number of distinct words. Pass a `PeerConfig` to `Fitzroy.build_recoverable_application` to coordinate recovery across two workers.
 
 ## [replay_sender](replay_sender/)
 

@@ -6,6 +6,9 @@ class _WindowOutput[B: Any val]
 
   new create(dest: _Step[B]) => _dest = dest
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _dest.key_counts(consume out)
+
   fun ref input(frame: U64, result: (B | None)): _Result =>
     if _frame != frame then
       _frame = frame

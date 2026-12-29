@@ -1467,6 +1467,9 @@ class \nodoc\ _FrameSpy is _Step[Array[U8] val]
 
   new create() => None
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(input: Array[U8] val, frame: U64): _Result =>
     frames.push(frame)
     recover val [as ByteSeq: frame.string()] end

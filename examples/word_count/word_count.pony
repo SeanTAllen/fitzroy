@@ -8,8 +8,14 @@ use files = "files"
 class val _PlainMode
   let port: U16
   let worker: (f.WorkerConfig | None)
+  let status: (U16 | None)
 
-  new val create(port': U16, worker': (f.WorkerConfig | None)) =>
+  new val create(
+    port': U16,
+    worker': (f.WorkerConfig | None),
+    status': (U16 | None))
+  =>
+    status = status'
     port = port'
     worker = worker'
 
@@ -40,7 +46,12 @@ actor Main
       let output = f.TCPSinkConfig[WordTotal](_Encode, "127.0.0.1", mode.port)
       let app =
         _build[f.Plain](f.Fitzroy.source[String]("Input", input), output)
-      f.Fitzroy.build_application(env, "Word Count", app, mode.worker)
+      match mode.status
+      | let port: U16 =>
+        f.Fitzroy.build_application_with_status(
+          env, "Word Count", app, port, mode.worker)
+      else f.Fitzroy.build_application(env, "Word Count", app, mode.worker)
+      end
     | let mode: _RecoverableMode =>
       let input =
         f.ReplaySourceConfig[String](_Decode, "127.0.0.1", 0, mode.stream_id)
@@ -53,8 +64,8 @@ actor Main
     | None =>
       env.err.print(
         "usage: word_count SINK_PORT " +
-          "[listen|connect PORT | checkpoint DIR EVERY_FRAMES " +
-          "STREAM_ID [listen|connect PORT]]")
+          "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
+          "EVERY_FRAMES STREAM_ID [listen|connect PORT]]")
       env.exitcode(1)
     end
 
@@ -64,8 +75,19 @@ actor Main
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
-      match env.args.size()
-      | 2 => _PlainMode(port, None)
+      var argc = env.args.size()
+      let status =
+        if ((argc == 4) or (argc == 6)) and
+          (env.args(2)? != "checkpoint") and (env.args(argc - 2)? == "status")
+        then
+          argc = argc - 2
+          let text = env.args(argc + 1)?
+          let value = text.u16()?
+          if text != value.string() then error end
+          value
+        end
+      match argc
+      | 2 => _PlainMode(port, None, status)
       | 4 =>
         let peer = env.args(3)?
         let number = peer.u16()?
@@ -77,7 +99,7 @@ actor Main
             f.WorkerConfig.connect(revision, number)
           else error
           end
-        _PlainMode(port, worker)
+        _PlainMode(port, worker, status)
       | 6 | 8 =>
         if env.args(2)? != "checkpoint" then error end
         let dir_arg = env.args(3)?

@@ -120,6 +120,9 @@ class _ForwardMerge[A: Any val] is _Step[A]
     _frame = frame
     _dest = dest
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _dest.key_counts(consume out)
+
   fun ref apply(input: A, frame: U64): _Result =>
     if not _frame.admit(frame) then return "peer / invalid continuation" end
     _dest(input, _frame.number)
@@ -132,6 +135,9 @@ class _RemoteHead is _Head
   new create(input: _Inbound, frame: _MergeFrame) =>
     _input = input
     _frame = frame
+
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _input.key_counts(consume out)
 
   fun original_frame(): U64 => _input.original_frame()
 

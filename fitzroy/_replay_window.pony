@@ -35,6 +35,10 @@ class _ReplayWindow[A: Any val, B: Any val, S: Any ref]
     _codec = codec
     _pending = _PaneWork[A, B, S](_revision)
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    out.push(_states.size())
+    _output.key_counts(consume out)
+
   fun position(): USize => _stage.position
   fun name(): String => _stage.name
   fun schema(): String => _stage.schema

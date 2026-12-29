@@ -17,6 +17,9 @@ class _Pack[A: Any val] is _Step[A]
     _key = key
     _send = _Transfer.for_epoch(epoch)?
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(input: A, frame: U64): _Result =>
     let key =
       match _key
@@ -83,6 +86,9 @@ class _Unpack[A: Any val] is _Inbound
     _floor = base_frame
     _previous = base_frame
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _dest.key_counts(consume out)
+
   fun original_frame(): U64 => _previous
 
   fun ref advance_floor(pos: U64) =>
@@ -129,9 +135,15 @@ class _PackOutput[A: Any val] is _Step[A]
     _send = _Transfer.for_epoch(epoch)?
     _encoder = encoder
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(input: A, frame: U64): _Result =>
     _send(_encoder(input, buffered.Writer), frame where encoded = true)
 
 class _OutputBytes is _Head
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(input: _Bytes, frame: U64): _Result =>
     if input.size() == 0 then [] else [as ByteSeq: input] end

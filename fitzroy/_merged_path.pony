@@ -119,6 +119,10 @@ class _KeyTable[A: Any val, B: Any val, S: Any ref]
     _dest = dest
     _label = "shared / " + _StageLabel(1, computation.name())
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    out.push(states.size())
+    _dest.key_counts(consume out)
+
   fun ref selected(input: A, key: String, frame: U64): _Result =>
     if key.size() > _Limits.bytes() then
       return _label + "key too large"
@@ -148,6 +152,9 @@ class _Select[A: Any val, B: Any val, C: Any val, S: Any ref] is _Step[A]
   new create(key: KeyExtractor[A], table: _KeyTable[(A | B), C, S]) =>
     _key = key
     _table = table
+
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _table.key_counts(consume out)
 
   fun ref apply(input: A, frame: U64): _Result =>
     _table.selected(input, _key(input), frame)

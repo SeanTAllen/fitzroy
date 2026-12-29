@@ -52,6 +52,17 @@ actor _Accept is net.TCPListenerActor
     _env.out.flush()
     _listen(_peer_port)
 
+  be entity_count_query(client: _StatusClient) =>
+    if _life.status() is _Finished then
+      client.dispose()
+      return
+    end
+    match _worker
+    | let worker: _Receive => worker.entity_count_query(client)
+    | None => client.entities(None)
+    else client.dispose()
+    end
+
   be source_ids_query(client: _StatusClient) =>
     if _life.status() is _Finished then client.dispose()
     else client.sources(None)

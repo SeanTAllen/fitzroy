@@ -30,6 +30,9 @@ class _TimedRead[A: Any val] is _Step[_Bytes]
       else _WallTime
       end
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _dest.key_counts(consume out)
+
   fun ref apply(input: _Bytes, frame: U64): _Result =>
     try
       let decoded = _handler.decode(input)?

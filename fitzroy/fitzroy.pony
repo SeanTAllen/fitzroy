@@ -151,6 +151,8 @@ primitive Fitzroy
     source slot from the time the source binds through drain.
     Partition queries list or count the steps in each stage
     assigned to this worker. Use the stage position to identify a step.
+    The state entity count query reports how many keys each local
+    stateful step holds when the worker handles the query.
     """
     match \exhaustive\ worker
     | None => app._launch(env, name, status_port)

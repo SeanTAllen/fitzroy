@@ -64,6 +64,10 @@ class _EphemeralStep[A: Any val, B: Any val, S: Any ref]
     _clock = clock
     _output = _WindowOutput[B](dest)
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    out.push(_states.size())
+    _output.key_counts(consume out)
+
   fun interval(): U64 => _interval
 
   fun ref apply(input: A, frame: U64): _Result =>

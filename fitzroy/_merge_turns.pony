@@ -21,6 +21,9 @@ class _MergeHead is _Step[_Bytes]
 
   new create(head: _Head) => selected = head
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    selected.key_counts(consume out)
+
   fun ref apply(input: _Bytes, frame: U64): _Result => selected(input, frame)
 
 primitive _MergeWait

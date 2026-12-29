@@ -37,6 +37,9 @@ actor _Source is
     _frames = _Frames(_Limits.bytes(), framing)
     _socket = net.TCPConnection.server(auth, fd, this, this)
 
+  be entity_count_query(client: _StatusClient) =>
+    client.entities(_driver.key_counts())
+
   fun ref _connection(): net.TCPConnection => _socket
 
   fun ref _on_started() =>

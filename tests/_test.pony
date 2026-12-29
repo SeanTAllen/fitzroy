@@ -214,8 +214,8 @@ actor \nodoc\ Main is pt.TestList
         where pause = 31))
     let words =
       "usage: word_count SINK_PORT " +
-        "[listen|connect PORT | checkpoint DIR EVERY_FRAMES " +
-        "STREAM_ID [listen|connect PORT]]\n"
+        "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
+        "EVERY_FRAMES STREAM_ID [listen|connect PORT]]\n"
     let examples =
       [ "passthrough"; "alphabet"; "short_frames"; "word_count"
         "alerts_stateless"; "alerts_stateful"; "alerts_local_aggregations"
@@ -290,6 +290,23 @@ actor \nodoc\ Main is pt.TestList
         "word_count",
         "ckpt-empty-dir",
         ["9001"; "checkpoint"; ""; "10"; "s1"],
+        words))
+    for port in ["01"; "65536"; "bad"].values() do
+      test(
+        _TestStartup.with_args(
+          "word_count", "status-" + port, ["1"; "status"; port], words))
+    end
+    test(
+      _TestStartup.with_args(
+        "word_count",
+        "checkpoint-status",
+        ["1"; "checkpoint"; "."; "1"; "s"; "status"; "0"],
+        words))
+    test(
+      _TestStartup.with_args(
+        "word_count",
+        "status-role",
+        ["1"; "other"; "0"; "status"; "0"],
         words))
     _peer_cli(test, words)
     test(

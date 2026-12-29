@@ -12,6 +12,7 @@ interface ref _Pending
 // Only a terminal step produces buffers. A String from an intermediate
 // computation is ordinary data, even when it looks like a diagnostic.
 interface ref _Step[A: Any val]
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^
   fun ref apply(input: A, frame: U64): _Result
 
 class _Read[A: Any val] is _Step[Array[U8] val]
@@ -21,6 +22,9 @@ class _Read[A: Any val] is _Step[Array[U8] val]
   new create(handler: SourceHandler[A], dest: _Step[A]) =>
     _handler = handler
     _dest = dest
+
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _dest.key_counts(consume out)
 
   fun ref apply(input: Array[U8] val, frame: U64): _Result =>
     try _dest(_handler.decode(input)?, frame) else "input / decode failed" end
@@ -48,6 +52,10 @@ class _Keyed[A: Any val, B: Any val, S: Any ref]
     _label = _BoundLabel(stage.position(), cut)
     _stage = stage
     _dest = dest
+
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    out.push(size())
+    _dest.key_counts(consume out)
 
   fun ref apply(input: A, frame: U64): _Result =>
     selected(input, _stage.key(input), frame)
@@ -205,6 +213,9 @@ class _Write[A: Any val] is _Step[A]
 
   new create(encoder: TCPSinkEncoder[A]) => _encoder = encoder
 
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
+
   fun ref apply(value: A, frame: U64): (Array[ByteSeq] val | String) =>
     // An encoder can return its own buffers without draining the writer.
     _OutputBuffers(_encoder(value, buffered.Writer))
@@ -213,6 +224,9 @@ class _CommittedWrite[A: Any val] is _Step[A]
   let _codec: Codec[A]
 
   new create(codec: Codec[A]) => _codec = codec
+
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    consume out
 
   fun ref apply(value: A, frame: U64): (Array[ByteSeq] val | String) =>
     match \exhaustive\ _EncodeOutput[A](_codec, value)
@@ -306,6 +320,9 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
     _limit = limit
     _position = position
     _dest = dest
+
+  fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
+    _dest.key_counts(consume out)
 
   fun ref apply(input: A, frame: U64): _Result =>
     // One frame can supply several inputs to the same stage.
