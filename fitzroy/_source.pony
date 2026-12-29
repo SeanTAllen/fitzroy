@@ -1,7 +1,12 @@
 use net = "net"
+use time = "time"
 
 actor _Source is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
+  let _schedule: (_WindowSchedule | None)
+  var _ending: Bool = false
+  var _aborted: Bool = false
+  var _resuming: Bool = false
   let _run: _Run
   let _sink: _Writer
   let _driver: _Driver
@@ -23,6 +28,10 @@ actor _Source is
     _sink = sink
     let bound: _PlainInput = consume input
     _driver = bound.driver
+    _schedule =
+      match _driver.windows()
+      | let control: _WindowControl => _WindowSchedule(this, _driver, control)
+      end
     _frames = _Frames(_Limits.bytes(), framing)
     _socket = net.TCPConnection.server(auth, fd, this, this)
 
@@ -36,6 +45,9 @@ actor _Source is
   be start_reading() =>
     if _socket.is_closed() then return end
     _started = true
+    match _schedule
+    | let schedule: _WindowSchedule => schedule.arm()
+    end
     _socket.unmute()
 
   fun ref _on_start_failure(reason: net.StartFailureReason) =>
@@ -47,34 +59,81 @@ actor _Source is
     _advance(true)
     net.KeepReading
 
-  be _resume() => _advance(false)
+  be _resume() =>
+    _resuming = false
+    _advance(false)
+
+  be expired(timer: time.Timer tag, fired: Bool) =>
+    match _schedule
+    | let schedule: _WindowSchedule =>
+      if not schedule.take(timer) then return end
+      if not fired then
+        _fail("window / timer failed")
+      elseif (not _resuming) and _driver.idle() then
+        if _deadline.active() then
+          _deadline.cancel(_socket)
+          if not schedule.budget.pause(time.Time.nanos()) then
+            _fail("input / deadline exceeded")
+            return
+          end
+        end
+        _socket.mute()
+        _advance(false)
+      end
+    end
 
   fun ref _advance(reading: Bool) =>
-    if _socket.is_closed() or _driver.blocked() then return end
+    if _driver.blocked() or (_socket.is_closed() and (not _ending)) then
+      return
+    end
     if _driver.pending() then
+      _dispatch(_driver.resume())
+      return
+    end
+    if _ending then
+      _finish()
+      return
+    end
+    match _schedule
+    | let schedule: _WindowSchedule if schedule.poll() =>
       _dispatch(_driver.resume())
       return
     end
     match \exhaustive\ _frames.next()
     | let payload: Array[U8] val =>
       if reading then _socket.mute() end
-      _deadline.cancel(_socket)
+      if _deadline.active() then
+        _deadline.cancel(_socket)
+        match _schedule
+        | let schedule: _WindowSchedule => schedule.budget.reset()
+        end
+      end
       _dispatch(_driver.start(payload))
     | _Oversized => _fail("input / frame exceeds limit")
     | _InvalidHeader => _fail("input / invalid header")
     | None =>
-      if (not _frames.empty()) and (not _deadline.arm(_socket)) then
+      if (not _frames.empty()) and (not _arm_read()) then
         _fail("input / timer failed")
       elseif not reading then
         _socket.unmute()
       end
     end
 
+  fun ref _arm_read(): Bool =>
+    if _deadline.active() then return true end
+    match _schedule
+    | let schedule: _WindowSchedule =>
+      _deadline.arm(_socket, schedule.budget.resume(time.Time.nanos()))
+    else _deadline.arm(_socket)
+    end
+
   fun ref _dispatch(action: _Action) =>
     match \exhaustive\ action
     | let output: Array[ByteSeq] val => _sink.write(output, this)
     | let reason: String => _fail(reason)
-    | None => _resume()
+    | None =>
+      _resuming = true
+      _resume()
     end
 
   be written() =>
@@ -87,9 +146,30 @@ actor _Source is
 
   fun ref _fail(reason: String) =>
     _failure = reason
+    if _ending then _finish() else _socket.hard_close() end
+
+  be abort() =>
+    _aborted = true
+    match _schedule
+    | let schedule: _WindowSchedule => schedule.abort()
+    else _driver.close()
+    end
     _socket.hard_close()
 
   fun ref _on_closed() =>
+    if _aborted then return end
+    match _schedule
+    | let schedule: _WindowSchedule =>
+      if schedule.finish(_started and (_failure is None) and _frames.empty())
+      then
+        _ending = true
+        _advance(false)
+        return
+      end
+    end
+    _finish()
+
+  fun ref _finish() =>
     match \exhaustive\ _InputEnd(_started, _driver, _frames, _failure)
     | let count: U64 => _run.end_input(count)
     | let reason: String => _run.failed(reason)

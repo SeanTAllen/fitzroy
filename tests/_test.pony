@@ -44,6 +44,7 @@ actor \nodoc\ Main is pt.TestList
     _alerts(test)
     _totals(test)
     _pairs(test)
+    _windows(test)
     _keyed(test)
     _WordTests(test)
     _LaunchUsage.tests(test)
@@ -135,7 +136,8 @@ actor \nodoc\ Main is pt.TestList
         "STREAM_ID [listen|connect PORT]]\n"
     let examples =
       [ "passthrough"; "alphabet"; "short_frames"; "word_count"
-        "alerts_stateless"; "alerts_stateful"; "alerts_local_aggregations" ]
+        "alerts_stateless"; "alerts_stateful"; "alerts_local_aggregations"
+        "alerts_windowed" ]
     for program in examples.values() do
       let usage: String val =
         if program == "word_count" then words
@@ -445,6 +447,91 @@ actor \nodoc\ Main is pt.TestList
         _TestPassthrough(
           "alerts/" + label, frame, "", bad where program = program))
     end
+
+  fun tag _windows(test: pt.PonyTest) =>
+    let program = "alerts_windowed"
+    let prefix = "windows/"
+    let start = _payment('a', 0, 1000)
+    let last = _payment('a', 4_999_999_999, 1001)
+    let next = _payment('a', 5_000_000_000, -2001)
+    let first = "DepositAlert for a: 2001\n"
+    let second = "WithdrawalAlert for a: -2001\n"
+    test(
+      _TestPassthrough(
+        prefix + "boundary",
+        start + last + next,
+        first + second,
+        4,
+        (first.size(), last) where program = program))
+    test(
+      _TestPassthrough(
+        prefix + "quiet",
+        _payment('a', 0, 2000) + _payment('z', 0, -2000),
+        "",
+        2 where program = program))
+    test(
+      _TestPassthrough(
+        prefix + "independent",
+        start + _payment('b', 0, -1999) + last + _payment('b', 0, 1),
+        first,
+        4 where program = program))
+    let high = _payment('a', 0, 2001)
+    test(
+      _TestPassthrough(
+        prefix + "truncated",
+        high + "\x00",
+        "",
+        "input / truncated frame" where program = program))
+    test(
+      _TestPassthrough(
+        prefix + "idle",
+        high,
+        first + second,
+        2,
+        (first.size(), next) where program = program, pause = 1))
+    test(
+      _TestPassthrough(
+        prefix + "timestamp",
+        _payment('a', U64.max_value(), 0),
+        "",
+        "stage 1 / Total / timestamp out of range" where program = program))
+    // A partial frame spans multiple sweeps. Each sweep must preserve
+    // the remaining deadline even when the header becomes complete.
+    test(
+      _TestPassthrough(
+        prefix + "partial",
+        high + _payment('b', 5_000_000_000, 0) + "\x00",
+        first,
+        _AwaitInput,
+        (first.size(), "\x00\x00\x11") where program = program, pause = 2))
+    let oversized: String val = "\x00\x00\x00\x12" + high.trim(4) + "x"
+    for (label, input) in
+      [ as (String, String): ("user", _payment('A', 0, 1))
+        ("short", "\x00\x00\x00\x01a")
+        ("upper", _payment('{', 0, 1))
+        ("long", oversized)
+        ("pos-inf", _payment('z', 0, F64.from_bits(0x7ff0000000000000)))
+        ("neg-inf", _payment('z', 0, F64.from_bits(0xfff0000000000000)))
+        ("nan", _payment('z', 0, F64.from_bits(0x7ff8000000000000))) ].values()
+    do
+      test(
+        _TestPassthrough(
+          prefix + label, input, "", "input / decode failed"
+          where program = program))
+    end
+
+  fun tag _payment(user: U8, timestamp: U64, amount: F64): String =>
+    let frame = recover trn String(21) end
+    frame.append("\x00\x00\x00\x11")
+    frame.push(user)
+    for value in [timestamp; amount.bits()].values() do
+      var shift: U64 = 64
+      while shift > 0 do
+        shift = shift - 8
+        frame.push((value >> shift).u8())
+      end
+    end
+    consume frame
 
   fun tag _pairs(test: pt.PonyTest) =>
     let program = "alerts_local_aggregations"

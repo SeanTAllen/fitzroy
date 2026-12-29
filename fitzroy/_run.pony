@@ -323,7 +323,7 @@ actor _Run is net.TCPListenerActor
       session.dispose()
     end
     match \exhaustive\ _source
-    | let source: _Source => source.dispose()
+    | let source: _Source => source.abort()
     | let source: _ReplaySource => source.dispose()
     | None => None
     end

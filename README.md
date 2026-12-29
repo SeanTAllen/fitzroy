@@ -81,7 +81,7 @@ let totals = votes.key_by(ByLetter).to(AddVotes where max_keys = 26)
 let app = totals.to_sink(output)
 ```
 
-`key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Call `to` with a [StateComputation](fitzroy/state_computation.pony) before you attach a sink. Each successful call to the computation returns one value. An array or `None` also counts as one value.
+`key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Use `to_window` for [tumbling windows](#tumbling-windows). For a running total, call `to` with a [StateComputation](fitzroy/state_computation.pony). Each successful call to the computation returns one value. An array or `None` also counts as one value.
 
 Use `local_key_by` with a plain TCP source to keep a keyed computation on the worker that receives its input. It returns the same `KeyedPipeline` as `key_by`. With two workers, Fitzroy keeps the stages through the local computation and subsequent filters on the source worker. The next `key_by` sends the selected key and value to the sink worker. If you attach a sink directly, only the encoded output crosses the connection. After a global `key_by`, all subsequent stages stay on the sink worker.
 
@@ -91,9 +91,9 @@ The [worker-local Alerts example](examples/alerts_local_aggregations/) counts tr
 
 `AddVotes` declares `is f.StateComputation[Votes, LetterTotal, LetterState]`. This lets Pony infer the output and state types. If you implement the methods without that declaration, use `.to[LetterTotal, LetterState](AddVotes where max_keys = 26)`.
 
-Fitzroy compares the bytes of the key strings. Each stage calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A plain run starts with empty tables, even when you reuse an application. A recoverable run restores saved tables when a checkpoint exists. Fitzroy retries a blocked write with the same encoded buffers.
+Fitzroy compares the bytes of the key strings. Each state computation calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A plain run starts with empty tables, even when you reuse an application. A recoverable run restores saved tables when a checkpoint exists. Fitzroy retries a blocked write with the same encoded buffers.
 
-Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries and does not limit the size of in-memory state. In local runs without checkpoints, Fitzroy also does not limit key size or clone newly stored keys, so a string slice can keep its entire backing buffer alive.
+Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries and does not limit the size of in-memory state. For `KeyedPipeline.to` in local runs without checkpoints, Fitzroy does not limit key size or clone newly stored keys, so a string slice can keep its entire backing buffer alive.
 
 A computation error also stops the run. Fitzroy reports the stage number and name. Stage numbers start at 1 after the source. Fitzroy does not roll back earlier updates.
 
@@ -107,6 +107,32 @@ let totals = words.key_by(_ByWord).to(
 Fitzroy calls `state_codec` in recoverable runs with raw or committed output. It does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
 
 If you declare a structural interface for `KeyedPipeline.to`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`.
+
+### Tumbling windows
+
+Use one window stage on a single plain TCP worker. [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions in five-second windows.
+
+```pony
+let windows = f.Fitzroy.range_windows(5_000_000_000)
+  .over[Transaction, String, Total](Sum)
+let alerts = transactions.key_by(User).to_window(windows, 26)
+```
+
+Implement [Aggregation](fitzroy/aggregation.pony) to create and update an accumulator. Give `combine` and `output` read-only access to the accumulators. Fitzroy calls `output` with the key and the last nanosecond of the window. An empty window uses the identity accumulator. Return `None` to suppress a result. Fitzroy copies each new key and retains it for the run. Set a positive `max_keys`.
+
+Supply a range in nanoseconds from 1 through `U64.max_value() / 4`. For compile-time checking, declare `is f.EventTime[A]` on the source handler and implement `fun event_time_ns(input: A): U64`. Fitzroy recognizes that method even without the declaration. If the handler lacks a matching method, Fitzroy uses the wall clock at decode. The source watermark is the largest timestamp seen so far. All values from one frame share its timestamp and watermark. Fitzroy stops the run if the watermark at the window stage exceeds `U64.max_value() - range`. This limit leaves room to add the range during a flush.
+
+Each key starts at its first watermark minus a random offset of up to 80 percent of the range. The start cannot precede zero. Call `range_windows(...).aligned()` to remove the offset. Keys that first arrive at different watermarks can still start at different times.
+
+Fitzroy drops events before the current start. An event at the last nanosecond still contributes to the total. When the watermark passes that nanosecond, Fitzroy closes the window and starts the next one at the watermark. It skips the gap on a large jump. An event at the new start contributes to the new window.
+
+For each input, Fitzroy checks only its key. The worker schedules a sweep two ranges after startup and two ranges after each completed sweep. Timer resolution, pending computations and writes can delay a sweep. An ordinary sweep checks all keys against the last watermark that reached the window stage.
+
+After four ranges without input to that stage, the next sweep flushes outstanding windows. The worker then skips scans until input resumes. Closing the input between frames also flushes windows. For each key, the worker adds one range to the greater of the first watermark for that key and its highest event timestamp. If this time passes the window end, the worker closes the window and uses this time as the next start. For example, with a range of 10 and events at 0 and 9, a flush closes the window at 9 and sets the next start to 19. The worker drops a returning event at 10.
+
+TCP cannot distinguish every network failure from a normal close.
+
+The worker drains results before it reports the input count. A timer or close adds no input frames. Each key that emits during a sweep gets a separate downstream `max_outputs` allowance. During normal input, results from the same frame share that allowance.
 
 ### Two workers
 
@@ -302,7 +328,7 @@ Use `TCPSourceConfig[A].u32_be` for a four-byte big-endian length. For another f
 
 The [decoder](fitzroy/source_handler.pony) receives one complete body, including an empty body for a zero length. A body can contain up to 1 MiB. The [encoder](fitzroy/tcp_sink_encoder.pony) receives a fresh writer and can return up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. A zero-byte result sends no bytes.
 
-For raw sinks, each network setup phase has a 30-second deadline. See [committed output](#committed-output) for receiver deadlines. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. It pauses input until it finishes processing the current frame and completes all writes for that frame. It can wait indefinitely between frames.
+For raw sinks, each network setup phase has a 30-second deadline. See [committed output](#committed-output) for receiver deadlines. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. Time spent waiting for a window sweep while reads are paused does not count toward the partial frame deadline. The worker pauses input until it finishes processing the current frame and completes all writes for that frame. It can wait indefinitely between frames.
 
 For plain TCP sources, close the sender's write side to end input. (Replay sources end input with `END(last_frame)`.) The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
 

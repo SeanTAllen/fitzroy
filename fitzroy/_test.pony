@@ -37,6 +37,13 @@ actor \nodoc\ Main is pt.TestList
 
   fun tag tests(test: pt.PonyTest) =>
     test(_TestFrames)
+    test(_TestTumbling)
+    test(_TestWindowConfig)
+    test(_TestWindowTime)
+    test(_TestWindowDriver)
+    test(_TestWindowSchedule)
+    test(_TestWindowProgress)
+    test(_TestWindowReadBudget)
     test(_TestCustomFrames)
     test(_TestHeaderCalls)
     test(_TestSend)

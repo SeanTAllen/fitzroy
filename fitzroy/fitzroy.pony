@@ -17,6 +17,14 @@ primitive Fitzroy
   to_committed_sink and either build_committed_application for one worker
   or build_committed_pair for two.
   """
+  fun range_windows(range: U64): RangeWindowsBuilder =>
+    """
+    Build tumbling event-time windows on one plain TCP worker.
+    Supply a positive duration in nanoseconds up to U64.max_value() / 4.
+    Fitzroy drops events before the start of the current window.
+    """
+    RangeWindowsBuilder._create(range)
+
   fun source[A: Any val](
     name: String,
     config: TCPSourceConfig[A])

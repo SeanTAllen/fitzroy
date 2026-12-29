@@ -60,6 +60,7 @@ class \nodoc\ val _CountBinds is _Path[String]
   fun framing(): _Framing => None
   fun source_desc(): _SourceDesc => _ReplaySourceDesc("stream")
   fun issue(): None => None
+  fun windowed(): Bool => false
   fun position(): USize => 0
   fun describe(coverage: _Coverage): None => None
   fun checkpoint(stages: Array[_CheckpointStage]): None => None
@@ -67,7 +68,8 @@ class \nodoc\ val _CountBinds is _Path[String]
   fun val bind(
     dest: _Step[String],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None)
+    slots: (Array[_StateSlot] | None) = None,
+    clock: (_FrameTime | None) = None)
     : _Head
   =>
     _calls.record('b')

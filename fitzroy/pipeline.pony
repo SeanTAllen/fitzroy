@@ -31,7 +31,7 @@ class val Pipeline[A: Any val, R: SourceMode = Plain]
 
   fun key_by(key: KeyExtractor[A]): KeyedPipeline[A, R] =>
     """
-    Select a key for the next state computation.
+    Select a key for the next state computation or window.
     """
     KeyedPipeline[A, R]._create(_name, _path, key)
 
