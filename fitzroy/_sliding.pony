@@ -26,6 +26,8 @@ class _Sliding[A: Any val, B: Any val, S: Any ref]
     start = watermark - (timing.delay + offset).min(watermark)
     _highest = watermark
 
+  fun highest(): U64 => _highest
+
   fun ref receive(
     input: A,
     event: U64,

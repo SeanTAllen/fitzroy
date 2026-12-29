@@ -32,7 +32,7 @@ Groups transactions into pairs per user with `local_key_by`. A filter on the sou
 
 ## [alerts_windowed](alerts_windowed/)
 
-Totals five seconds of transactions per user and drops late transactions by default. Pass `fire` to check late transactions separately or `oldest` to add them to the open window. In `sliding` mode, the example uses `with_slide` to start a window every two seconds and prints each window’s end time. Use `count` for groups of up to four transactions or `ephemeral` to release keys after a retention period.
+Totals five seconds of transactions per user and drops late transactions by default. Use `fire` to check late transactions separately or `oldest` to add them to the open window. Both `sliding` and `checkpoint` use `with_slide` and show the window end in each alert. Try `checkpoint` to save panes with a `StateCodec`, `count` to group up to four transactions or `ephemeral` to expire keys.
 
 ## [market_spread](market_spread/)
 

@@ -106,7 +106,7 @@ let totals = words.key_by(_ByWord).to(
 
 Fitzroy calls `state_codec` in recoverable runs with raw or committed output. It does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
 
-If you declare a structural interface for `KeyedPipeline.to`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`.
+If you declare a structural interface for `KeyedPipeline.to` or `KeyedPipeline.to_window`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`. To keep a `to_window` callback that takes only the key limit, use `keyed~to_window[String, Total](windows where state_codec = None)`.
 
 ### Multiple TCP sinks
 
@@ -150,7 +150,7 @@ Fitzroy preserves frame order within each input. There is no ordering guarantee 
 
 ### Keyed windows
 
-Use one window stage on a single plain TCP worker. [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
+Use one window stage on one worker. Plain TCP inputs support all window types. Replay supports [aligned sliding windows](#replayable-sliding-windows). [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
 
 ```pony
 let windows = f.Fitzroy.range_windows(5_000_000_000)
@@ -160,7 +160,7 @@ let alerts = transactions.key_by(User).to_window(windows, 26)
 
 Implement [Aggregation](fitzroy/aggregation.pony) to create and update an accumulator. Give `combine` and `output` read-only access to the accumulators. Fitzroy calls `output` with the key, a timestamp and the accumulator. Return `None` to suppress a result. Set a positive `max_keys` to limit the number of keys the worker retains. Fitzroy copies each new key. Range and count windows retain it for the run. Ephemeral windows release it after a retention period.
 
-For compile-time checking, declare `is f.EventTime[A]` on the source handler and implement `fun event_time_ns(input: A): U64`. Fitzroy recognizes that method even without the declaration. If the handler lacks a matching method, Fitzroy uses the wall clock at decode. The source watermark is the largest timestamp seen so far. All values from one frame share its timestamp and watermark.
+For compile-time checking, declare `is f.EventTime[A]` on the source handler and implement `fun event_time_ns(input: A): U64`. Fitzroy recognizes that method even without the declaration. If a plain TCP handler lacks a matching method, Fitzroy uses the wall clock at decode. The source watermark is the largest timestamp seen so far. All values from one frame share its timestamp and watermark.
 
 The worker drains results before it reports the input count. A timer or close adds no input frames. Each key that emits during a sweep gets a separate downstream `max_outputs` allowance. During normal input, results from the same frame share that allowance. TCP cannot distinguish every network failure from a normal close.
 
@@ -186,7 +186,7 @@ let windows = f.Fitzroy.range_windows(10)
   .over[Transaction, String, Total](Sum)
 ```
 
-The slide sets the time between window starts. It defaults to the range. Supply a positive slide no greater than the range. The delay defaults to zero. The range plus the requested delay must fit within `U64.max_value() / 4` nanoseconds. Fitzroy schedules sweeps at twice this sum and flushes after two idle intervals.
+The slide sets the time between window starts. It defaults to the range. Supply a positive slide no greater than the range. The delay defaults to zero. The range plus the requested delay must fit within `U64.max_value() / 4` nanoseconds. For plain TCP, Fitzroy schedules sweeps at twice this sum and flushes after two idle intervals.
 
 Fitzroy rounds the delay up to a whole number of slides for window calculations. Subtract this rounded delay from the first watermark before applying any random offset. The start cannot precede zero. A window closes when the watermark reaches its start plus the range and rounded delay. The worker stops if the watermark at the stage exceeds `U64.max_value()` minus that combined duration.
 
@@ -203,6 +203,24 @@ On a large jump, Fitzroy closes only windows that start in the old set of panes.
 For example, with range 10, slide 4, no delay and first start 0, an event at 101 closes windows starting at 0, 4 and 8. The last old pane starts at 8. The next window starts at 12 + (101 − 18) = 95. Events at 101 and 103 both contribute to the windows ending at 104 and 108. Only the second contributes to the window ending at 112.
 
 Choose a slide that keeps the number of results practical. Divide the range plus the rounded delay by the slide and round up to bound the number of windows that can close per key in one jump. Each closure calls `combine` once per occupied pane in the window and calls `output` even for an empty window. A late event can add one more result. The worker yields during long scans and finishes the frame before accepting another.
+
+#### Replayable sliding windows
+
+Use one replay source, one worker and one raw TCP sink. Supply an event time decoder and a codec for the accumulator. Call `aligned()` and set a slide smaller than the range. The [Windowed Alerts example](examples/alerts_windowed/) shows how to save and restore a running total.
+
+```pony
+let windows = f.Fitzroy.range_windows(10).with_slide(3).aligned()
+  .over[Transaction, String, Total](Sum)
+let alerts = transactions.key_by(User).to_window(windows, 26, TotalCodec)
+```
+
+The worker checks each key when its next value arrives. An idle key can stay open until `END`. Replay uses no timer sweeps. Before `END`, each checkpoint saves the source watermark, keys in first-seen order and each occupied pane. The state codec limits apply to each accumulator. A frame that a filter drops can still advance the watermark.
+
+Use deterministic callbacks. Change the application revision when their behavior changes. Replay the same bytes for each frame. Keep the same last frame for a given stream ID. If a connection fails, send the same `END` after replaying any missing frames. Use a new stream ID and a new checkpoint directory for a new stream.
+
+On `END` the worker flushes keys in first-seen order. For a nonempty stream it saves a completion marker in place of the window keys and panes even if it already acknowledged the last frame. It sends no duplicate acknowledgment. A restart before that save can repeat raw output. After the save the worker accepts a repeated `END` without another flush and rejects further data.
+
+Check the worker’s exit status. The sender can receive the last acknowledgment before the worker flushes the windows. If the worker fails, restart it and repeat `END` even if the sender reported success.
 
 #### Late events
 
@@ -359,7 +377,7 @@ Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-
 
 Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
 
-Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. On each checkpoint, Fitzroy serializes all keyed state and syncs both the checkpoint file and directory while input processing pauses. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
+Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. The final checkpoint for [replayable sliding windows](#replayable-sliding-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
 
 #### Committed output
 

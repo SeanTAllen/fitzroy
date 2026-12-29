@@ -1243,6 +1243,14 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
     _completed = 0
     _last_saved = 0
 
+  new prepared(s: _ReplaySession) =>
+    _session = s
+    _stream_id = s.stream_id()
+    _every_frames = 0
+    _emit = false
+    _completed = 0
+    _last_saved = 0
+
   new committed(s: (_CommittedReplay | _PairedReplay)) =>
     _session = s
     _stream_id = s.stream_id()
@@ -1366,6 +1374,12 @@ class \nodoc\ _FakeReplayContext is (_ReplayContext & _Sender)
   fun driver_pending(): Bool =>
     match _session
     | let s: _TestInputSession box => s.driver_pending()
+    else false
+    end
+
+  fun ref flush_windows(): Bool =>
+    match _session
+    | let local: _ReplaySession => local.flush_windows()
     else false
     end
 

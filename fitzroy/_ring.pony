@@ -59,3 +59,14 @@ class _Ring[A: Any val, B: Any val, S: Any ref]
     else _Unreachable()
     end
     (distance, total)
+
+  fun size(): USize => _occupied
+
+  fun saved(start: U64): (this->S | _Vacant box) ? =>
+    _slots(_index(start))?
+
+  fun ref restore(start: U64, state: S) ? =>
+    let index = _index(start)
+    if _slots(index)? isnt _vacant then error end
+    _slots(index)? = state
+    _occupied = _occupied + 1

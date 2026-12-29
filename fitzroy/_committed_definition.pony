@@ -80,6 +80,7 @@ class val _CommittedTerminal[A: Any val] is
       | let valid: _Bytes => valid
       | let problem: String => return problem
       end
+    if _input.windowed() then return "windows require a raw TCP sink" end
     let replay =
       match \exhaustive\
         _DeclareCheckpoint[A](name, revision, _name, _input, this)

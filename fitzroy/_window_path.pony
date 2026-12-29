@@ -3,17 +3,23 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
   let _key: KeyExtractor[A]
   let _windows: Windows[A, B, S]
   let _limit: USize
+  let _codec: (StateCodec[S] | None)
+  let _scope: _Scope
 
   new val create(
     path: _Path[A],
     key: KeyExtractor[A],
     windows: Windows[A, B, S],
-    limit: USize)
+    limit: USize,
+    codec: (StateCodec[S] | None) = None,
+    scope: _Scope = _Global)
   =>
     _path = path
     _key = key
     _windows = windows
     _limit = limit
+    _codec = codec
+    _scope = scope
 
   fun address(): String => _path.address()
   fun service(): U16 => _path.service()
@@ -42,8 +48,45 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun describe(coverage: _Coverage): String =>
     _label() + "windows require one worker"
 
-  fun checkpoint(stages: Array[_CheckpointStage]): String =>
-    _label() + "windows require a plain TCP source"
+  fun checkpoint(stages: Array[_CheckpointStage]): (String | None) =>
+    match _path.checkpoint(stages)
+    | let reason: String => return reason
+    end
+    if _scope is _WorkerLocal then
+      return _label() + "local_key_by requires a plain TCP source"
+    end
+    let windows =
+      match _windows
+      | let w: RangeWindows[A, B, S] if w._timing().slide < w._range() => w
+      else return _label() + "replay requires overlapping range windows"
+      end
+    if not windows._align() then
+      return _label() + "replay requires aligned windows"
+    end
+    try
+      let replay = _path.source_desc()? as _ReplaySourceDesc
+      if not replay.timed then return _label() + "missing event time" end
+    else return _label() + "expected replay source"
+    end
+    match _codec
+    | let codec: StateCodec[S] =>
+      let schema = codec.schema()
+      if schema.size() == 0 then
+        return _label() + "empty state codec schema"
+      end
+      stages.push(_stage(windows, schema))
+      None
+    else _label() + "missing state codec"
+    end
+
+  fun _stage(w: RangeWindows[A, B, S], schema: String): _PaneStage =>
+    _PaneStage(
+      position(),
+      w._aggregation().name(),
+      _limit,
+      schema,
+      w._timing(),
+      w._policy())
 
   fun val bind(
     dest: _Step[B],
@@ -53,6 +96,16 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
     : _Head
   =>
     let stamp: _FrameTime = _FrameTime
+    match (slots, _windows, _codec)
+    | (let list: Array[_StateSlot], let w: RangeWindows[A, B, S],
+      let codec: StateCodec[S]) =>
+      let live =
+        _ReplayWindow[A, B, S](
+          _key, w, _stage(w, codec.schema()), stamp, dest, codec)
+      let head = _path.bind(live, cut, slots, stamp)
+      list.push(live)
+      return _WindowHead(head, live)
+    end
     let step = _windows._step(_key, _limit, _label(), stamp, dest)
     _WindowHead(_path.bind(step where clock = stamp), step)
 

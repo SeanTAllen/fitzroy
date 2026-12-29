@@ -137,7 +137,14 @@ class val _ReplayStart[A: Any val] is _Path[A]
   fun address(): String => _input._address()
   fun service(): U16 => _input._service()
   fun framing(): _Framing => None
-  fun source_desc(): _SourceDesc => _ReplaySourceDesc(_input._stream_id())
+
+  fun source_desc(): _SourceDesc =>
+    let timed =
+      match _input._decode_with()
+      | let _: EventTime[A] => true
+      else false
+      end
+    _ReplaySourceDesc(_input._stream_id(), timed)
 
   fun issue(): (String | None) =>
     if _input._stream_id().size() == 0 then
@@ -161,7 +168,10 @@ class val _ReplayStart[A: Any val] is _Path[A]
     clock: (_FrameTime | None) = None)
     : _Head
   =>
-    _Read[A](_input._decode_with(), dest)
+    match clock
+    | let stamp: _FrameTime => _TimedRead[A](_input._decode_with(), dest, stamp)
+    else _Read[A](_input._decode_with(), dest)
+    end
 
   fun val before(
     cut: _Cut,

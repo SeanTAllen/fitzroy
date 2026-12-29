@@ -146,9 +146,24 @@ class _ReplaySession
     | _SessionDisposed => false
     end
 
+  fun ref flush_windows(): Bool =>
+    match _state
+    | let ready: _SessionReady if ready.driver.completed() > 0 =>
+      match ready.driver.windows()
+      | let w: _FinalWindow if not w.finalized() =>
+        ready.driver.sweep(w, 0, true)
+        return true
+      end
+    end
+    false
+
   fun ref driver_start(payload: Array[U8] val): _Action =>
     match \exhaustive\ _state
-    | let ready: _SessionReady => ready.driver.start(payload)
+    | let ready: _SessionReady =>
+      match ready.driver.windows()
+      | let w: _FinalWindow if w.finalized() => "input / stream already ended"
+      else ready.driver.start(payload)
+      end
     | let _: _SessionRestoring
     | let _: _SessionCheckpointing
     | _SessionDisposed =>

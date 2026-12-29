@@ -2,7 +2,8 @@ use buffered = "buffered"
 
 interface val StateCodec[S: Any ref]
   """
-  Convert one key's mutable state to bytes and back for checkpoints.
+  Convert state to bytes and back for checkpoints. Each call to encode
+  or decode handles one key’s state or one occupied pane’s accumulator.
   Decoding must return fresh mutable state that behaves like the saved
   state in later calls. Do not rely on object identity or on earlier calls.
   Fitzroy does not call this codec in runs without checkpoints.

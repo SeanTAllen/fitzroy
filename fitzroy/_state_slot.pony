@@ -9,6 +9,7 @@ primitive _SlotDuplicateKey
 primitive _SlotKeyLimit
 primitive _SlotOrderError
 primitive _SlotEnd
+primitive _SlotSkip
 
 type _SlotSchemaError is (_SlotMissingCodec | _SlotEmptySchema)
 
@@ -26,7 +27,8 @@ interface ref _SlotEntries
   // third element before reading key or chunks; do not mutate the owning
   // stage while iterating.
   fun ref next()
-    : (String, Array[ByteSeq] val, (_SlotEntryError | _SlotEnd | None))
+    : (String, Array[ByteSeq] val,
+      (_SlotEntryError | _SlotEnd | _SlotSkip | None))
 
 interface ref _StateSlot
   fun position(): USize

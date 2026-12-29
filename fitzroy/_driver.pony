@@ -230,6 +230,16 @@ class _Driver
 
   fun _checkpoint_binding(): (_CheckpointBinding box | None) => _checkpoint
 
+  fun _valid_windows(): Bool =>
+    match _head
+    | let head: _WindowHead box =>
+      match head.control
+      | let w: _FinalWindow box => (_completed == 0) or w.restored()
+      else false
+      end
+    else true
+    end
+
   fun ref _seal_restore() => _sealed = true
 
   fun ref _load_slot(index: USize, key: String, data: _Bytes)

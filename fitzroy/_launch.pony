@@ -163,6 +163,7 @@ primitive _DeclareCheckpoint
       else
         return "header size must be 1 to " + _Limits.bytes().string()
       end
+    if input.windowed() then return "windows require one worker" end
     match \exhaustive\ stages[A](input)
     | let list: Array[_CheckpointStage] val => (source, desc, list)
     | let reason: String => reason

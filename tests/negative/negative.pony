@@ -32,7 +32,7 @@ actor Main
       let builder = f.Fitzroy.range_windows(10)
       builder.over[U32, String, _State](_MutatingOutput)
       let windows: f.RangeWindows[U32, String, _State] = builder.over(_Sum)
-      keyed.to_window[String, _State](windows, 1, None)
+      keyed.to_window[String, _State](windows, 1, _WrongStateEncode)
       keyed.to_window[String, _State](windows, 1).to_sink(output)
       builder.with_late_data_policy(U16(1))
       f.Fitzroy.count_windows(4).with_late_data_policy(f.LateDataPolicy.drop())

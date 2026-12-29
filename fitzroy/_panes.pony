@@ -112,3 +112,26 @@ class _Panes[A: Any val, B: Any val, S: Any ref]
       fork
     else fork.right
     end
+
+  // The checkpoint lists panes in increasing order. Only the right
+  // spine can change when we append a decoded accumulator.
+  fun ref restore(start: U64, state: S) =>
+    let leaf = _Pane[S](start, state)
+    match _root
+    | let root: _PaneTree[S] =>
+      let tail = root.last()
+      tail.next = leaf
+      let bit: U64 = 1 << (63 - (start xor tail.start).clz())
+      _root = _append(root, bit, leaf)
+    else
+      first = leaf
+      _root = leaf
+    end
+
+  fun ref _append(node: _PaneTree[S], bit: U64, leaf: _Pane[S]): _PaneTree[S] =>
+    match node
+    | let fork: _Fork[S] if bit < fork.mask =>
+      fork.replace_right(_append(fork.right, bit, leaf))
+      fork
+    else _Fork[S](bit, node, leaf)
+    end
