@@ -40,6 +40,7 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
   let _input: String
   let _expected: String
   let _result: _ExpectedExit
+  let _mode: (String | None)
   let _paired: Bool
   let _pause: U64
 
@@ -51,8 +52,10 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
     next: ((USize, String) | None) = None,
     program: String = "passthrough",
     pause: U64 = 0,
-    paired: Bool = false)
+    paired: Bool = false,
+    mode: (String | None) = None)
   =>
+    _mode = mode
     _paired = paired
     _case = case_name
     _program = program
@@ -76,7 +79,16 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
     let timers = time.Timers
     let probe =
       _Probe(
-        h, path, _input, _expected, _result, _next, timers, _pause, _paired)
+        h,
+        path,
+        _input,
+        _expected,
+        _result,
+        _next,
+        timers,
+        _pause,
+        _paired,
+        _mode)
     h.dispose_when_done(probe)
     h.dispose_when_done(timers)
     // Leave five seconds for the process monitor to reap the child.
@@ -120,6 +132,7 @@ actor \nodoc\ _Probe is
   let _path: files.FilePath
   let _receiver: _Receiver
   let _timers: time.Timers
+  let _mode: (String | None)
   let _paired: Bool
   var _peer: (proc.ProcessMonitor | None) = None
   var _announcement: String = ""
@@ -150,9 +163,11 @@ actor \nodoc\ _Probe is
     next: ((USize, String) | None),
     timers: time.Timers,
     pause: U64,
-    paired: Bool)
+    paired: Bool,
+    mode: (String | None))
   =>
     _h = h
+    _mode = mode
     _paired = paired
     _timers = timers
     _pause = pause
@@ -179,7 +194,12 @@ actor \nodoc\ _Probe is
       _peer = _launch_child(_ListenerCapture(this), args)
     else
       let args: Array[String] val =
-        [_path.path; port.string(); "--ponymaxthreads=2"]
+        match _mode
+        | let mode: String =>
+          [_path.path; port.string(); mode; "--ponymaxthreads=2"]
+        else
+          [_path.path; port.string(); "--ponymaxthreads=2"]
+        end
       _child = _launch_child(this, args)
     end
 

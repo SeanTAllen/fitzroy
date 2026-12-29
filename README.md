@@ -110,7 +110,7 @@ If you declare a structural interface for `KeyedPipeline.to`, include the third 
 
 ### Tumbling windows
 
-Use one window stage on a single plain TCP worker. [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions in five-second windows.
+Use one window stage on a single plain TCP worker. [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time or by count.
 
 ```pony
 let windows = f.Fitzroy.range_windows(5_000_000_000)
@@ -118,21 +118,38 @@ let windows = f.Fitzroy.range_windows(5_000_000_000)
 let alerts = transactions.key_by(User).to_window(windows, 26)
 ```
 
-Implement [Aggregation](fitzroy/aggregation.pony) to create and update an accumulator. Give `combine` and `output` read-only access to the accumulators. Fitzroy calls `output` with the key and the last nanosecond of the window. An empty window uses the identity accumulator. Return `None` to suppress a result. Fitzroy copies each new key and retains it for the run. Set a positive `max_keys`.
+Implement [Aggregation](fitzroy/aggregation.pony) to create and update an accumulator. Give `combine` and `output` read-only access to the accumulators. Fitzroy calls `output` with the key, a timestamp and the accumulator. Return `None` to suppress a result. Fitzroy copies each new key and retains it for the run. Set a positive `max_keys`.
 
-Supply a range in nanoseconds from 1 through `U64.max_value() / 4`. For compile-time checking, declare `is f.EventTime[A]` on the source handler and implement `fun event_time_ns(input: A): U64`. Fitzroy recognizes that method even without the declaration. If the handler lacks a matching method, Fitzroy uses the wall clock at decode. The source watermark is the largest timestamp seen so far. All values from one frame share its timestamp and watermark. Fitzroy stops the run if the watermark at the window stage exceeds `U64.max_value() - range`. This limit leaves room to add the range during a flush.
+For compile-time checking, declare `is f.EventTime[A]` on the source handler and implement `fun event_time_ns(input: A): U64`. Fitzroy recognizes that method even without the declaration. If the handler lacks a matching method, Fitzroy uses the wall clock at decode. The source watermark is the largest timestamp seen so far. All values from one frame share its timestamp and watermark.
+
+The worker drains results before it reports the input count. A timer or close adds no input frames. Each key that emits during a sweep gets a separate downstream `max_outputs` allowance. During normal input, results from the same frame share that allowance. TCP cannot distinguish every network failure from a normal close.
+
+#### Range windows
+
+Supply a range in nanoseconds from 1 through `U64.max_value() / 4`. Fitzroy calls `output` with the last nanosecond of the window. An empty window uses the identity accumulator. Fitzroy stops the run if the watermark at the window stage exceeds `U64.max_value() - range`. This limit leaves room to add the range during a flush.
 
 Each key starts at its first watermark minus a random offset of up to 80 percent of the range. The start cannot precede zero. Call `range_windows(...).aligned()` to remove the offset. Keys that first arrive at different watermarks can still start at different times.
 
 Fitzroy drops events before the current start. An event at the last nanosecond still contributes to the total. When the watermark passes that nanosecond, Fitzroy closes the window and starts the next one at the watermark. It skips the gap on a large jump. An event at the new start contributes to the new window.
 
-For each input, Fitzroy checks only its key. The worker schedules a sweep two ranges after startup and two ranges after each completed sweep. Timer resolution, pending computations and writes can delay a sweep. An ordinary sweep checks all keys against the last watermark that reached the window stage.
+For each input, Fitzroy checks only its key. The worker schedules a sweep two ranges after it starts reading input and two ranges after each completed sweep. Timer resolution, pending computations and writes can delay a sweep. An ordinary sweep checks all keys against the last watermark that reached the window stage.
 
 After four ranges without input to that stage, the next sweep flushes outstanding windows. The worker then skips scans until input resumes. Closing the input between frames also flushes windows. For each key, the worker adds one range to the greater of the first watermark for that key and its highest event timestamp. If this time passes the window end, the worker closes the window and uses this time as the next start. For example, with a range of 10 and events at 0 and 9, a flush closes the window at 9 and sets the next start to 19. The worker drops a returning event at 10.
 
-TCP cannot distinguish every network failure from a normal close.
+#### Count windows
 
-The worker drains results before it reports the input count. A timer or close adds no input frames. Each key that emits during a sweep gets a separate downstream `max_outputs` allowance. During normal input, results from the same frame share that allowance.
+Use `count_windows` to group up to a fixed number of updates per key. Supply a positive count. The same [Windows](fitzroy/windows.pony) parameter accepts either definition.
+
+```pony
+let groups = f.Fitzroy.count_windows(4).over[Transaction, String, Total](Sum)
+let alerts = transactions.key_by(User).to_window(groups, 26)
+```
+
+Fitzroy counts updates in arrival order, including multiple updates from one frame. A full group closes with the timestamp of its last update. The worker accepts out-of-order timestamps and the entire `U64` range. Count windows never call `combine`.
+
+The worker schedules a sweep five seconds after it starts reading input and five seconds after each completed sweep. Pending work can delay a sweep. Each sweep closes all partial groups, even while input continues. Closing the input between frames also closes partial groups. Each partial group uses the last source watermark that reached the window stage. The worker skips empty groups.
+
+The worker resets the group even when `output` returns `None`. Timestamps can repeat or decrease. Count updates in your accumulator if you need to distinguish full and partial groups.
 
 ### Two workers
 

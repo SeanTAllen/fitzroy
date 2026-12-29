@@ -28,6 +28,12 @@ too many arguments
       keyed.to_window[String, _State](windows, 1, None)
 argument not assignable to parameter
       keyed.to_window[String, _State](windows, 1).to_sink(output)
+couldn't find 'aligned' in 'CountWindowsBuilder'
+      f.Fitzroy.count_windows(4).aligned()
+argument not assignable to parameter
+      keyed.to_window(counts, 1).to_sink(output)
+argument not assignable to parameter
+      keyed.to_window[String, _State](strings, 1)
 argument not assignable to parameter
       pipeline.to[String](_InputMismatch, 1)
 argument not assignable to parameter

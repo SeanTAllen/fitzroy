@@ -17,6 +17,15 @@ primitive Fitzroy
   to_committed_sink and either build_committed_application for one worker
   or build_committed_pair for two.
   """
+  fun count_windows(count: USize): CountWindowsBuilder =>
+    """
+    Group up to count updates per key on one plain TCP worker. Supply
+    a positive count. The worker schedules a sweep five seconds after
+    it starts reading and five seconds after each sweep finishes.
+    Each sweep closes partial groups. Pending work can delay it.
+    """
+    CountWindowsBuilder._create(count)
+
   fun range_windows(range: U64): RangeWindowsBuilder =>
     """
     Build tumbling event-time windows on one plain TCP worker.

@@ -37,12 +37,12 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
       _Via[A, B, S](_path, _key, computation, max_keys, state_codec, _scope))
 
   fun to_window[B: Any val, S: Any ref](
-    windows: RangeWindows[A, B, S],
+    windows: Windows[A, B, S],
     max_keys: USize)
     : Pipeline[B, R]
   =>
     """
-    Aggregate each key in tumbling windows. Allow at most max_keys
+    Group each key by count or time. Allow at most max_keys
     distinct keys for the run. Use one window stage on a single plain
     TCP worker. A result can feed another computation or a sink.
     """

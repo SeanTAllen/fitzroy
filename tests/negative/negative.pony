@@ -34,6 +34,11 @@ actor Main
       let windows: f.RangeWindows[U32, String, _State] = builder.over(_Sum)
       keyed.to_window[String, _State](windows, 1, None)
       keyed.to_window[String, _State](windows, 1).to_sink(output)
+      let counts = f.Fitzroy.count_windows(4).over(_Sum)
+      f.Fitzroy.count_windows(4).aligned()
+      keyed.to_window(counts, 1).to_sink(output)
+      let strings = f.Fitzroy.count_windows(4).over(_StringSum)
+      keyed.to_window[String, _State](strings, 1)
       pipeline.to[String](_InputMismatch, 1)
       pipeline.to[U32](_Words, 1)
       pipeline.to[Array[U32]](_MutableResult, 1)
@@ -266,4 +271,13 @@ primitive \nodoc\ _MutatingOutput
     _Sum.combine(left, right)
   fun output(key: String, last: U64, acc: _State): String =>
     acc.total = 0
+    acc.total.string()
+
+primitive \nodoc\ _StringSum is f.Aggregation[String, String, _State]
+  fun name(): String => "String Sum"
+  fun initial_accumulator(): _State => _State
+  fun update(input: String, acc: _State) => acc.total = acc.total + 1
+  fun combine(left: _State box, right: _State box): _State =>
+    _Sum.combine(left, right)
+  fun output(key: String, last: U64, acc: _State box): String =>
     acc.total.string()

@@ -1,13 +1,13 @@
 class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
   let _path: _Path[A]
   let _key: KeyExtractor[A]
-  let _windows: RangeWindows[A, B, S]
+  let _windows: Windows[A, B, S]
   let _limit: USize
 
   new val create(
     path: _Path[A],
     key: KeyExtractor[A],
-    windows: RangeWindows[A, B, S],
+    windows: Windows[A, B, S],
     limit: USize)
   =>
     _path = path
@@ -33,10 +33,10 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
       _label() + "only one window stage is supported"
     elseif _limit == 0 then
       _label() + "max_keys must be positive"
-    elseif (_windows._range() == 0) or
-      (_windows._range() > (U64.max_value() / 4))
-    then
-      _label() + "invalid window range"
+    else
+      match _windows._issue()
+      | let reason: String => _label() + reason
+      end
     end
 
   fun describe(coverage: _Coverage): String =>
@@ -53,9 +53,7 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
     : _Head
   =>
     let stamp: _FrameTime = _FrameTime
-    let step =
-      _WindowStep[A, B, S](
-        _key, _windows, _limit, _label(), stamp, dest)
+    let step = _windows._step(_key, _limit, _label(), stamp, dest)
     _WindowHead(_path.bind(step where clock = stamp), step)
 
   fun val before(
