@@ -15,14 +15,15 @@ class \nodoc\ _TestRangeTable
 
   fun size(): USize => _latest.size()
 
-  fun ref drive(tagged: d.Tagged, key: String, id: U64) ? =>
+  fun ref drive(tagged: d.Tagged, key: String, id: U64): _SinkBuffers ? =>
     let prior = try _latest(key)? else U64(0) end
     if tagged.reading.number != (prior +? 1) then error end
-    _table(tagged, id) as _SinkBuffers
+    let out = _table(tagged, id) as _SinkBuffers
     _latest(key) = tagged.reading.number
     total = total +? 1
+    out
 
-  fun save(store: _RangeStore, pair: _RangePair): _Bytes ? =>
+  fun save(store: _RangeImages, pair: _RangePair): _Bytes ? =>
     let w: buffered.Writer = buffered.Writer
     w.write(pair.header(side))
     w.u32_be(size().u32())
@@ -46,8 +47,7 @@ class \nodoc\ _TestRangeTable
     store.image(pair.leaf(side), _Join(w.done()))?
 
   new load(
-    env: Env,
-    store: _RangeStore,
+    store: _RangeImages,
     m: _RangeManifest,
     side': U8)
     ?
@@ -75,7 +75,6 @@ class \nodoc\ _TestRangeTable
       i = i + 1
     end
     if (r.size() != 0) or (size() != n) then error end
-    env.out.print("load " + side.string() + " " + m.pair.pos.string())
 
   fun matches(other: _TestRangeTable box): Bool =>
     if size() != other.size() then return false end

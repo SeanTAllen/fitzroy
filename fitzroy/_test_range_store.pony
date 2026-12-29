@@ -95,30 +95,26 @@ class \nodoc\ val _RangeManifest
     end
     due(cuts)?
 
-class \nodoc\ _RangeStore
+class \nodoc\ _RangeImages
   let dir: files.Directory
   let fd: _OwnedFD
   let cuts: _LiveCuts
   let spec: _Bytes
-  let _kill: _KillLedger
+  var reads: USize = 0
 
   new create(
     dir': files.Directory,
     fd': _OwnedFD,
-    cuts': _LiveCuts,
-    mode: String)
+    cuts': _LiveCuts)
     ?
   =>
     dir = dir'
     fd = fd'
     cuts = cuts'
     spec = _DigestBytes.sha256(_TransferBatch.spec()?.description)?
-    _kill = _KillLedger(dir.path, mode)
 
-  fun sync() ? =>
-    if _StorageUtil.sync_directory(fd, dir.path.caps) isnt None then error end
-
-  fun read(name: String, limit: USize): _Bytes ? =>
+  fun ref read(name: String, limit: USize): _Bytes ? =>
+    reads = reads + 1
     (let f, let n) =
       _StorageUtil.open_regular_sized(dir, fd, name) as (_OwnedFD, USize)
     let input = _FileImageInput(f)
@@ -152,8 +148,33 @@ class \nodoc\ _RangeStore
     end
     sum
 
-  fun current(): _RangeManifest ? =>
+  fun ref current(): _RangeManifest ? =>
     _RangeManifest.parse(read("ranges.current", 182)?, spec, cuts)?
+
+class \nodoc\ _RangeStore
+  let dir: files.Directory
+  let fd: _OwnedFD
+  let cuts: _LiveCuts
+  let spec: _Bytes
+  let images: _RangeImages
+  let _kill: _KillLedger
+
+  new create(
+    dir': files.Directory,
+    fd': _OwnedFD,
+    cuts': _LiveCuts,
+    mode: String)
+    ?
+  =>
+    dir = dir'
+    fd = fd'
+    cuts = cuts'
+    images = _RangeImages(dir, fd, cuts)?
+    spec = images.spec
+    _kill = _KillLedger(dir.path, mode)
+
+  fun sync() ? =>
+    if _StorageUtil.sync_directory(fd, dir.path.caps) isnt None then error end
 
   fun ref publish(manifest: _RangeManifest, kind: String) ? =>
     let data = manifest.encode(cuts)?

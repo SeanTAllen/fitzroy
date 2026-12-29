@@ -63,11 +63,13 @@ class \nodoc\ _RangeRun
       _epoch = 0
       _save()?
     else
-      let m = store.current()?
+      let m = store.images.current()?
       if m.pair.pos != start then error end
       _epoch = m.epoch
-      _left = _TestRangeTable.load(env, store, m, 0)?
-      _right = _TestRangeTable.load(env, store, m, 1)?
+      _left = _TestRangeTable.load(store.images, m, 0)?
+      env.out.print("load 0 " + start.string())
+      _right = _TestRangeTable.load(store.images, m, 1)?
+      env.out.print("load 1 " + start.string())
       _check()?
       store.sync()?
       _report("restored")
@@ -93,13 +95,14 @@ class \nodoc\ _RangeRun
   fun ref _save() ? =>
     _check()?
     let pair = _RangePair(_pos, _CryptoClusterIdGen()?, _store.spec)
-    let a = _left.save(_store, pair)?
-    let b = _right.save(_store, pair)?
+    let a = _left.save(_store.images, pair)?
+    let b = _right.save(_store.images, pair)?
     let m = _RangeManifest(pair, _epoch, a, b)
     _store.publish(m, "data")?
     _report("data")
     if m.due(_store.cuts)? then
-      let installed = _TestRangeTable.load(_env, _store, m, 1)?
+      let installed = _TestRangeTable.load(_store.images, m, 1)?
+      _env.out.print("load 1 " + _pos.string())
       if not installed.matches(_right) then error end
       _right = installed
       _change(m)?

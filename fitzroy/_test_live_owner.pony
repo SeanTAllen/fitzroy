@@ -7,31 +7,12 @@ use proc = "process"
 primitive \nodoc\ _LiveCommand
   fun apply(env: Env) =>
     try
-      if (env.args.size() == 4) and (env.args(2)? == "peer") then
-        _LiveCompute(env, env.args(3)?)
-      else
-        let cuts =
-          _LiveCuts(
-            env.args(5)?.u64()?, env.args(6)?.u64()?, env.args(7)?.u64()?)?
-        _LiveOwner(env, cuts, env.args(3)?, env.args(4)?)
-      end
+      if env.args.size() != 8 then error end
+      let cuts =
+        _LiveCuts(
+          env.args(5)?.u64()?, env.args(6)?.u64()?, env.args(7)?.u64()?)?
+      _LiveOwner(env, cuts, env.args(3)?, env.args(4)?)
     else env.exitcode(2)
-    end
-
-  fun restore(store: _CheckpointStore): _Driver ? =>
-    let spec = _TransferBatch.spec()?
-    match store.restore(spec)
-    | _NoCheckpoint => spec.bind()
-    | let op: _StoreRestore =>
-      while true do
-        match op.step()
-        | _StepProgress => None
-        | let driver: _Driver iso => return consume driver
-        else error
-        end
-      end
-      error
-    else error
     end
 
 primitive \nodoc\ _LiveReading
@@ -54,15 +35,19 @@ actor \nodoc\ _LiveOwner
   var _listener: (_LiveListen | None) = None
   var _stream: (_LiveStream | None) = None
   var _peer: (proc.ProcessMonitor | None) = None
-  var _store: (_CheckpointStore | None) = None
-  var _driver: (_Driver | None) = None
-  var _owners: (_SplitOwners | None) = None
-  var _interval: (_Interval | None) = None
+  var _store: (_RangeStore | None) = None
+  var _lock: (_OwnedFD | None) = None
+  var _manifest: (_RangeManifest | None) = None
+  var _left: (_TestRangeTable | None) = None
+  var _right: (_TestRangeTable | None) = None
+  var _moving: (_RangeStats | None) = None
+  var _interval: (_LiveBatch | None) = None
   var _phase: _HandoverPhase = _LiveReading
+  var _session: _Bytes = []
   var _pos: U64 = 0
-  var _target: U64 = 0
   var _ending: Bool = false
   var _fresh: Bool = false
+  var _started_size: USize = 0
 
   new create(env: Env, cuts: _LiveCuts, mode: String, port: String) =>
     _env = env
@@ -70,27 +55,78 @@ actor \nodoc\ _LiveOwner
     _mode = mode
     _port = port
     try
-      let auth = files.FileAuth(env.root)
-      let path = files.FilePath(auth, env.args(0)?)
-      let args: Array[String] val =
-        [path.path; "--live-handover"; "peer"; mode; "--ponymaxthreads=1"]
-      _peer =
-        proc.StartProcess(
-          proc.StartProcessAuth(env.root),
-          bp.ApplyReleaseBackpressureAuth(env.root),
-          _LiveResponses(this),
-          path,
-          args,
-          []) as proc.ProcessMonitor
-      let dir = files.FilePath(auth, env.args(2)?)
-      let store = _StorageHelper._open_store(env, dir)?
+      _session = _CryptoClusterIdGen()?
+      let path = files.FilePath(files.FileAuth(env.root), env.args(2)?)
+      (let dir, let fd) =
+        _StorageUtil.open_directory(path) as (files.Directory, _OwnedFD)
+      let store =
+        try
+          _lock = _FileLocks.open_existing(dir, fd, "ranges.lock") as _OwnedFD
+          _RangeStore(dir, fd, cuts, mode)?
+        else
+          dir.dispose()
+          fd.dispose()
+          error
+        end
       _store = store
-      let driver = _LiveCommand.restore(store)?
-      _driver = driver
-      _pos = driver.completed()
-      if (_pos >= cuts.grow) or (driver._slot_size(0)? > 4096) then error end
-      _listener = _LiveListen(env, this, cuts, _pos)
+      let m = store.images.current()?
+      _manifest = m
+      _pos = m.pair.pos
+      store.sync()?
+      _left = _TestRangeTable.load(store.images, m, 0)?
+      if (_pos >= cuts.grow) and (_pos < cuts.shrink) then
+        _spawn(m)?
+      else
+        _install_local(m)?
+        _ready()?
+      end
     else _fail("open")
+    end
+
+  fun ref _spawn(m: _RangeManifest) ? =>
+    let auth = files.FileAuth(_env.root)
+    let path = files.FilePath(auth, _env.args(0)?)
+    let sum = _RangeHash(m.encode(_cuts)?)?
+    let args: Array[String] val =
+      [ path.path; "--range-peer"; _env.args(2)?; _mode
+        _ReceiverHex(_session); _ReceiverHex(sum)
+        _cuts.grow.string(); _cuts.every.string(); _cuts.shrink.string()
+        "--ponymaxthreads=1" ]
+    _phase = _LiveLoading
+    _peer =
+      proc.StartProcess(
+        proc.StartProcessAuth(_env.root),
+        bp.ApplyReleaseBackpressureAuth(_env.root),
+        _LiveResponses(this, _mode == "outside"),
+        path,
+        args,
+        []) as proc.ProcessMonitor
+
+  fun ref _install_local(m: _RangeManifest) ? =>
+    let store = _store as _RangeStore
+    let b = _TestRangeTable.load(store.images, m, 1)?
+    let stats = _RangePacket.of_table(b)
+    match _moving
+    | let prior: _RangeStats => prior.check(stats)?
+    end
+    _moving = stats
+    _right = b
+
+  fun ref _ready() ? =>
+    let store = _store as _RangeStore
+    let m = _manifest as _RangeManifest
+    let stats = _RangePacket.of_table(_left as _TestRangeTable)
+    stats.combined(_moving as _RangeStats, _pos)?
+    if m.due(_cuts)? then
+      let next = _RangeManifest(m.pair, m.epoch + 1, m.left, m.right)
+      store.publish(next, "layout")?
+      _manifest = next
+      _log("layout " + _pos.string() + " " + next.epoch.string())
+    end
+    _phase = _LiveReading
+    if _listener is None then
+      _listener = _LiveListen(_env, this, _cuts, _pos)
+    else _resume()?
     end
 
   be attach(stream: _LiveStream) =>
@@ -104,35 +140,37 @@ actor \nodoc\ _LiveOwner
   =>
     try
       if (_phase isnt _LiveReading) or (stream isnt _stream) or
-        (target != (_pos +? bodies.size().u64())) or
-        (target > _cuts.next(_pos))
+        (target != (_pos +? bodies.size().u64()))
       then
         error
       end
-      _target = target
       _ending = ending
       _fresh = bodies.size() > 0
       if not _fresh then
         if not ending then error end
-        _after()?
+        _resume()?
         return
       end
-      match _owners
-      | let owners: _SplitOwners =>
-        let interval = _Interval.live(owners, _pos, bodies)?
-        _interval = interval
+      let store = _store as _RangeStore
+      let a = _left as _TestRangeTable
+      let interval =
+        _LiveBatch(
+          _session,
+          store,
+          _pos,
+          target,
+          bodies,
+          _RangePacket.of_table(a),
+          _moving as _RangeStats,
+          _right is None)?
+      _interval = interval
+      if _right is None then
         _phase = _LiveStarting
         (_peer as proc.ProcessMonitor).write(interval.work)
+        if _mode == "dispatch" then _log("dispatch " + target.string()) end
       else
-        let driver = _driver as _Driver
-        let output = recover trn String end
-        for body in bodies.values() do
-          output.append(_StorageHelper._drive_one(driver, String.from_array(body))?)
-          if driver._slot_size(0)? > 4096 then error end
-        end
-        if driver.completed() != target then error end
-        let results: String val = consume output
-        _capture(results.array())
+        interval.compute(store.images, a, _right)?
+        _capture(interval.output()?)
       end
     else _fail("input")
     end
@@ -143,29 +181,36 @@ actor \nodoc\ _LiveOwner
       r.append(data)
       match _phase
       | _LiveLoading =>
-        let owners = _owners as _SplitOwners
-        if (r.u64_be()? != _pos) or (r.u32_be()?.usize() != owners.loaded) or
-          (r.size() != 0)
-        then
+        let m = _manifest as _RangeManifest
+        let proof = _Install.proof(_session, m, _cuts)?
+        if not _DigestBytes.equal(proof, r.block(proof.size())?) then
           error
         end
-        _log("loaded " + owners.loaded.string())
-        _resume()?
+        let stats = _RangePacket.read(r)?
+        if (r.u32_be()? != 2) or (r.size() != 0) then error end
+        match _moving
+        | let prior: _RangeStats => prior.check(stats)?
+        end
+        _moving = stats
+        _right = None
+        _log("loaded " + _pos.string())
+        _ready()?
       | _LiveStarting =>
-        let interval = _interval as _Interval
-        if (r.u64_be()? != _pos) or (r.u64_be()? != _target) or
-          (r.size() != 0)
-        then
-          error
-        end
+        let interval = _interval as _LiveBatch
+        interval.identity.check(r, 2)?
+        if r.size() != 0 then error end
+        _started_size = data.size() + 4
         _phase = _LiveComputing
-        interval.local_work()?
+        let store = _store as _RangeStore
+        interval.compute(store.images, _left as _TestRangeTable, None)?
       | _LiveComputing =>
-        let interval = _interval as _Interval
-        let output = interval.join(data)?
-        interval.report(_env, true)
-        _driver = interval.merged()
-        _capture(output)
+        let interval = _interval as _LiveBatch
+        interval.accept(r)?
+        _log(
+          "pipe " + interval.pair.pos.string() + " " +
+          interval.work.size().string() + " " + _started_size.string() +
+          " " + (data.size() + 4).string())
+        _capture(interval.output()?)
       else error
       end
     else _fail("response")
@@ -177,57 +222,68 @@ actor \nodoc\ _LiveOwner
   be confirm(capture: _LiveCapture) =>
     try
       if _phase isnt capture then error end
-      let store = _store as _CheckpointStore
-      let driver = _driver as _Driver
-      if driver.completed() != _target then error end
-      _StorageHelper._save_store(_env, store, driver, None)?
-      _pos = _target
-      _log("saved " + _pos.string())
-      if (_mode == "kill-published") and (_pos == 7) then
-        ifdef posix then @raise(I32(9)) end
-      end
+      let store = _store as _RangeStore
+      let batch' = _interval as _LiveBatch
+      let epoch = (_manifest as _RangeManifest).epoch
+      let m =
+        _RangeManifest(
+          batch'.pair, epoch, batch'.left_digest, batch'.right_digest)
+      store.publish(m, "data")?
+      _manifest = m
+      _moving = batch'.right
+      _pos = m.pair.pos
       _interval = None
-      _after()?
+      _log("saved " + _pos.string())
+      if _pos == _cuts.grow then
+        _spawn(m)?
+      elseif _pos == _cuts.shrink then
+        _install_local(m)?
+        _retire()?
+      else _resume()?
+      end
     else _fail("publish")
     end
 
-  fun ref _after() ? =>
-    if (_ending or (_pos == _cuts.shrink)) and (_peer isnt None) then
-      _phase = _LiveExiting
-      (_peer as proc.ProcessMonitor).done_writing()
-    elseif (_pos == _cuts.grow) and (_owners is None) then
-      let owners = _SplitOwners(_driver as _Driver, _pos, 0, true)?
-      _owners = owners
-      _phase = _LiveLoading
-      (_peer as proc.ProcessMonitor).write(owners.load)
-    else _resume()?
-    end
+  fun ref _retire() ? =>
+    _phase = _LiveExiting
+    (_peer as proc.ProcessMonitor).done_writing()
 
   be exited(clean: Bool) =>
     _peer = None
     try
       if (_phase isnt _LiveExiting) or (not clean) then error end
-      _owners = None
       _log("retired " + _pos.string())
-      if (_mode == "kill-shrink") and (_pos == _cuts.shrink) then
-        ifdef posix then @raise(I32(9)) end
-      end
-      _resume()?
+      _ready()?
     else _fail("peer")
     end
 
   fun ref _resume() ? =>
+    if _ending and (_peer isnt None) then
+      _retire()?
+      return
+    end
     _phase = if _ending then _LiveEnding else _LiveReading end
     (_stream as _LiveStream).saved(_pos, _fresh)
+
+  fun ref _dispose() =>
+    match _store
+    | let store: _RangeStore =>
+      _log("reads " + store.images.reads.string())
+      store.fd.dispose()
+      store.dir.dispose()
+    end
+    _store = None
+    match _lock
+    | let lock: _OwnedFD => lock.dispose()
+    end
+    _lock = None
 
   be failed(reason: String) => _fail(reason)
 
   be closed(clean: Bool) =>
     if clean and (_phase is _LiveEnding) then
       _phase = _LiveDone
-      match _store
-      | let store: _CheckpointStore => store.dispose()
-      end
+      _dispose()
       _log("complete " + _pos.string())
     else _fail("close")
     end
@@ -253,6 +309,4 @@ actor \nodoc\ _LiveOwner
     match _stream
     | let stream: _LiveStream => stream.abort()
     end
-    match _store
-    | let store: _CheckpointStore => store.dispose()
-    end
+    _dispose()

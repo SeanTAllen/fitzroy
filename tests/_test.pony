@@ -27,7 +27,8 @@ actor \nodoc\ Main is pt.TestList
         end
         return
       end
-      if (env.args(1)? == "--ranges") or
+      if (env.args(1)? == "--range-peer") or
+        (env.args(1)? == "--ranges") or
         (env.args(1)? == "--live-handover") or
         (env.args(1)? == "--handover")
       then
