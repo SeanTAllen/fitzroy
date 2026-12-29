@@ -53,7 +53,8 @@ class val CheckpointConfig
   output.current, output.pending). It also rejects files reserved for a
   pair of workers with committed output (pair.connector.init,
   pair.listener.init, pair.lock, pair.tmp, pair.epoch, pair.current,
-  pair.pending, pair.prepared).
+  pair.pending, pair.prepared). The archive root marker archive.id also
+  prevents startup. Keep workers out of the generations inside the archive.
   A single worker with a committed sink uses the prefix "output."
   for its files.
   Provision its directory with Fitzroy.init_committed_application.
@@ -91,8 +92,8 @@ primitive MakeCheckpointConfig
   Fitzroy.build_recoverable_application verifies that the directory exists, is
   not a symlink, and grants the required file capabilities.
   Fitzroy locks the directory and checks for the files that CheckpointConfig
-  lists as reserved for the receiver or committed output. If Fitzroy finds
-  any of these files, it stops before it acquires the worker's file lock.
+  lists as reserved for the receiver, committed output or the archive root.
+  If it finds any of these files, it stops before it locks the worker file.
   Otherwise it acquires that lock before it releases the directory lock.
 
   For a committed sink, use the directory and revision from initialization.

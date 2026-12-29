@@ -213,6 +213,36 @@ primitive Fitzroy
     """
     _VerifyCommand(env, name, app, checkpoint)
 
+  fun archive_checkpoint(
+    env: Env,
+    name: String,
+    app: Application[Replayable],
+    archive: files.FilePath,
+    revision: String,
+    incoming: String)
+  =>
+    """
+    Publish a staged copy of a single worker checkpoint with a raw sink.
+    The archive root must contain an empty archive.id. Give the incoming
+    directory a name of .incoming. and eight ASCII letters or digits.
+    Pass that name alone. Finish the transfer and sync and close current
+    before calling this command. Include only current and an empty lock.
+    Create fresh private files without external hard links. Keep published
+    generations unchanged. Exclude other writers during publication.
+
+    Use the worker's application, name, revision and stream ID. Grant
+    the file capabilities that CheckpointConfig lists. The lock files
+    must be writable. Follow the callback and process requirements of
+    verify_checkpoint. Verification can run callbacks before the digest
+    check. Keep redirected output outside the archive. Run this command
+    alone and drain stdout and stderr through EOF. Check the exit status.
+    Success prints saved or unchanged followed by the position, window
+    marker and digest. An unchanged image leaves the staging directory
+    in place. A failure can occur after rename. Check the archive before
+    retrying. Keep the complete input even after a worker acknowledges it.
+    """
+    _ArchiveCommand(env, name, app, archive, revision, incoming)
+
   fun to_committed_sink[A: Any val](
     pipeline: Pipeline[A, Replayable],
     codec: Codec[A],

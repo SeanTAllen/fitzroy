@@ -238,6 +238,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestCheckpointFailures)
     test(_TestStorageRoundtrip)
     test(_TestVerifyCheckpoint)
+    test(_TestArchive)
+    test(_TestArchiveOrder)
     test(_TestStorageFailures)
     test(_TestCheckpointConfig)
     test(_TestReplayWire)

@@ -113,6 +113,49 @@ class val _PairImages
 
 type _StoreStage is (_ProvisionStage | _WorkerImages | _PairImages)
 
+primitive _DirectoryScan
+  fun open(fd: _OwnedFD box, io: _LedgerIO): Pointer[None] ? =>
+    ifdef posix then
+      if io.fail("list") then error end
+      let flags =
+        @ponyint_o_rdonly() or @ponyint_o_directory() or @ponyint_o_cloexec()
+      var raw: I32 = -1
+      repeat
+        raw = @openat(fd.fd(), ".".cstring(), flags)
+      until (raw >= 0) or (not _StorageUtil.is_eintr()) end
+      if raw < 0 then error end
+      // Match the DIR layout that the runtime uses for readdir.
+      let handle =
+        ifdef osx and x86 and lp64 then @"fdopendir$INODE64"(raw)
+        else @fdopendir(raw)
+        end
+      if handle.is_null() then
+        @close(raw)
+        error
+      end
+      handle
+    else error
+    end
+
+  fun next(handle: Pointer[None], io: _LedgerIO): (String | None) ? =>
+    ifdef posix then
+      if io.fail("entry") then error end
+      @pony_os_clear_errno()
+      let p: Pointer[U8] iso = @ponyint_unix_readdir(handle)
+      if p.is_null() then
+        if @pony_os_errno() != 0 then error end
+        return None
+      end
+      recover val String.from_cstring(consume p) end
+    else error
+    end
+
+  fun close(handle: Pointer[None], io: _LedgerIO): Bool =>
+    ifdef posix then
+      (@closedir(handle) == 0) and (not io.fail("list-close"))
+    else false
+    end
+
 // A partial listing must never authorize initialization or reservation.
 class _StoreInventory
   let names: _StoreNames
@@ -126,27 +169,9 @@ class _StoreInventory
     : (_StoreStage | String)
   =>
     ifdef posix then
-      if io.fail("list") then return _error() end
-      let flags =
-        @ponyint_o_rdonly() or @ponyint_o_directory() or @ponyint_o_cloexec()
-      var raw: I32 = -1
-      repeat
-        raw = @openat(fd.fd(), ".".cstring(), flags)
-      until (raw >= 0) or (not _StorageUtil.is_eintr()) end
-      if raw < 0 then return _error() end
-      // Match the DIR layout that the runtime uses for readdir.
-      let handle =
-        ifdef osx and x86 and lp64 then @"fdopendir$INODE64"(raw)
-        else @fdopendir(raw)
-        end
-      if handle.is_null() then
-        @close(raw)
-        return _error()
-      end
+      let handle = try _DirectoryScan.open(fd, io)? else return _error() end
       let stage = _scan(dir, handle, io)
-      if (@closedir(handle) != 0) or io.fail("list-close") then
-        return _error()
-      end
+      if not _DirectoryScan.close(handle, io) then return _error() end
       stage
     else
       names.prefix() + "unsupported platform"
@@ -168,18 +193,14 @@ class _StoreInventory
           (names isnt _OutputNames)
       let worker = (names is _OutputNames) and (not _provision)
       repeat
-        let failed = io.fail("entry")
-        @pony_os_clear_errno()
-        let p: Pointer[U8] iso =
-          if failed then recover iso Pointer[U8] end
-          else @ponyint_unix_readdir(handle)
+        let name =
+          try
+            match _DirectoryScan.next(handle, io)?
+            | let entry: String => entry
+            else break
+            end
+          else return _error()
           end
-        if p.is_null() then
-          let err = if failed then I32(1) else @pony_os_errno() end
-          if err != 0 then return _error() end
-          break
-        end
-        let name = recover val String.from_cstring(consume p) end
         match name
         | names.marker() if not marker => marker = true
         | names.lock() if not lock => lock = true
@@ -269,7 +290,8 @@ class _StoreDirectory[N: _StoreNames]
       | let err: String => return err
       end
       match _foreign(
-        ["lock"; "current"; "pending"; "epoch"; "epoch.pending"; "prepared"])
+        [ "lock"; "current"; "pending"; "epoch"; "epoch.pending"; "prepared"
+          "archive.id" ])
       | let err: String => return err
       end
     end

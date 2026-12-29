@@ -18,7 +18,8 @@ class \nodoc\ iso _TestPairStoreIsolation is pt.UnitTest
     _CoordApp.write_raw(extra, "keep")?
     for entry in
       [ "pair.connector.init"; "pair.listener.init"; "pair.lock"; "pair.tmp"
-        "pair.epoch"; "pair.current"; "pair.pending"; "pair.prepared" ].values()
+        "pair.epoch"; "pair.current"; "pair.pending"; "pair.prepared"
+        "archive.id" ].values()
     do
       let raw = _SubDir(h, root, entry)?
       let path = f.file(raw, entry)?
@@ -65,7 +66,8 @@ class \nodoc\ iso _TestPairStoreIsolation is pt.UnitTest
         "output.lock"; "output.init"; "output.epoch"; "output.tmp"
         "output.current"; "output.pending"; "receiver"; "receiver.lock"
         "receiver.init"; "receiver.tmp"; "extra"; "pair.current"
-        "pair.pending"; "pair.prepared" ].values()
+        "pair.pending"; "pair.prepared"
+        "archive.id" ].values()
     do
       let path = f.file(dir, foreign)?
       _CoordApp.write_raw(path, "keep")?

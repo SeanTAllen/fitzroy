@@ -44,7 +44,21 @@ class val _VerifyMode
     checkpoint = checkpoint'
     stream_id = stream_id'
 
-type _RunMode is (_PlainMode | _RecoverableMode | _VerifyMode)
+class val _ArchiveMode
+  let root: files.FilePath
+  let incoming: String
+  let stream_id: String
+
+  new val create(
+    root': files.FilePath,
+    incoming': String,
+    stream_id': String)
+  =>
+    root = root'
+    incoming = incoming'
+    stream_id = stream_id'
+
+type _RunMode is (_PlainMode | _RecoverableMode | _VerifyMode | _ArchiveMode)
 
 actor Main
   new create(env: Env) =>
@@ -67,6 +81,14 @@ actor Main
         _replay(mode.stream_id, mode.port),
         mode.checkpoint,
         mode.peer)
+    | let mode: _ArchiveMode =>
+      f.Fitzroy.archive_checkpoint(
+        env,
+        "Word Count",
+        _replay(mode.stream_id, 1),
+        mode.root,
+        _revision(),
+        mode.incoming)
     | let mode: _VerifyMode =>
       // Verification builds the same pipeline but never uses the sink port.
       f.Fitzroy.verify_checkpoint(
@@ -76,7 +98,8 @@ actor Main
         "usage: word_count SINK_PORT " +
           "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
           "EVERY_FRAMES STREAM_ID [listen|connect PORT]]\n" +
-          "       word_count verify DIR STREAM_ID")
+          "       word_count verify DIR STREAM_ID\n" +
+          "       word_count archive ARCHIVE LEAF STREAM_ID")
       env.exitcode(1)
     end
 
@@ -101,6 +124,21 @@ actor Main
   fun _parse(env: Env): (_RunMode | None) =>
     try
       let arg = env.args(1)?
+      if arg == "archive" then
+        if env.args.size() != 5 then error end
+        let path = env.args(2)?
+        let leaf = env.args(3)?
+        let stream = env.args(4)?
+        if (path.size() == 0) or (leaf.size() == 0) or (stream.size() == 0)
+        then
+          error
+        end
+        for part in path.split("/").values() do
+          if part == ".." then error end
+        end
+        let root = files.FilePath(files.FileAuth(env.root), path)
+        return _ArchiveMode(root, leaf, stream)
+      end
       if arg == "verify" then
         if env.args.size() != 4 then error end
         let stream = env.args(3)?

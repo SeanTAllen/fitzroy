@@ -134,7 +134,70 @@ Check that the verification line matches the saved copy. Run the sender again wi
 
 Keep the complete input file with its original frame numbers. The sender treats a file that ends at the saved position as complete. Neither the sender nor the verifier can detect a missing tail in that file. If the next frame exists but the sender cannot supply it, the sender must reply with `UNAVAILABLE`.
 
-This exercise uses local storage. For a backup, stop the writer before copying and keep it stopped during the copy. Keep the previous backup until the storage system confirms the new copy is durable. Retain input for the oldest copy you might need even if the running worker acknowledges later frames. Prevent the old worker from restarting before you start the replacement.
+This exercise uses local storage. For this manual copy, stop the writer and keep it stopped during the copy. Keep the previous backup until the storage system confirms the new copy is durable. Retain input for the oldest copy you might need even if the running worker acknowledges later frames. Prevent the old worker from restarting before you start the replacement.
+
+## Archive a checkpoint from a running worker
+
+Use this procedure on a separate backup host. It copies the latest visible checkpoint from a single worker with a raw TCP sink. The worker can continue to process input. You can miss intermediate checkpoints. You can also copy an image before the worker acknowledges it. Each poll transfers the entire image, even if the image has not changed.
+
+Use a trusted Linux host with Bash, GNU coreutils, flock and the same Word Count executable as the worker. Test the executable on both hosts. By default, `ponyc` can use instructions specific to the build host. For two x86-64 hosts with different CPUs, build with `--cpu=x86-64`. The backup host needs read access to the worker directory over SSH. Give only the backup operator write access to the archive. Use a local filesystem with atomic rename, directory sync and file locks. Keep the archive and the complete input on storage that survives loss of the worker. A worker acknowledgment gives no information about the backup.
+
+### Prepare the archive
+
+Use a new private directory for each application, stream and source history. This example uses stream ID `demo-stream`. Create the directory under an existing durable parent. Stop if any command fails.
+
+```sh
+umask 077
+archive=/srv/word-backup
+mkdir "$archive" &&
+  touch "$archive/archive.id" &&
+  sync "$archive/archive.id" "$archive" /srv
+```
+
+The empty `archive.id` prevents a worker or receiver from using the archive root. Each generation inside the archive has the layout of a worker directory. Never start a worker in a generation. It would replace the saved image. Use fresh private files for staging and recovery. Never use hard links to other files. Keep each published generation unchanged.
+
+### Take one copy
+
+Adapt the fixed host name and paths for your installation. Before scheduling transfers, check that the source directory belongs to one raw worker. It must contain only `lock`, `current` and an optional `pending`. Keep it dedicated to that worker. Confirm the SSH host identity before scheduling the command. Configure a timer on the backup host to run this Bash script. Set a deadline for the entire job, including `dd` and the archive command. Configure the service manager to terminate the entire service control group on timeout. Include nested process groups such as the one that `timeout` creates for SSH. Have the manager wait for all local processes to exit and reap them before retrying. Allow time for the largest image. Keep the instance lock and logs outside the archive.
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+archive=/srv/word-backup
+exec 9>/srv/word-backup.lock
+flock -n 9
+stage=$(mktemp -d "$archive/.incoming.XXXXXXXX")
+timeout 300 ssh -T -o BatchMode=yes worker-a '
+  cd /srv/word-worker &&
+  test -f lock && test ! -L lock &&
+  test -f current && test ! -L current &&
+  timeout 240 flock -n /srv/word-reader.lock cat current
+' 9>&- | dd of="$stage/current" bs=65536 conv=fsync status=none
+touch "$stage/lock"
+/opt/word_count archive "$archive" "${stage##*/}" demo-stream
+if test -d "$stage"; then
+  unlink "$stage/current"
+  unlink "$stage/lock"
+  rmdir "$stage"
+fi
+```
+
+The reader opens `current` once. A later rename leaves that file open until the reader exits. Provide space on the worker for three images at once. The reader can hold an old image while the worker has both `current` and `pending`. The remote lock serializes readers even if a local timeout disconnects SSH. Give the reader access to a dedicated lock outside the worker directory.
+
+The script checks the status of both transfer commands before publication. The publisher locks the archive, verifies the latest generation and the incoming image with the application codecs, and syncs the files and directories. It publishes by rename. With a successful exit, `saved POSITION MARKER DIGEST` identifies a new generation. The line `unchanged POSITION MARKER DIGEST` confirms the same image again. Track the time of the last successful check separately from the time of the last change. Neither tells you how far the backup trails the worker.
+
+The publisher keeps all generations. Each run scans the archive in batches of 64 names and stores one position in memory for each generation without a final marker. Monitor free space and memory. A failed command can leave a directory with the prefix `.incoming.`. Ignore those directories during recovery. Stop the timer and wait for the last run to finish before you clean up failed transfers. A failure after rename can leave a visible generation even if the directory sync failed.
+
+### Restore a generation
+
+Stop the timer. Close the transfer connection and wait for every transfer and publication process on the backup host to exit. The remote reader has no access to the archive. Stop the original worker and prevent it from restarting. If you cannot reach it, isolate it from all inputs and sinks before continuing. Use a generation from a successful run. Its name is `checkpoint-POSITION-n-DIGEST` for `no-marker` or `checkpoint-POSITION-f-DIGEST` for `finalized`. Compare positions as numbers. At the same position the final flush comes last. Word Count always uses `n`.
+
+If storage reports an error, protect the last confirmed copy and investigate the failure. Replace failed storage. Only reconfirm a publication on healthy storage. If you lost the publication result, copy the visible latest generation to a fresh staging directory with the same transfer checks. Run the archive command on that stage. Require a successful `unchanged` result with the same identity. If you cannot confirm it, use a previous confirmed generation.
+
+Verify the selected generation. Copy its two files into a fresh private working directory on the replacement host. Sync the files, the directory and its parent. Run `word_count verify` on the working copy. Check both verification lines against the selected position, marker and digest before starting the worker. Start the raw TCP receiver. Start the replacement worker with the working directory and the original stream ID. Run `replay_sender` with the new port, the same stream ID, the original framing mode and the complete unchanged input from frame one. If the original sender used `u32-be`, use it again. The replacement requests frames after the saved position. Raw TCP output can be lost or repeated. Before the first successful backup, recovery requires all input from frame one.
+
+Keep the old archive while you start a new archive for the replacement. Take a copy immediately. If the replacement receives no new input, it may never write another checkpoint.
 
 ## Recover with two workers
 

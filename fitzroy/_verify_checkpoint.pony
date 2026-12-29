@@ -10,9 +10,9 @@ class val _VerifiedCheckpoint
     finalized = finalized'
     digest = digest'
 
-  fun line(): String =>
+  fun line(action: String = "checkpoint"): String =>
     let marker = if finalized then "finalized" else "no-marker" end
-    "checkpoint " + position.string() + " " + marker + " " +
+    action + " " + position.string() + " " + marker + " " +
       _ReceiverHex(digest) + "\n"
 
 primitive _OpenVerification
@@ -127,17 +127,19 @@ actor _VerifyCommand
         _step()
         return
       | let problem: String => _PairCommand.report(_env, _label, problem)
-      | let saved: _VerifiedCheckpoint => _report(saved)
+      | let saved: _VerifiedCheckpoint =>
+        _CheckpointReport(_env, _label, saved.line())
       end
       _work = None
     end
 
-  fun _report(saved: _VerifiedCheckpoint) =>
+primitive _CheckpointReport
+  fun apply(env: Env, label: String, line: String) =>
     let out: _ReceiverStdout =
-      try _CommandStdout(_env.root, "worker")?
+      try _CommandStdout(env.root, "worker")?
       else
-        _PairCommand.report(_env, _label, "worker / stdout / open failed")
+        _PairCommand.report(env, label, "worker / stdout / open failed")
         return
       end
-    let result = out.write([saved.line()])
-    _PairCommand.report(_env, _label, out.finish(result))
+    let result = out.write([line])
+    _PairCommand.report(env, label, out.finish(result))
