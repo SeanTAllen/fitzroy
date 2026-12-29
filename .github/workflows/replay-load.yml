@@ -16,18 +16,23 @@ jobs:
       IMAGE: ghcr.io/ponylang/shared-docker-ci-standard-builder:nightly
     steps:
       - uses: actions/checkout@v6
-      - name: Run 1024 checkpoint intervals and two restarts
+      - name: Run 1024 intervals and two restarts for raw and committed output
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src \
             -e FITZROY_LOAD_INTERVALS=1024 "$IMAGE" sh -ec '
               set -o pipefail
               apk add --no-cache openssl-dev
               corral fetch
-              make config=release build/release/tests build/release/word_count
-              time build/release/tests --ponymaxthreads=2 --sequential \
-                --only=integration/coord/load | tee /tmp/replay
-              # PonyTest exits successfully when a filter matches no tests.
+              make config=release build/release/tests build/release/word_count \
+                build/release/committed_word_count build/release/receiver \
+                build/release/replay_sender
               esc=$(printf "\033")
-              sed "s/${esc}\\[[0-9;]*m//g" /tmp/replay | \
-                grep -Fx -- "---- Passed: integration/coord/load"
+              for name in integration/coord/load integration/committed-launch/load; do
+                echo "Running $name"
+                time build/release/tests --ponymaxthreads=2 --sequential \
+                  --only="$name" | tee /tmp/replay
+                # PonyTest exits successfully when a filter matches no tests.
+                sed "s/${esc}\\[[0-9;]*m//g" /tmp/replay | \
+                  grep -Fx -- "---- Passed: $name"
+              done
             '

@@ -594,7 +594,7 @@ On its first run, the committed load test sends two frames per interval to two w
 
 By default, both tests use two full intervals on the first run. Set `FITZROY_LOAD_INTERVALS` to a value from 1 to 1024 in decimal digits without leading zeros. Runs with more than two intervals have a ten-minute deadline.
 
-The [Replay load workflow](.github/workflows/replay-load.yml) runs the raw TCP test with 1024 full intervals in release mode each Monday. You can also start it manually. To run both tests locally, use these commands.
+The [Replay load workflow](.github/workflows/replay-load.yml) runs both tests with 1024 full intervals each in release mode on Mondays. You can also start it manually. To run both tests locally, use these commands.
 
 ```sh
 make config=release build
