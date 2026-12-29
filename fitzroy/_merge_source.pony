@@ -2,7 +2,7 @@ use net = "net"
 
 actor _MergeSource is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
-  let _run: _MergeRun
+  let _run: _MergeOwner
   let _side: _InputSide
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _frames: _Frames
@@ -11,7 +11,7 @@ actor _MergeSource is
   var _stopped: Bool = false
 
   new create(
-    run: _MergeRun,
+    run: _MergeOwner,
     side: _InputSide,
     auth: net.TCPServerAuth,
     fd: U32,

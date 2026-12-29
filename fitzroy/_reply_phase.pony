@@ -39,33 +39,41 @@ class _Counts
       true
     end
 
+primitive _StartRight
 primitive _OpenSink
 primitive _ScheduleCredit
 primitive _ScheduleDrained
+primitive _ReplaceJoining
 primitive _ReplaceBusy
 primitive _WaitConfirm
 
 type _ReplyAction is
   ( _Mismatch | _OpenSink | _Started | _End | _WaitConfirm
     | _ClosePeer | _ScheduleCredit | _ScheduleDrained | _ReplaceBusy
-    | _Credit | _Drained | _Busy | _Ready | None )
+    | _Credit | _Drained | _Busy | _Ready | _Joining | _ReplaceJoining
+    | _BothBound | None )
 
 class _Replies
   var phase: _ReplyPhase = _WaitMatch
   embed exchange: _Exchange = _Exchange
   embed counts: _Counts
   var count: U64 = 0
+  let merged: Bool
 
-  new create(strict: Bool) => counts = _Counts(strict)
+  new create(strict: Bool, merged': Bool = false) =>
+    merged = merged'
+    counts = _Counts(strict)
 
   fun confirmed(): Bool => phase.confirmed()
   fun readable(): Bool => phase.readable() and (not exchange.answered())
-  fun defer_drain(): Bool => phase.defer_drain() and exchange.answered()
+
+  fun defer_drain(): Bool =>
+    (not merged) and phase.defer_drain() and exchange.answered()
 
   fun ref received(message: _Message): (_ReplyAction | _Data) ? =>
     phase.received(this, message)?
 
-  fun ref accepted() => phase.accepted(this)
+  fun ref accepted(): (_StartRight | None) => phase.accepted(this)
   fun ref sent(): _ReplyAction => phase.sent(this)
   fun ref connected(): _ReplyAction ? => phase.connected(this)?
   fun ref tick(idle: Bool): _ReplyAction ? => phase.tick(idle)?
@@ -73,7 +81,8 @@ class _Replies
   fun ref completed(seq: U64, frame: U64, link: _WriteStatus): _ReplyAction ? =>
     phase.completed(this, seq, frame, link)?
 
-  fun ref drained(idle: Bool): _ReplyAction ? => phase.drained(this, idle)?
+  fun ref drained(idle: Bool, refused: Bool = false): _ReplyAction ? =>
+    phase.drained(this, idle, refused)?
 
 interface box _WriteStatus
   fun idle(): Bool
@@ -93,9 +102,11 @@ trait val _NoTransfer
 trait val _ExpectRequest is _NoTransfer
   fun confirmed(): Bool => false
   fun readable(): Bool => true
-  fun accepted(r: _Replies) => None
+  fun accepted(r: _Replies): (_StartRight | None) => None
   fun connected(r: _Replies): _ReplyAction ? => error
-  fun drained(r: _Replies, idle: Bool): _ReplyAction ? => error
+
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction ? =>
+    error
 
 trait val _NoRequest is (_NoTransfer & _NoDefer)
   fun readable(): Bool => false
@@ -103,11 +114,13 @@ trait val _NoRequest is (_NoTransfer & _NoDefer)
 
 trait val _SendingReply is _NoRequest
   fun connected(r: _Replies): _ReplyAction ? => error
-  fun drained(r: _Replies, idle: Bool): _ReplyAction ? => error
+
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction ? =>
+    error
 
 trait val _PendingReply is _SendingReply
   fun confirmed(): Bool => false
-  fun accepted(r: _Replies) => None
+  fun accepted(r: _Replies): (_StartRight | None) => None
 
 trait val _OfferingReply is _SendingReply
   fun confirmed(): Bool => false
@@ -118,7 +131,7 @@ interface val _ReplyPhase
   fun readable(): Bool
   fun defer_drain(): Bool
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ?
-  fun accepted(r: _Replies)
+  fun accepted(r: _Replies): (_StartRight | None)
   fun sent(r: _Replies): _ReplyAction
   fun connected(r: _Replies): _ReplyAction ?
   fun tick(idle: Bool): _ReplyAction ?
@@ -126,7 +139,7 @@ interface val _ReplyPhase
   fun completed(r: _Replies, seq: U64, frame: U64, link: _WriteStatus)
     : _ReplyAction ?
 
-  fun drained(r: _Replies, idle: Bool): _ReplyAction ?
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction ?
 
 primitive _WaitMatch is (_ExpectRequest & _NoDefer)
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ? =>
@@ -150,9 +163,11 @@ primitive _OpeningSink is _NoRequest
     r.phase = _WaitStart
     _Ready
 
-  fun accepted(r: _Replies) => None
+  fun accepted(r: _Replies): (_StartRight | None) => None
   fun sent(r: _Replies): _ReplyAction => None
-  fun drained(r: _Replies, idle: Bool): _ReplyAction ? => error
+
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction ? =>
+    error
 
 primitive _WaitStart is _ExpectRequest
   fun defer_drain(): Bool => true
@@ -165,8 +180,25 @@ primitive _WaitStart is _ExpectRequest
     if r.exchange.sent() then _start(r) end
 
   fun _start(r: _Replies): _Started =>
-    r.phase = _Serving
+    r.phase = if r.merged then _BindingRight else _Serving end
     _Started
+
+primitive _BindingRight is _NoRequest
+  fun confirmed(): Bool => false
+  fun accepted(r: _Replies): (_StartRight | None) => None
+  fun sent(r: _Replies): _ReplyAction => None
+
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction ? =>
+    error
+
+  fun connected(r: _Replies): _ReplyAction =>
+    r.phase = _OfferBound
+    _BothBound
+
+primitive _OfferBound is _OfferingReply
+  fun accepted(r: _Replies): (_StartRight | None) =>
+    r.phase = _Serving
+    _StartRight
 
 primitive _Serving is (_ExpectRequest & _NoDefer)
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ? =>
@@ -177,7 +209,7 @@ primitive _Serving is (_ExpectRequest & _NoDefer)
       _Data
     | (_End, let seq: U64, let count: U64) =>
       if not r.counts.valid(seq, count) then error end
-      r.phase = _FlushSink
+      r.phase = if r.merged then _JoiningInputs else _FlushSink end
       r.count = count
       _End
     else error
@@ -210,10 +242,12 @@ primitive _Processing is _NoDefer
 
   fun readable(): Bool => false
   fun received(r: _Replies, message: _Message): _ReplyAction ? => error
-  fun accepted(r: _Replies) => None
+  fun accepted(r: _Replies): (_StartRight | None) => None
   fun sent(r: _Replies): _ReplyAction => None
   fun connected(r: _Replies): _ReplyAction ? => error
-  fun drained(r: _Replies, idle: Bool): _ReplyAction ? => error
+
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction ? =>
+    error
 
 primitive _PendingCredit is _PendingReply
   fun sent(r: _Replies): _ReplyAction =>
@@ -221,12 +255,29 @@ primitive _PendingCredit is _PendingReply
     _ScheduleCredit
 
 primitive _OfferCredit is _OfferingReply
-  fun accepted(r: _Replies) => r.phase = _Serving
+  fun accepted(r: _Replies): (_StartRight | None) =>
+    r.phase = _Serving
+    None
+
+primitive _JoiningInputs is _NoRequest
+  fun confirmed(): Bool => false
+  fun tick(idle: Bool): _ReplyAction => if idle then _Joining end
+
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction =>
+    if refused then
+      r.phase = _OfferDrained
+      _ReplaceJoining
+    else _FlushSink.drained(r, idle, false)
+    end
+
+  fun accepted(r: _Replies): (_StartRight | None) => None
+  fun sent(r: _Replies): _ReplyAction => None
+  fun connected(r: _Replies): _ReplyAction ? => error
 
 primitive _FlushSink is _NoRequest
   fun confirmed(): Bool => false
 
-  fun drained(r: _Replies, idle: Bool): _ReplyAction =>
+  fun drained(r: _Replies, idle: Bool, refused: Bool): _ReplyAction =>
     if idle then
       r.phase = _OfferDrained
       _Drained
@@ -235,7 +286,7 @@ primitive _FlushSink is _NoRequest
       None
     end
 
-  fun accepted(r: _Replies) => None
+  fun accepted(r: _Replies): (_StartRight | None) => None
   fun sent(r: _Replies): _ReplyAction => None
   fun connected(r: _Replies): _ReplyAction ? => error
 
@@ -245,7 +296,9 @@ primitive _PendingDrained is _PendingReply
     _ScheduleDrained
 
 primitive _OfferDrained is _OfferingReply
-  fun accepted(r: _Replies) => r.phase = _ConfirmWait
+  fun accepted(r: _Replies): (_StartRight | None) =>
+    r.phase = _ConfirmWait
+    None
 
 primitive _ConfirmWait is (_ExpectRequest & _NoDefer)
   fun received(r: _Replies, message: _Message): (_ReplyAction | _Data) ? =>
@@ -265,5 +318,5 @@ primitive _ConfirmWait is (_ExpectRequest & _NoDefer)
 
 primitive _GotConfirm is _SendingReply
   fun confirmed(): Bool => true
-  fun accepted(r: _Replies) => None
+  fun accepted(r: _Replies): (_StartRight | None) => None
   fun sent(r: _Replies): _ReplyAction => None

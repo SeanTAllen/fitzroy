@@ -4,7 +4,7 @@ Fitzroy is a stream processing library in Pony. It reads framed TCP records and 
 
 ## Status
 
-Fitzroy is in development. Run a plain or replayable pipeline in one process or split it across two processes on the same host. A replayable pipeline saves durable checkpoints and uses one input and one output connection. A plain run can use [multiple TCP sinks](#multiple-tcp-sinks). On one worker, a plain run can also [merge two keyed inputs](#merge-two-keyed-inputs).
+Fitzroy is in development. Run a plain or replayable pipeline in one process or split it across two processes on the same host. A replayable pipeline saves durable checkpoints and uses one input and one output connection. A plain run can use [multiple TCP sinks](#multiple-tcp-sinks). A plain run can also [merge two keyed inputs](#merge-two-keyed-inputs).
 
 With one or two replay workers, use [committed output](#committed-output) to save results in a Fitzroy [receiver](examples/receiver/) ledger. Plain pipelines use raw TCP sinks. A raw TCP sink cannot confirm durable receipt.
 
@@ -83,7 +83,7 @@ let app = totals.to_sink(output)
 
 `key_by` takes a [KeyExtractor](fitzroy/key_extractor.pony) and returns a [KeyedPipeline](fitzroy/keyed_pipeline.pony). Use `to_window` for [keyed windows](#keyed-windows). For a running total, call `to` with a [StateComputation](fitzroy/state_computation.pony). Each successful call to the computation returns one value. An array or `None` also counts as one value.
 
-Use `local_key_by` with a plain TCP source to keep a keyed computation on the worker that receives its input. It returns the same `KeyedPipeline` as `key_by`. With two workers, Fitzroy keeps the stages through the local computation and subsequent filters on the source worker. The next `key_by` sends the selected key and value to the sink worker. If you attach one sink directly, only the encoded output crosses the connection. With multiple sinks, the final typed result crosses the connection. After a global `key_by` or `collect`, all subsequent stages stay on the sink worker.
+Use `local_key_by` with a plain TCP source to keep a keyed computation on the worker that receives its input. It returns the same `KeyedPipeline` as `key_by`. With one source and two workers, Fitzroy keeps the stages through the local computation and subsequent filters on the source worker. The next `key_by` sends the selected key and value to the sink worker. If you attach one sink directly, only the encoded output crosses the connection. With multiple sinks, the final typed result crosses the connection. After a global `key_by` or `collect`, all subsequent stages stay on the sink worker.
 
 Use `collect()` to group all inputs under one key. Use `local_collect()` to group inputs under one key per worker. Both return a `KeyedPipeline`. Pass 1 for `max_keys`. Each stage owns its state. For windows, `Aggregation.output` receives the same key for every window. Treat that key as an internal identifier.
 
@@ -96,7 +96,7 @@ let totals = pairs.collect().to(_Count, 1)
 
 When the pipeline splits at `collect()`, the receiver derives the constant key locally. Peers and checkpoints distinguish these selectors from ordinary key extractors even if an extractor returns the same key.
 
-If a local stage expands one frame into several values, each retained value needs a separate transfer. The source worker waits for each transfer to finish before it sends the next value.
+With one source and two workers, a stage on the source worker can expand one frame into several values. Each retained value needs a separate transfer. The source worker waits for each transfer to finish before it sends the next value.
 
 In its default mode, the example sends one update for every two transactions from the same user. In both modes, only one worker receives source frames because the example has one input connection. Replayable pipelines reject `local_key_by` and `local_collect` at startup.
 
@@ -149,15 +149,29 @@ let app = left.merge[Quote](right)
 f.Fitzroy.build_merged_application(env, "Market Spread", app)
 ```
 
-To share a single state across both inputs, select `collect()` on both sides before `merge`. You can also select `local_collect()` on both sides. Fitzroy rejects a mix of these selectors or a collect selector paired with a user key extractor.
+To share a single state across both inputs, select `collect()` on both sides before `merge`. On one worker you can also select `local_collect()` on both sides. Fitzroy rejects a mix of these selectors or a collect selector paired with a user key extractor.
 
 Call `merge[B]` with another keyed pipeline. Each branch can have its own computations and key extractor, even if both carry the same type. The shared computation accepts the union of the input types. Use distinct types to distinguish values from the two sources. Equal keys share one state and both inputs count toward the same `max_keys` limit. The worker copies each new key and limits keys to 1 MiB throughout a merged run.
 
-After the shared computation you can add stateless stages and one or more TCP sinks. Stage numbers start at 1 on each branch and start again at 1 for the shared computation. Diagnostics mark shared stages with `shared /`. Each source frame has its own allowance at each stateless stage. Use two plain TCP inputs on one worker. A window on either branch prevents startup.
+After the shared computation you can add stateless stages and one or more TCP sinks. Stage numbers start at 1 on each branch and start again at 1 for the shared computation. Diagnostics mark shared stages with `shared /`. Each source frame has its own allowance at each stateless stage. Use two plain TCP inputs. A window on either branch prevents startup.
 
-Use distinct listening addresses or ports, or let the OS assign ports. The worker prints `listening left HOST PORT` and `listening right HOST PORT` after both listeners bind. Each sink opens one connection. Each sender uses one connection. Each sender can start as soon as its connection is ready. All sinks and both senders share a 30-second setup deadline. A ready sender can produce results before the other connects. A setup failure can therefore follow output.
+Use distinct listening addresses or ports, or let the OS assign ports. On one worker, Fitzroy prints `listening left HOST PORT` and `listening right HOST PORT` after both listeners bind. Each sink opens one connection. Each sender uses one connection. Each sender can start as soon as its connection is ready. On one worker, all sinks and both senders share a 30-second setup deadline. A ready sender can produce results before the other connects. A setup failure can therefore follow output.
 
-Fitzroy preserves frame order within each input. There is no ordering guarantee across sockets. When both have a frame ready, the worker processes the input it did not process last. It finishes all results and writes for a frame before it processes another. A clean end on one input leaves the other active. The worker drains all sinks after both inputs end and reports the combined frame count. A failure on either input stops the run.
+Fitzroy preserves frame order within each input. There is no ordering guarantee across sockets. When both inputs have work ready at the merge, the worker chooses the input it did not process last. It finishes the shared computation and all writes for a frame before switching inputs. A clean end on one input leaves the other active. The worker drains all sinks after both inputs end and reports the combined frame count. A failure on either input stops the run.
+
+#### Merge on two workers
+
+Pass a [WorkerConfig](fitzroy/worker_config.pony) as the fourth argument to `build_merged_application`. Register each custom stream type once with `MergedApplication.with_codec`, including branch and shared stage results. Use the same graph, codec schemas and revision in both processes. Each worker prints `listening HOST PORT` for its own input. Both inputs must bind before either worker processes a frame.
+
+If you declare a structural interface for `build_merged_application`, include the fourth parameter `worker: (f.WorkerConfig | None) = None`. To keep a local callback that accepts only the application, use `f.Fitzroy~build_merged_application(env, name where worker = None)`.
+
+Each worker has its own 30-second setup deadline. Its client must connect and the workers must complete their startup exchange within that time.
+
+The connector runs the left branch up to the final key selection. It can do this while the listener processes a right frame. The listener decodes the left value and selects its key. It also runs the right branch, selects the right key and runs all shared stages. Use `local_key_by` or `local_collect` for state before the merge. Use `key_by` on both sides or `collect` on both sides at the merge. [Local totals](examples/local_totals/) shows separate per-user subtotals and one shared total.
+
+The connector sends at most one value per input frame. If the left branch has stateless stages, set the last one's `max_outputs` to 1. It can filter a frame. A higher limit prevents startup because the listener must finish a whole frame before switching inputs. The right branch can expand a frame into several values.
+
+The connector reports the left input count. The listener reports the combined input count. Both counts include filtered frames. An idle input can remain open after the other ends.
 
 <a id="tumbling-windows"></a>
 
@@ -323,11 +337,11 @@ Before opening application sockets, the workers compare the application and sour
 
 Give both workers the same nonempty application revision. Change it when you change callback behavior. For example, two handlers can interpret the same four header bytes differently. Fitzroy cannot detect that change from the header length.
 
-Fitzroy splits the pipeline automatically. The listening worker connects to all sinks. The connecting worker opens the input listener and prints `listening` and `ready` as in a local run. In Word Count, the connecting worker decodes each input frame. The listening worker splits the text and updates the counters.
+For one source, Fitzroy splits the pipeline automatically. The listening worker connects to all sinks. The connecting worker opens the input listener and prints `listening` and `ready` as in a local run. In Word Count, the connecting worker decodes each input frame. The listening worker splits the text and updates the counters.
 
 The connecting worker waits for the listening worker to finish each transfer. During processing, the listening worker sends a progress message every 10 seconds if no peer write is pending. Once the connecting worker finishes writing a transfer, it stops the run if it receives neither progress nor completion for 30 seconds. Progress messages indicate that the network actor can respond. A computation can still take an unlimited amount of time.
 
-Check both process exit codes. Each worker prints `records COUNT` on success. The count includes every original input frame, even a frame that produces no output. A failure during the final exchange can leave one process reporting success while the other fails. Fitzroy does not retry the connection or roll back output.
+Check both process exit codes. Each worker prints `records COUNT` on success. With one source, both counts include every original input frame, even a frame that produces no output. For a [merge on two workers](#merge-on-two-workers), the connector counts left frames and the listener counts both inputs. A failure during the final exchange can leave one process reporting success while the other fails. Fitzroy does not retry the connection or roll back output.
 
 ### Worker codecs
 

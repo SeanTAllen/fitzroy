@@ -13,7 +13,8 @@ primitive Fitzroy
   Start a plain TCP pipeline with source. Finish with Pipeline.to_sink
   or Fitzroy.to_sinks and run on one or two workers with build_application.
   To merge two keyed inputs, use MergedPipeline.to_sink or
-  MergedPipeline.to_sinks and run on one worker with build_merged_application.
+  MergedPipeline.to_sinks. Call build_merged_application with a WorkerConfig
+  for two workers or omit it for one worker.
 
   Start a replayable pipeline with replay_source. Use Pipeline.to_sink
   and build_recoverable_application for durable checkpoints and recovery.
@@ -97,15 +98,22 @@ primitive Fitzroy
   fun build_merged_application(
     env: Env,
     name: String,
-    app: MergedApplication[Plain])
+    app: MergedApplication[Plain],
+    worker: (WorkerConfig | None) = None)
   =>
     """
-    Run two keyed TCP inputs on one worker. Both listeners must bind
+    Run two keyed TCP inputs. For two workers, the connector owns
+    the left source. The listener owns the right source, the shared
+    stage and all sinks. Omit worker for a local run. Both ports must bind
     before either input can send work to the shared stage. Each input
     takes one connection. After both reach EOF, drain all sinks and
-    report the total number of frames. A failure stops both inputs.
+    report the total number of frames. The connector reports only
+    the left count. A failure stops both inputs.
     """
-    app._launch(env, name)
+    match \exhaustive\ worker
+    | None => app._launch(env, name)
+    | let config: WorkerConfig => config._merge(env, name, app)
+    end
 
   fun build_application(
     env: Env,

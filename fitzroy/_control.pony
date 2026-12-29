@@ -1,6 +1,10 @@
 use buffered = "buffered"
 use m = "msgpack"
 
+type _PlainJob is (_Job | _MergeJob)
+
+primitive _BothBound
+primitive _Joining
 primitive _Hello
 primitive _Ready
 primitive _Started
@@ -13,30 +17,42 @@ primitive _Mismatch
 primitive _Data
 
 type _Progress is ((_Busy | _Credit), U64)
-type _Totals is ((_End | _Drained | _Confirm), U64, U64)
-type _Control is (_Hello | _Ready | _Started | _Progress | _Totals)
+type _Ending is (_End | _Drained | _Confirm | _Joining)
+type _Totals is (_Ending, U64, U64)
+type _Control is (_Hello | _Ready | _Started | _BothBound | _Progress | _Totals)
 type _Message is (_Control | _Mismatch | _Data)
 
 primitive _Signals
-  fun encode(signal: _Control, job: _Job): Array[ByteSeq] val ? =>
+  fun _description(job: _PlainJob): String =>
+    match \exhaustive\ job
+    | let one: _Job => one.description
+    | let pair: _MergeJob => pair.description
+    end
+
+  fun encode(signal: _Control, job: _PlainJob): Array[ByteSeq] val ? =>
     let body: buffered.Writer = buffered.Writer
     match \exhaustive\ signal
     | _Hello =>
       _start(body, 3, 2)
-      m.MessagePackEncoder.bin(body, job.description)?
+      m.MessagePackEncoder.bin(body, _description(job))?
+    | _BothBound =>
+      if not _merged(job) then error end
+      _start(body, 2, 10)
     | _Ready => _start(body, 2, 3)
     | _Started => _start(body, 2, 4)
     | (let pulse: (_Busy | _Credit), let sequence: U64) =>
       if sequence == 0 then error end
       _start(body, 3, if pulse is _Busy then 5 else 6 end)
       m.MessagePackEncoder.uint(body, sequence)
-    | (let ending: (_End | _Drained | _Confirm), let last: U64, let count: U64)
-      =>
+    | (let ending: _Ending, let last: U64, let count: U64) =>
       let kind: U64 =
         match \exhaustive\ ending
         | _End => 7
         | _Drained => 8
         | _Confirm => 9
+        | _Joining =>
+          if not _merged(job) then error end
+          11
         end
       _start(body, 4, kind)
       m.MessagePackEncoder.uint(body, last)
@@ -48,6 +64,12 @@ primitive _Signals
     output.append(body.done())
     consume output
 
+  fun _merged(job: _PlainJob): Bool =>
+    match job
+    | let _: _MergeJob => true
+    else false
+    end
+
   fun _start(out: buffered.Writer, size: U32, kind: U64) =>
     m.MessagePackEncoder.array(out, size)
     m.MessagePackEncoder.uint(out, _Wire.version())
@@ -55,7 +77,7 @@ primitive _Signals
 
   fun decode(
     data: _Bytes,
-    job: _Job,
+    job: _PlainJob,
     input: m.ZeroCopyReader = m.ZeroCopyReader)
     : _Message ?
   =>
@@ -77,7 +99,7 @@ primitive _Signals
       try input.skip(rem)? else _Unreachable() end
     end
 
-  fun _decode_body(input: m.ZeroCopyReader, job: _Job): _Message ? =>
+  fun _decode_body(input: m.ZeroCopyReader, job: _PlainJob): _Message ? =>
     let size = m.MessagePackZeroCopyDecoder.array(input)?
     if m.MessagePackZeroCopyDecoder.uint(input)? != _Wire.version() then
       error
@@ -93,7 +115,7 @@ primitive _Signals
         if (bytes.size() == 0) or (bytes.size() > _Limits.description()) then
           error
         end
-        if String.from_array(bytes) == job.description then _Hello
+        if String.from_array(bytes) == _description(job) then _Hello
         else _Mismatch
         end
       | (3, 2) => _Ready
@@ -103,6 +125,8 @@ primitive _Signals
       | (7, 4) => _totals(input, _End)?
       | (8, 4) => _totals(input, _Drained)?
       | (9, 4) => _totals(input, _Confirm)?
+      | (10, 2) if _merged(job) => _BothBound
+      | (11, 4) if _merged(job) => _totals(input, _Joining)?
       else error
       end
     if input.size() != 0 then error end
@@ -113,7 +137,7 @@ primitive _Signals
     if sequence == 0 then error end
     sequence
 
-  fun _totals(input: m.ZeroCopyReader, kind: (_End | _Drained | _Confirm))
+  fun _totals(input: m.ZeroCopyReader, kind: _Ending)
     : _Totals ?
   =>
     let last = m.MessagePackZeroCopyDecoder.uint(input)?
@@ -121,9 +145,9 @@ primitive _Signals
     (kind, last, count)
 
 class val _V1LinkCodec is _LinkCodec[_Control, _Message]
-  let _job: _Job
+  let _job: _PlainJob
 
-  new val create(job': _Job) => _job = job'
+  new val create(job': _PlainJob) => _job = job'
 
   fun limit(): USize => _Wire.limit()
 
@@ -135,6 +159,7 @@ class val _V1LinkCodec is _LinkCodec[_Control, _Message]
 
   fun allow_pipelined(message: _Message): Bool =>
     match message
-    | _Started | (_Busy, _) => true
+    | _Started => not _Signals._merged(_job)
+    | (_Busy, _) | (_Joining, _, _) => true
     else false
     end

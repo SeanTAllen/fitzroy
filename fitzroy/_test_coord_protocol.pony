@@ -754,13 +754,14 @@ class \nodoc\ _RawPack
 
 class \nodoc\ _V1DrainPeer is _Peer[_Message]
   embed link: _Link[_Control, _Message]
-  embed replies: _Replies = _Replies(true)
+  embed replies: _Replies
   var failure: (String | None) = None
   var data_seen: USize = 0
   var end_seen: USize = 0
   var started_seen: USize = 0
 
-  new create(job: _Job) =>
+  new create(job: _PlainJob) =>
+    replies = _Replies(true, _Signals._merged(job))
     link = _Link[_Control, _Message](_V1LinkCodec(job), _WatchStub)
 
   fun readable(): Bool => replies.readable()

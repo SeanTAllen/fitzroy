@@ -30,7 +30,7 @@ primitive \nodoc\ _SharedCount
         totals.to_sinks(first, [second])
       else totals.to_sink(output)
       end
-    f.Fitzroy.build_merged_application(env, "Counts", app)
+    f.Fitzroy.build_merged_application(env, "Counts", app, None)
 
 primitive \nodoc\ _SkipFirst
   fun name(): String => "Skip first"
@@ -103,26 +103,31 @@ class \nodoc\ iso _MergeDeadline is time.TimerNotify
 
 actor \nodoc\ _MergeClient is
   (net.TCPConnectionActor & net.ClientLifecycleEventReceiver)
-  let _owner: _SocketMerge
+  let _owner: _MergeClientOwner
   let _data: String
   let _hold: Bool
   var _socket: net.TCPConnection = net.TCPConnection.none()
 
   new create(
-    owner: _SocketMerge,
+    owner: _MergeClientOwner,
     auth: net.TCPConnectAuth,
     port: String,
     data: String,
-    hold: Bool)
+    hold: Bool,
+    host: String = "127.0.0.2")
   =>
     _owner = owner
     _data = data
     _hold = hold
-    _socket = net.TCPConnection.client(auth, "127.0.0.2", port, "", this, this)
+    _socket = net.TCPConnection.client(auth, host, port, "", this, this)
 
   fun ref _connection(): net.TCPConnection => _socket
 
   fun ref _on_connected() =>
+    if _data.size() == 0 then
+      _socket.close()
+      return
+    end
     match _socket.send(_data)
     | net.SendAccepted => if not _hold then _socket.close() end
     else _owner.failed("cannot queue frames")

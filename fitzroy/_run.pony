@@ -31,6 +31,7 @@ actor _Run is net.TCPListenerActor
   var _session: (_ReplaySession iso | _ConnectorSession iso | None) = None
   embed _life: _Lifecycle
   var _records: U64 = 0
+  var _merge: (_MergeStart | None) = None
 
   new create(
     env: Env,
@@ -49,13 +50,19 @@ actor _Run is net.TCPListenerActor
   new connect(
     env: Env,
     label: String,
-    job: _Job,
+    job: _PlainJob,
     port: U16,
     input: _PlainInput iso)
   =>
     _env = env
     _label = label
-    _config = job.endpoints
+    _config =
+      match \exhaustive\ job
+      | let single: _Job => single.endpoints
+      | let pair: _MergeJob =>
+        _merge = _MergeStart
+        pair.endpoints
+      end
     _input = consume input
     _life = _Lifecycle(_Connecting)
     _sink = _Connect(this, net.TCPConnectAuth(env.root), job, port)
@@ -195,6 +202,7 @@ actor _Run is net.TCPListenerActor
       (_, let port) = _socket.local_address().name()?
       _env.out.print("listening " + _config.host + " " + port)
       _env.out.flush()
+      if _merge isnt None then (_sink as _Connect).input_ready() end
     else
       _fail("setup / cannot read listener address")
     end
@@ -231,13 +239,22 @@ actor _Run is net.TCPListenerActor
 
   be ready() =>
     if not _life.starting() then return end
+    match _merge
+    | let gate: _MergeStart =>
+      if gate.client() then _ready() end
+      return
+    end
     match \exhaustive\ _sink
     | let peer: (_Connect | _CoordConnect) => peer.input_ready()
     | let _: (_LocalSink | _CommittedLaunch) => _ready()
     | None => _Unreachable()
     end
 
-  be started() => _ready()
+  be started() =>
+    match _merge
+    | let gate: _MergeStart => if gate.bound() then _ready() end
+    else _ready()
+    end
 
   fun ref _ready() =>
     if not _life.started() then return end

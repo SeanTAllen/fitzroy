@@ -3,6 +3,11 @@ use c = "collections"
 type _MergedEndpoints is (_Endpoints, _Endpoints)
 
 interface val _MergedPath[A: Any val]
+  fun describe(codecs: _Registrations, shared: _Coverage)
+    : (_MergeBranches | String)
+
+  fun val before(cut: _Cut): _Head ?
+  fun val after(cut: _Cut, dest: _Step[A]): _MergeHeads ?
   fun position(): USize
   fun endpoints(host: String, port: U16): (_MergedEndpoints | String)
   fun val bind(dest: _Step[A]): (_Head, _Head)
@@ -57,11 +62,45 @@ class val _KeyedMerge[
     end
     (left, right)
 
+  fun describe(codecs: _Registrations, shared: _Coverage)
+    : (_MergeBranches | String)
+  =>
+    let left =
+      match \exhaustive\ _left._branch(codecs, _LeftInput)
+      | let reason: String => return reason
+      | let a: _BranchEdges => a
+      end
+    let right =
+      match \exhaustive\ _right._branch(codecs, _RightInput)
+      | let reason: String => return reason
+      | let b: _BranchEdges => b
+      end
+    let stage =
+      _Computed(
+        _computation.name(),
+        _limit,
+        _Global,
+        _left._collect_scope() is _Global)
+    if not shared.add[C](1, stage) then
+      return "shared / " + _StageLabel(1, stage.name) + "missing codec"
+    end
+    (left, right)
+
+  fun val before(cut: _Cut): _Head ? => _left._sender(cut)?
+
+  fun val after(cut: _Cut, dest: _Step[C]): _MergeHeads ? =>
+    (let left, let right) = _select(dest)
+    _MergeHeads(_left._receiver(cut, left)?, _right._bind_branch(right))
+
   fun val bind(dest: _Step[C]): (_Head, _Head) =>
+    (let left, let right) = _select(dest)
+    (_left._bind_branch(left), _right._bind_branch(right))
+
+  fun val _select(dest: _Step[C]): (_Step[A], _Step[B]) =>
     let table = _KeyTable[(A | B), C, S](_computation, _limit, dest)
     let left = _Select[A, B, C, S](_left._selector(), table)
     let right = _Select[B, A, C, S](_right._selector(), table)
-    (_left._bind_branch(left), _right._bind_branch(right))
+    (left, right)
 
 class _KeyTable[A: Any val, B: Any val, S: Any ref]
   let _computation: StateComputation[A, B, S]
@@ -142,6 +181,25 @@ class val _MergedSplit[A: Any val, B: Any val] is _MergedPath[B]
         (left, right)
       end
     end
+
+  fun describe(codecs: _Registrations, shared: _Coverage)
+    : (_MergeBranches | String)
+  =>
+    match \exhaustive\ _path.describe(codecs, shared)
+    | let reason: String => reason
+    | let pair: _MergeBranches =>
+      let stage = _Computed(_computation.name(), _limit)
+      if shared.add[B](_position, stage) then pair
+      else
+        "shared / " + _StageLabel(_position, stage.name) + "missing codec"
+      end
+    end
+
+  fun val before(cut: _Cut): _Head ? => _path.before(cut)?
+
+  fun val after(cut: _Cut, dest: _Step[B]): _MergeHeads ? =>
+    let step = _Expand[A, B].merged(_computation, _limit, _position, dest)
+    _path.after(cut, step)?
 
   fun val bind(dest: _Step[B]): (_Head, _Head) =>
     _path.bind(_Expand[A, B].merged(_computation, _limit, _position, dest))

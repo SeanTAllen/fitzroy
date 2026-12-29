@@ -6,11 +6,12 @@ actor _Connect is
     & _Peer[_Message])
   let _run: _Run
   embed _link: _Link[_Control, _Message]
-  embed _requests: _Requests = _Requests
+  embed _requests: _Requests
   var _source: (_Written | None) = None
 
-  new create(run: _Run, auth: net.TCPConnectAuth, job: _Job, port: U16) =>
+  new create(run: _Run, auth: net.TCPConnectAuth, job: _PlainJob, port: U16) =>
     _run = run
+    _requests = _Requests(_Signals._merged(job))
     _link = _Link[_Control, _Message](_V1LinkCodec(job), this)
     _link.socket =
       net.TCPConnection.client(auth, "127.0.0.1", port.string(), "", this, this)
