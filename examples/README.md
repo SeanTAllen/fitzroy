@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, a computation with multiple outputs and finally checkpointing with the replay sender.
+Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, tumbling windows, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -25,6 +25,10 @@ Changes the key between two state computations on one worker. The first `key_by`
 ## [alerts_local_aggregations](alerts_local_aggregations/)
 
 Groups transactions into pairs per user with `local_key_by`. A filter on the source worker emits one update per complete pair. The source worker selects the user with `key_by`. The sink worker counts the transactions in complete pairs for that user.
+
+## [alerts_windowed](alerts_windowed/)
+
+Uses `range_windows` and `to_window` to total five seconds of transactions per user. The source reads a timestamp from each frame. The aggregation emits an alert only when the total exceeds 2000 or falls below −2000.
 
 ## [word_count](word_count/)
 

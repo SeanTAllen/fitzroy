@@ -142,6 +142,16 @@ class _Driver
     | let recv: _Inbound box => _completed_frame = recv.original_frame()
     end
 
+  fun ref windows(): (_WindowControl | None) =>
+    match _head
+    | let head: _WindowHead => head.control
+    end
+
+  fun ref sweep(control: _WindowControl, now: U64, ending: Bool) =>
+    if not idle() then _Unreachable() end
+    control.sweep(now, ending)
+    _stack.push(control)
+
   fun ref start(payload: Array[U8] val): _Action =>
     if blocked() or pending() then _Unreachable() end
     _sealed = true

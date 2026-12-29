@@ -1,11 +1,20 @@
 use net = "net"
 
+primitive _SocketTimeout
+  fun millis(): U64 => 30_000
+
 class _Deadline
   var _token: (net.TimerToken | None) = None
 
-  fun ref arm(socket: net.TCPConnection): Bool =>
+  fun active(): Bool => _token isnt None
+
+  fun ref arm(
+    socket: net.TCPConnection,
+    millis: U64 = _SocketTimeout.millis())
+    : Bool
+  =>
     if _token isnt None then return true end
-    match net.MakeTimerDuration(30_000)
+    match net.MakeTimerDuration(millis)
     | let delay: net.TimerDuration =>
       match socket.set_timer(delay)
       | let token: net.TimerToken =>

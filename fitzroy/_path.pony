@@ -6,6 +6,7 @@ interface val _Path[A: Any val]
   fun source_desc(): _SourceDesc ?
   fun issue(): (String | None)
   fun position(): USize
+  fun windowed(): Bool
   fun describe(coverage: _Coverage): (String | None)
   fun checkpoint(stages: Array[_CheckpointStage]): (String | None)
 
@@ -15,7 +16,8 @@ interface val _Path[A: Any val]
   fun val bind(
     dest: _Step[A],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None)
+    slots: (Array[_StateSlot] | None) = None,
+    clock: (_FrameTime | None) = None)
     : _Head
 
   fun val before(
@@ -84,6 +86,7 @@ class val _Start[A: Any val] is _Path[A]
     end
 
   fun issue(): (String | None) => None
+  fun windowed(): Bool => false
   fun position(): USize => 0
 
   fun describe(coverage: _Coverage): (String | None) =>
@@ -94,9 +97,15 @@ class val _Start[A: Any val] is _Path[A]
   fun val bind(
     dest: _Step[A],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None)
+    slots: (Array[_StateSlot] | None) = None,
+    clock: (_FrameTime | None) = None)
     : _Head =>
-    _Read[A](_input._decode_with(), dest)
+    match clock
+    | let stamp: _FrameTime =>
+      _TimedRead[A](_input._decode_with(), dest, stamp)
+    else
+      _Read[A](_input._decode_with(), dest)
+    end
 
   fun val before(
     cut: _Cut,
@@ -133,6 +142,7 @@ class val _ReplayStart[A: Any val] is _Path[A]
       "stream id too large"
     end
 
+  fun windowed(): Bool => false
   fun position(): USize => 0
 
   fun describe(coverage: _Coverage): (String | None) =>
@@ -143,7 +153,8 @@ class val _ReplayStart[A: Any val] is _Path[A]
   fun val bind(
     dest: _Step[A],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None)
+    slots: (Array[_StateSlot] | None) = None,
+    clock: (_FrameTime | None) = None)
     : _Head
   =>
     _Read[A](_input._decode_with(), dest)
@@ -195,6 +206,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun service(): U16 => _path.service()
   fun framing(): _Framing ? => _path.framing()?
   fun source_desc(): _SourceDesc ? => _path.source_desc()?
+  fun windowed(): Bool => _path.windowed()
   fun position(): USize => _position
 
   fun issue(): (String | None) =>
@@ -241,11 +253,12 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun val bind(
     dest: _Step[B],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None)
+    slots: (Array[_StateSlot] | None) = None,
+    clock: (_FrameTime | None) = None)
     : _Head
   =>
     let keyed = _Keyed[A, B, S](this, dest, cut, slots isnt None)
-    let head = _path.bind(keyed, cut, slots)
+    let head = _path.bind(keyed, cut, slots, clock)
     match slots
     | let list: Array[_StateSlot] => list.push(keyed)
     end
@@ -316,6 +329,7 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
   fun service(): U16 => _path.service()
   fun framing(): _Framing ? => _path.framing()?
   fun source_desc(): _SourceDesc ? => _path.source_desc()?
+  fun windowed(): Bool => _path.windowed()
   fun position(): USize => _position
 
   fun issue(): (String | None) =>
@@ -347,10 +361,11 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
   fun val bind(
     dest: _Step[B],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None)
+    slots: (Array[_StateSlot] | None) = None,
+    clock: (_FrameTime | None) = None)
     : _Head
   =>
-    _path.bind(_Expand[A, B](this, dest, cut), cut, slots)
+    _path.bind(_Expand[A, B](this, dest, cut), cut, slots, clock)
 
   fun val before(
     cut: _Cut,

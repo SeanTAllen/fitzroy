@@ -21,9 +21,11 @@ class _Clock
   fun active(): Bool => current isnt None
 
   fun ref start(host: _TimerHost, seconds: U64): time.Timer tag =>
+    start_ns(host, time.Nanos.from_seconds(seconds))
+
+  fun ref start_ns(host: _TimerHost, nanos: U64): time.Timer tag =>
     cancel(host)
-    let next =
-      time.Timer(_Alarm(host.owner()), time.Nanos.from_seconds(seconds))
+    let next = time.Timer(_Alarm(host.owner()), nanos)
     current = next
     let token: time.Timer tag = next
     host.timers()(consume next)

@@ -1,6 +1,6 @@
 class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
   """
-  A pipeline that needs a state computation for the selected key.
+  A pipeline that needs a computation or window for the selected key.
   """
   let _name: String
   let _path: _Path[A]
@@ -35,3 +35,16 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     Pipeline[B, R]._from(
       _name,
       _Via[A, B, S](_path, _key, computation, max_keys, state_codec, _scope))
+
+  fun to_window[B: Any val, S: Any ref](
+    windows: RangeWindows[A, B, S],
+    max_keys: USize)
+    : Pipeline[B, R]
+  =>
+    """
+    Aggregate each key in tumbling windows. Allow at most max_keys
+    distinct keys for the run. Use one window stage on a single plain
+    TCP worker. A result can feed another computation or a sink.
+    """
+    Pipeline[B, R]._from(
+      _name, _WindowPath[A, B, S](_path, _key, windows, max_keys))

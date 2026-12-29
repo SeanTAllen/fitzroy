@@ -29,6 +29,11 @@ actor Main
       keyed.to[String, Array[U32]](_Convert, 1)
       let text = keyed.to[String, _State](_Convert, 1)
       text.to_sink(output)
+      let builder = f.Fitzroy.range_windows(10)
+      builder.over[U32, String, _State](_MutatingOutput)
+      let windows: f.RangeWindows[U32, String, _State] = builder.over(_Sum)
+      keyed.to_window[String, _State](windows, 1, None)
+      keyed.to_window[String, _State](windows, 1).to_sink(output)
       pipeline.to[String](_InputMismatch, 1)
       pipeline.to[U32](_Words, 1)
       pipeline.to[Array[U32]](_MutableResult, 1)
@@ -241,3 +246,24 @@ primitive _GoodCodec
     writer.done()
 
   fun decode(data: Array[U8] val): U32 => 0
+
+primitive \nodoc\ _Sum is f.Aggregation[U32, String, _State]
+  fun name(): String => "Sum"
+  fun initial_accumulator(): _State => _State
+  fun update(input: U32, acc: _State) => acc.total = acc.total + input
+  fun combine(left: _State box, right: _State box): _State =>
+    let result = _State
+    result.total = left.total + right.total
+    result
+  fun output(key: String, last: U64, acc: _State box): String =>
+    acc.total.string()
+
+primitive \nodoc\ _MutatingOutput
+  fun name(): String => "Mutating"
+  fun initial_accumulator(): _State => _State
+  fun update(input: U32, acc: _State) => acc.total = acc.total + input
+  fun combine(left: _State box, right: _State box): _State =>
+    _Sum.combine(left, right)
+  fun output(key: String, last: U64, acc: _State): String =>
+    acc.total = 0
+    acc.total.string()
