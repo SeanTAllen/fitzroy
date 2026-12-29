@@ -3,7 +3,7 @@ interface val _MergedLaunch
     : (_MergeBranches | String)
 
   fun val before(cut: _Cut): _Head ?
-  fun val after(cut: _Cut): _MergeHeads ?
+  fun val after(cut: _Cut, limit: USize): _MergeHeads ?
   fun endpoints(): (_MergedEndpoints | String)
   fun val bind(): (_Head, _Head)
 
@@ -45,5 +45,5 @@ class val _MergedDirect[A: Any val] is _MergedLaunch
 
   fun val before(cut: _Cut): _Head ? => _path.before(cut)?
 
-  fun val after(cut: _Cut): _MergeHeads ? =>
-    _path.after(cut, _Outputs.bind[A](_output, _rest))?
+  fun val after(cut: _Cut, limit: USize): _MergeHeads ? =>
+    _path.after(cut, limit, _Outputs.bind[A](_output, _rest))?

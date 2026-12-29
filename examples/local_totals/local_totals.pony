@@ -8,7 +8,8 @@ actor Main
   new create(env: Env) =>
     try
       let fixed = env.args.size() == 6
-      if (env.args.size() != 4) and (not fixed) then error end
+      let units = (env.args.size() == 5) and (env.args(4)? == "units")
+      if (env.args.size() != 4) and (not fixed) and (not units) then error end
       let sink = _port(env.args(1)?)?
       if sink == 0 then error end
       let role = env.args(2)?
@@ -22,7 +23,7 @@ actor Main
       let output = f.TCPSinkConfig[String](_Text, "127.0.0.1", sink)
       let a: U16 = if fixed then _port(env.args(4)?)? else 0 end
       let b: U16 = if fixed then _port(env.args(5)?)? else 0 end
-      let left = _branch("Left", role, a)
+      let left = _branch("Left", role, a, units)
       let right = _branch("Right", role, b)
       let totals = left.merge[_Update](right).to(_Global(role), 1)
       let app = totals.to_sink(output).with_codec[_Update](_Wire)
@@ -30,7 +31,7 @@ actor Main
     else
       env.err.print(
         "usage: local_totals SINK_PORT (listen|connect) PEER_PORT " +
-        "[LEFT_PORT RIGHT_PORT]")
+        "[LEFT_PORT RIGHT_PORT | units]")
       env.exitcode(1)
     end
 
@@ -39,11 +40,17 @@ actor Main
     if port.string() != text then error end
     port
 
-  fun _branch(name: String, role: String, port: U16)
+  fun _branch(
+    name: String,
+    role: String,
+    port: U16,
+    units: Bool = false)
     : f.KeyedPipeline[_Update]
   =>
     let source = f.TCPSourceConfig[String].u32_be(_User, "127.0.0.1", port)
-    let payments = f.Fitzroy.source[String](name, source).to(_Positive, 1)
+    let input = f.Fitzroy.source[String](name, source)
+    let payments =
+      if units then input.to(_Units, 10) else input.to(_Positive, 1) end
     payments.local_key_by(_User).to(_Local(role), 26).collect()
 
 primitive _User is f.KeyExtractor[String]
@@ -54,6 +61,14 @@ primitive _User is f.KeyExtractor[String]
     String.from_array(body)
 
   fun apply(input: String): String => input.substring(0, 1)
+
+primitive _Units is f.StatelessComputation[String, String]
+  fun name(): String => "Unit payments"
+
+  fun apply(input: String): Iterator[String] ? =>
+    let amount = input(1)?.usize()
+    let unit: String val = _User(input) + "\x01"
+    Array[String].init(unit, amount).values()
 
 primitive _Positive is f.StatelessComputation[String, String]
   fun name(): String => "Positive payments"

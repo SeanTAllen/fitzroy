@@ -47,6 +47,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestMergeTurns)
     test(_TestMergeWorkerBinding)
     test(_TestMergeWorkerConfig)
+    test(_TestMergeWorkerExpansion)
+    test(_TestMergeWorkerBoundary)
     test(_TestMergeWorkerOutputs)
     test(_TestMergeWorkerProtocol)
     test(_TestMergeBudget)

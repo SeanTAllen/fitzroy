@@ -32,7 +32,7 @@ Groups transactions into pairs per user with `local_key_by`. A filter on the sou
 
 ## [local_totals](local_totals/)
 
-Runs two TCP sources on separate workers. Each keeps a subtotal per user. Both branches use `collect` before `merge` to add each payment to a shared total. The output shows which worker computed each total.
+Each of two workers keeps a subtotal per user for its own TCP source. Both branches use `collect` before `merge` to add each payment to a shared total. The output shows which worker computed each total. The optional `units` mode splits each left payment into unit amounts before the merge.
 
 ## [alerts_windowed](alerts_windowed/)
 

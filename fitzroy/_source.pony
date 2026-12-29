@@ -3,6 +3,7 @@ use time = "time"
 
 actor _Source is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
+  let _group: (_FramePace | None)
   let _schedule: (_WindowSchedule | None)
   var _ending: Bool = false
   var _aborted: Bool = false
@@ -28,6 +29,7 @@ actor _Source is
     _sink = sink
     let bound: _PlainInput = consume input
     _driver = bound.driver
+    _group = if bound.expanding then _FramePace end
     _schedule =
       match _driver.windows()
       | let control: _WindowControl => _WindowSchedule(this, _driver, control)
@@ -86,6 +88,19 @@ actor _Source is
     if _driver.blocked() or (_socket.is_closed() and (not _ending)) then
       return
     end
+    match _group
+    | let group: _FramePace if group.active() =>
+      let done = not _driver.pending()
+      if done or group.due(time.Time.nanos()) then
+        match _sink
+        | let peer: _Connect =>
+          group.offer(done, time.Time.nanos())
+          peer.boundary(_driver.records(), done, this)
+        else _Unreachable()
+        end
+        return
+      end
+    end
     if _driver.pending() then
       _dispatch(_driver.resume())
       return
@@ -130,11 +145,23 @@ actor _Source is
   fun ref _dispatch(action: _Action) =>
     match \exhaustive\ action
     | let output: (_SinkBuffers | _Batch) =>
+      match _group
+      | let group: _FramePace => group.data(time.Time.nanos())
+      end
       _DispatchOutput(_sink, output, this)
     | let reason: String => _fail(reason)
     | None =>
       _resuming = true
       _resume()
+    end
+
+  be boundary_sent() =>
+    if _aborted or _socket.is_closed() then return end
+    match _group
+    | let group: _FramePace =>
+      group.sent()
+      _advance(false)
+    else _Unreachable()
     end
 
   be written() =>
@@ -159,6 +186,10 @@ actor _Source is
 
   fun ref _on_closed() =>
     if _aborted then return end
+    match _group
+    | let group: _FramePace if group.active() and (_failure is None) =>
+      _failure = "input / unfinished merge frame"
+    end
     match _schedule
     | let schedule: _WindowSchedule =>
       if schedule.finish(_started and (_failure is None) and _frames.empty())

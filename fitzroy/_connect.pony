@@ -8,10 +8,11 @@ actor _Connect is
   embed _link: _Link[_Control, _Message]
   embed _requests: _Requests
   var _source: (_Written | None) = None
+  var _boundary: (_Source | None) = None
 
   new create(run: _Run, auth: net.TCPConnectAuth, job: _PlainJob, port: U16) =>
     _run = run
-    _requests = _Requests(_Signals._merged(job))
+    _requests = _Requests(_Signals._merged(job), _Signals.expanding(job))
     _link = _Link[_Control, _Message](_V1LinkCodec(job), this)
     _link.socket =
       net.TCPConnection.client(auth, "127.0.0.1", port.string(), "", this, this)
@@ -58,6 +59,12 @@ actor _Connect is
       | let source: _Written => source.written()
       else _Unreachable()
       end
+    | _AdvanceFrame =>
+      _link.wait.cancel(_link)
+      match _boundary = None
+      | let origin: _Source => origin.boundary_sent()
+      else _Unreachable()
+      end
     | _WaitDrain =>
       // Allow 30 seconds each for sink drain and the listener's reply.
       _link.wait.start(_link, 60)
@@ -85,6 +92,16 @@ actor _Connect is
       _source = source
       _link.offer(output)?
     else fail("peer / write failed")
+    end
+
+  be boundary(frame: U64, done: Bool, origin: _Source) =>
+    if _link.stopped then return end
+    try
+      _requests.boundary(frame, done)?
+      _boundary = origin
+      let kind = if done then _FrameEnd else _FrameProgress end
+      _link.signal((kind, _requests.sequence, frame))?
+    else fail("peer / frame boundary failed")
     end
 
   be drain(count: U64) =>

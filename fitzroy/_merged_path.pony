@@ -7,7 +7,7 @@ interface val _MergedPath[A: Any val]
     : (_MergeBranches | String)
 
   fun val before(cut: _Cut): _Head ?
-  fun val after(cut: _Cut, dest: _Step[A]): _MergeHeads ?
+  fun val after(cut: _Cut, limit: USize, dest: _Step[A]): _MergeHeads ?
   fun position(): USize
   fun endpoints(host: String, port: U16): (_MergedEndpoints | String)
   fun val bind(dest: _Step[A]): (_Head, _Head)
@@ -88,9 +88,9 @@ class val _KeyedMerge[
 
   fun val before(cut: _Cut): _Head ? => _left._sender(cut)?
 
-  fun val after(cut: _Cut, dest: _Step[C]): _MergeHeads ? =>
+  fun val after(cut: _Cut, limit: USize, dest: _Step[C]): _MergeHeads ? =>
     (let left, let right) = _select(dest)
-    _MergeHeads(_left._receiver(cut, left)?, _right._bind_branch(right))
+    _MergeHeads(_left._receiver(cut, limit, left)?, _right._bind_branch(right))
 
   fun val bind(dest: _Step[C]): (_Head, _Head) =>
     (let left, let right) = _select(dest)
@@ -197,9 +197,9 @@ class val _MergedSplit[A: Any val, B: Any val] is _MergedPath[B]
 
   fun val before(cut: _Cut): _Head ? => _path.before(cut)?
 
-  fun val after(cut: _Cut, dest: _Step[B]): _MergeHeads ? =>
+  fun val after(cut: _Cut, limit: USize, dest: _Step[B]): _MergeHeads ? =>
     let step = _Expand[A, B].merged(_computation, _limit, _position, dest)
-    _path.after(cut, step)?
+    _path.after(cut, limit, step)?
 
   fun val bind(dest: _Step[B]): (_Head, _Head) =>
     _path.bind(_Expand[A, B].merged(_computation, _limit, _position, dest))

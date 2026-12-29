@@ -169,7 +169,9 @@ Each worker has its own 30-second setup deadline. Its client must connect and th
 
 The connector runs the left branch up to the final key selection. It can do this while the listener processes a right frame. The listener decodes the left value and selects its key. It also runs the right branch, selects the right key and runs all shared stages. Use `local_key_by` or `local_collect` for state before the merge. Use `key_by` on both sides or `collect` on both sides at the merge. [Local totals](examples/local_totals/) shows separate per-user subtotals and one shared total.
 
-The connector sends at most one value per input frame. If the left branch has stateless stages, set the last one's `max_outputs` to 1. It can filter a frame. A higher limit prevents startup because the listener must finish a whole frame before switching inputs. The right branch can expand a frame into several values.
+Either branch can expand one frame into several values. The listener finishes all results of a frame before switching inputs. A shared stateless stage counts its `max_outputs` across all values from the same original frame. The connector waits for each value to finish before it asks the iterator for the next one. An earlier write can reach a sink even if a later value fails.
+
+When the last stateless stage on the left has `max_outputs` greater than one, the connector also waits for confirmation at the end of each frame that produces values. The listener waits up to 30 seconds for the next value, the end of that frame or a progress message. If a filter keeps consuming values without producing output, the connector reports progress between iterator calls after 10 seconds. Frames that produce no values need no exchange.
 
 The connector reports the left input count. The listener reports the combined input count. Both counts include filtered frames. An idle input can remain open after the other ends.
 
@@ -339,7 +341,7 @@ Give both workers the same nonempty application revision. Change it when you cha
 
 For one source, Fitzroy splits the pipeline automatically. The listening worker connects to all sinks. The connecting worker opens the input listener and prints `listening` and `ready` as in a local run. In Word Count, the connecting worker decodes each input frame. The listening worker splits the text and updates the counters.
 
-The connecting worker waits for the listening worker to finish each transfer. During processing, the listening worker sends a progress message every 10 seconds if no peer write is pending. Once the connecting worker finishes writing a transfer, it stops the run if it receives neither progress nor completion for 30 seconds. Progress messages indicate that the network actor can respond. A computation can still take an unlimited amount of time.
+The connecting worker waits for the listening worker to finish each transfer. During processing, the listening worker sends a progress message every 10 seconds if no peer write is pending. Once the connecting worker finishes writing a transfer, it stops the run if it receives neither progress nor completion for 30 seconds. Progress messages indicate that the network actor can respond. A computation on the listening worker can still take an unlimited amount of time. After sending the first value from a left frame, the connector can report progress only between iterator calls. A slow call can exceed the listener's 30-second deadline.
 
 Check both process exit codes. Each worker prints `records COUNT` on success. With one source, both counts include every original input frame, even a frame that produces no output. For a [merge on two workers](#merge-on-two-workers), the connector counts left frames and the listener counts both inputs. A failure during the final exchange can leave one process reporting success while the other fails. Fitzroy does not retry the connection or roll back output.
 

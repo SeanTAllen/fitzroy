@@ -21,6 +21,7 @@ class _Exchange
     true
 
 primitive _OpenInput
+primitive _AdvanceFrame
 primitive _Release
 primitive _Silence
 primitive _WaitDrain
@@ -28,7 +29,7 @@ primitive _ClosePeer
 
 type _RequestAction is
   ( _Hello | _Mismatch | _OpenInput | _Started | _Release | _Silence
-    | _WaitDrain | _Confirm | _ClosePeer | None )
+    | _WaitDrain | _Confirm | _ClosePeer | _AdvanceFrame | None )
 
 class _Requests
   let merged: Bool
@@ -36,8 +37,12 @@ class _Requests
   embed exchange: _Exchange = _Exchange
   var sequence: U64 = 0
   var count: U64 = 0
+  let expanding: Bool
+  var frame: U64 = 0
 
-  new create(merged': Bool = false) => merged = merged'
+  new create(merged': Bool = false, expanding': Bool = false) =>
+    merged = merged'
+    expanding = expanding'
 
   fun confirmed(): Bool => phase.confirmed()
   fun readable(): Bool => phase.readable() and (not exchange.answered())
@@ -51,25 +56,32 @@ class _Requests
 
   fun ref write() ? => phase.write(this)?
 
+  fun ref boundary(frame': U64, done: Bool) ? =>
+    phase.boundary(this, frame', done)?
+
   fun ref drain(frames: U64) ? => phase.drain(this, frames)?
 
-trait val _ExpectReply is _RequestPhase
+trait val _NoBoundary
+  fun boundary(q: _Requests, frame: U64, done: Bool) ? => error
+
+trait val _ExpectReply is _NoBoundary
   fun confirmed(): Bool => false
   fun readable(): Bool => true
   fun ready(q: _Requests) ? => error
   fun write(q: _Requests) ? => error
   fun drain(q: _Requests, frames: U64) ? => error
 
-trait val _NoReply is _RequestPhase
+trait val _NoReply
   fun readable(): Bool => false
   fun received(q: _Requests, message: _Message): _RequestAction ? => error
 
-trait val _SendingControl is _NoReply
+trait val _SendingControl is (_NoReply & _NoBoundary)
   fun ready(q: _Requests) ? => error
   fun write(q: _Requests) ? => error
   fun drain(q: _Requests, frames: U64) ? => error
 
-trait val _RequestPhase
+interface val _RequestPhase
+  fun boundary(q: _Requests, frame: U64, done: Bool) ?
   fun confirmed(): Bool
   fun readable(): Bool
   fun received(q: _Requests, message: _Message): _RequestAction ?
@@ -100,7 +112,7 @@ primitive _WaitSink is _ExpectReply
     q.phase = _WaitInput
     _OpenInput
 
-primitive _WaitInput is _NoReply
+primitive _WaitInput is (_NoReply & _NoBoundary)
   fun confirmed(): Bool => false
 
   fun ready(q: _Requests) =>
@@ -129,7 +141,7 @@ primitive _Announcing is _SendingControl
     q.phase = _CanWrite
     _Started
 
-primitive _CanWrite is _NoReply
+primitive _CanWrite is (_NoReply & _NoBoundary)
   fun confirmed(): Bool => false
 
   fun write(q: _Requests) ? =>
@@ -158,8 +170,45 @@ primitive _WaitCredit is _ExpectReply
     if q.exchange.sent() then _release(q) else _Silence end
 
   fun _release(q: _Requests): _Release =>
-    q.phase = _CanWrite
+    q.phase = if q.expanding then _BetweenValues else _CanWrite end
     _Release
+
+primitive _BetweenValues is _NoReply
+  fun confirmed(): Bool => false
+  fun sent(q: _Requests): _RequestAction ? => error
+  fun ready(q: _Requests) ? => error
+  fun drain(q: _Requests, frames: U64) ? => error
+  fun write(q: _Requests) ? => _CanWrite.write(q)?
+
+  fun boundary(q: _Requests, frame: U64, done: Bool) ? =>
+    if (frame == 0) or ((q.frame != 0) and (frame != q.frame)) then error end
+    q.frame = frame
+    q.phase = if done then _WaitFrameClosed else _SendingProgress end
+
+primitive _SendingProgress is _SendingControl
+  fun confirmed(): Bool => false
+
+  fun sent(q: _Requests): _RequestAction =>
+    q.phase = _BetweenValues
+    _AdvanceFrame
+
+primitive _WaitFrameClosed is _ExpectReply
+  fun received(q: _Requests, message: _Message): _RequestAction ? =>
+    match message
+    | (_FrameClosed, let seq: U64, let frame: U64)
+      if (seq == q.sequence) and (frame == q.frame)
+    =>
+      if q.exchange.answer()? then _close(q) end
+    else error
+    end
+
+  fun sent(q: _Requests): _RequestAction =>
+    if q.exchange.sent() then _close(q) else _Silence end
+
+  fun _close(q: _Requests): _AdvanceFrame =>
+    q.frame = 0
+    q.phase = _CanWrite
+    _AdvanceFrame
 
 primitive _WaitDrained is _ExpectReply
   fun received(q: _Requests, message: _Message): _RequestAction ? =>
