@@ -15,6 +15,7 @@ primitive \nodoc\ _RecoveryTests
     test(_TestCrashAndResume(_CrashCase.window("sliding")))
     test(_TestCrashAndResume(_CrashCase.window("tumbling")))
     test(_TestCrashAndResume(_CrashCase.window("count")))
+    test(_TestCrashAndResume(_CrashCase.window("ephemeral")))
     test(_TestRecoveryUnavailable)
     test(_TestRecoveryWrongFrame)
     test(_TestRecoveryStreamMismatch)
@@ -440,16 +441,18 @@ class \nodoc\ val _CrashCase
         data.push(_PaymentBody('a', 2_000_000_000, 1600))
         data.push(_PaymentBody('a', 3_000_000_000, 1500))
         data.push(_PaymentBody('a', 5_000_000_000, 2500))
-        if mode' == "count" then
-          // Without more deposits, END can hide a lost count by flushing 7000.
+        if (mode' == "count") or (mode' == "ephemeral") then
+          // END alone can hide a lost count. These deposits also take
+          // an ephemeral window past its trigger and through removal.
           data.push(_PaymentBody('a', 6_000_000_000, 1200))
           data.push(_PaymentBody('a', 7_000_000_000, 1200))
         end
         data
       end
-    checkpoints = if mode == "count" then [4; 6] else [4] end
+    checkpoints = if frames.size() == 6 then [4; 6] else [4] end
     expected =
       match mode
+      | "ephemeral" => "DepositAlert for a: 8200\n"
       | "count" =>
         "DepositAlert for a: 7000\nDepositAlert for a: 2400\n"
       | "tumbling" =>

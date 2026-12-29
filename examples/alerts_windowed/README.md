@@ -213,3 +213,26 @@ DepositAlert for a: 6000
 ```
 
 With replay, the worker closes a partial group only when the sender sends END. A pause of five seconds leaves the group open. As with sliding windows, a crash before the next checkpoint can repeat an alert.
+
+## Restart with short-lived keys
+
+Start a new receiver. Use the same four deposits from [Restart between panes](#restart-between-panes). In the second terminal, start the worker with a fresh checkpoint directory and stream ID.
+
+```sh
+mkdir "$work/sessions"
+build/release/alerts_windowed 9001 checkpoint "$work/sessions" sessions ephemeral
+```
+
+In the third terminal, replace `PORT` with the worker's listening port.
+
+```sh
+build/release/replay_sender 127.0.0.1 PORT "$frames" sessions u32-be
+```
+
+The deposits span three seconds. They leave the five-second window open until the sender sends `END`. The receiver prints one alert.
+
+```text
+DepositAlert for a: 6000
+```
+
+A pause leaves the window open. Replay checks each user only on that user's transactions and at `END`. If the worker stops after it saves two deposits, restart the receiver and repeat the worker and sender commands with the same directory, file and stream ID. Update the port. The worker restores the first 3000 and adds the last two deposits. A crash before the final save can repeat the alert.
