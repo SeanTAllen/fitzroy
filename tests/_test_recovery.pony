@@ -286,7 +286,7 @@ class \nodoc\ iso _RecProcNotify is proc.ProcessNotify
   let _run_id: USize
   let _expect_listen: Bool
   let _prefix: String
-  embed _out: _Transcript = _Transcript
+  embed _out: _Transcript
   embed _err: _Transcript = _Transcript
   embed _completion: _Completion = _Completion
   var _port_sent: Bool = false
@@ -295,8 +295,10 @@ class \nodoc\ iso _RecProcNotify is proc.ProcessNotify
     owner: _RecProcOwner,
     run_id: USize,
     expect_listen: Bool = true,
-    peer: Bool = false)
+    peer: Bool = false,
+    stdout_limit: (USize | None) = None)
   =>
+    _out = _Transcript(stdout_limit)
     _owner = owner
     _run_id = run_id
     _expect_listen = expect_listen
@@ -350,7 +352,8 @@ primitive \nodoc\ _RecSpawn
     owner: _RecProcOwner,
     run_id: USize,
     expect_listen: Bool = true,
-    peer: Bool = false)
+    peer: Bool = false,
+    stdout_limit: (USize | None) = None)
     : (proc.ProcessMonitor | proc.ProcessError)
   =>
     let runner =
@@ -369,7 +372,7 @@ primitive \nodoc\ _RecSpawn
     proc.StartProcess(
       proc.StartProcessAuth(env.root),
       bp.ApplyReleaseBackpressureAuth(env.root),
-      _RecProcNotify(owner, run_id, expect_listen, peer),
+      _RecProcNotify(owner, run_id, expect_listen, peer, stdout_limit),
       path,
       args,
       [])

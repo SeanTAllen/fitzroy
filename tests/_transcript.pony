@@ -8,8 +8,12 @@ class \nodoc\ _Transcript
   var _lines: USize = 0
   var _overflow: Bool = false
 
-  new create(limit: USize = 4096) =>
-    _limit = limit
+  new create(limit: (USize | None) = None) =>
+    _limit =
+      match \exhaustive\ limit
+      | let bytes: USize => bytes
+      | None => 4096
+      end
 
   fun ref append(data: ByteSeq) =>
     let available = _limit - _bytes.size()
