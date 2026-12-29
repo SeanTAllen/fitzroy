@@ -5,6 +5,10 @@ use pt = "pony_test"
 actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
+      if env.args(1)? == "--ranges" then
+        _RangeCommand(env)
+        return
+      end
       if env.args(1)? == "--live-handover" then
         _LiveCommand(env)
         return
