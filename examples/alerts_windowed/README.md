@@ -33,6 +33,50 @@ WithdrawalAlert for a: -2001
 
 The first event has timestamp zero. The first window therefore starts at zero for any random offset. The second transaction arrives at its last nanosecond. The amounts 1000 and 1001 total 2001. The third event at 5,000,000,000 nanoseconds closes that window and starts the next one with −2001. Closing the input flushes the second window. The worker reports `records 3`.
 
+## Handle late transactions
+
+Add a fourth transaction just before the closing brace in the command above. It deposits 2001 at timestamp zero after the first window has closed.
+
+```sh
+  printf '\000\000\000\021\141\000\000\000\000\000\000\000\000\100\237\104\000\000\000\000\000'
+```
+
+Restart the receiver and worker for each run. Use the new listening port each time. The worker reports `records 4` in all three runs.
+
+- `build/release/alerts_windowed 9001` drops the late deposit. The receiver prints the same two alerts as before.
+- `build/release/alerts_windowed 9001 fire` checks the late deposit separately. The receiver prints the deposit alert twice and then the withdrawal alert.
+- `build/release/alerts_windowed 9001 oldest` adds the deposit to the open window. Its total becomes zero. The receiver prints only the first deposit alert.
+
+## Release a short-lived key
+
+Restart the receiver and run the worker in ephemeral mode.
+
+```sh
+build/release/alerts_windowed 9001 ephemeral
+```
+
+Use the new listening port for these five transactions.
+
+```sh
+{
+  printf '\000\000\000\021\141\000\000\000\000\000\000\000\000\100\217\100\000\000\000\000\000'
+  printf '\000\000\000\021\141\000\000\000\001\052\005\362\000\100\217\100\000\000\000\000\000'
+  printf '\000\000\000\021\141\000\000\000\001\052\005\362\001\077\360\000\000\000\000\000\000'
+  printf '\000\000\000\021\141\000\000\000\001\241\073\206\000\300\237\104\000\000\000\000\000'
+  printf '\000\000\000\021\141\000\000\000\001\241\073\206\000\100\247\160\000\000\000\000\000'
+} | nc -N 127.0.0.1 PORT
+```
+
+The receiver prints three lines.
+
+```text
+DepositAlert for a: 2001
+WithdrawalAlert for a: -2001
+DepositAlert for a: 3000
+```
+
+The first two deposits arrive at zero and five seconds. A third deposit one nanosecond later brings the total to 2001 and triggers the alert. The worker keeps the key for two seconds past the trigger time. At seven seconds it checks the late withdrawal separately and removes the key. The final deposit at the same timestamp starts a new window. Closing the input flushes it. The worker reports `records 5`.
+
 ## Count transactions
 
 Restart the receiver. In the second terminal, select count windows.
@@ -67,4 +111,4 @@ The worker schedules a sweep five seconds after it starts reading input and five
 
 Send a four-byte big-endian length of 17. The body contains one lowercase ASCII letter for the user, an unsigned 64-bit timestamp in nanoseconds and an IEEE 754 binary64 amount. Both numbers use big-endian byte order. The decoder rejects NaN and infinite amounts. This example uses floating-point addition. The worker adds transactions in arrival order in one pane. Floating-point addition is not associative. Regrouping the amounts can change the total enough to trigger or suppress an alert.
 
-See [Tumbling windows](../../#tumbling-windows) for the range timestamp limit, late events and the timing of partial groups.
+See [Keyed windows](../../#keyed-windows) for the range timestamp limit, late events and the timing of partial groups.

@@ -42,9 +42,10 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     : Pipeline[B, R]
   =>
     """
-    Group each key by count or time. Allow at most max_keys
-    distinct keys for the run. Use one window stage on a single plain
-    TCP worker. A result can feed another computation or a sink.
+    Group each key by count or time. Allow at most max_keys retained
+    keys. Only ephemeral windows release keys during a run. Use one
+    window stage on a single plain TCP worker. A result can feed
+    another computation or a sink.
     """
     Pipeline[B, R]._from(
       _name, _WindowPath[A, B, S](_path, _key, windows, max_keys))

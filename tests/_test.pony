@@ -142,13 +142,18 @@ actor \nodoc\ Main is pt.TestList
       let usage: String val =
         if program == "word_count" then words
         elseif program == "alerts_windowed" then
-          "usage: alerts_windowed SINK_PORT [count]\n"
+          "usage: alerts_windowed SINK_PORT [count|fire|oldest|ephemeral]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
         else "usage: " + program + " SINK_PORT\n"
         end
       for arg in ["0"; "65536"; "080"; "http"].values() do
         test(_TestStartup(program, arg, usage))
+      end
+      if program == "alerts_windowed" then
+        test(
+          _TestStartup.with_args(
+            program, "long", ["9001"; "fire"; "extra"], usage))
       end
       test(_TestStartup.with_args(program, "missing", [], usage))
       test(_TestStartup.with_args(program, "extra", ["9001"; "x"], usage))
@@ -478,6 +483,32 @@ actor \nodoc\ Main is pt.TestList
         first,
         4 where program = program))
     let high = _payment('a', 0, 2001)
+    let initial: String val = start + _payment('a', 5_000_000_000, 1000)
+    let crossed = _payment('a', 5_000_000_001, 1)
+    let removed = _payment('a', 7_000_000_000, -2001)
+    let fresh = _payment('a', 7_000_000_000, 3000)
+    test(
+      _TestPassthrough(
+        prefix + "ephemeral",
+        initial + crossed + removed + fresh,
+        first + second + "DepositAlert for a: 3000\n",
+        5 where program = program, mode = "ephemeral"))
+    let late: String val = start + last + next + high
+    test(
+      _TestPassthrough(
+        prefix + "drop", late, first + second, 4 where program = program))
+    test(
+      _TestPassthrough(
+        prefix + "fire",
+        late,
+        first + first + second,
+        4 where program = program, mode = "fire"))
+    test(
+      _TestPassthrough(
+        prefix + "oldest",
+        late,
+        first,
+        4 where program = program, mode = "oldest"))
     let zero = _payment('a', 0, 0)
     test(
       _TestPassthrough(

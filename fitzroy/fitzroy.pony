@@ -17,6 +17,21 @@ primitive Fitzroy
   to_committed_sink and either build_committed_application for one worker
   or build_committed_pair for two.
   """
+  fun ephemeral_windows(trigger_range: U64, post_trigger_range: U64)
+    : EphemeralWindowsBuilder
+  =>
+    """
+    Start a window at the first watermark for each key. Trigger when
+    the elapsed time exceeds trigger_range. Release a triggered key
+    when the elapsed time reaches the sum of both ranges. An idle
+    or end-of-input flush closes all windows and releases all keys.
+
+    Supply both ranges in nanoseconds. The trigger range must be
+    positive. The trigger range plus any delay cannot exceed
+    U64.max_value() / 2. The post-trigger range can be zero.
+    """
+    EphemeralWindowsBuilder._create(trigger_range, post_trigger_range)
+
   fun count_windows(count: USize): CountWindowsBuilder =>
     """
     Group up to count updates per key on one plain TCP worker. Supply
@@ -30,7 +45,8 @@ primitive Fitzroy
     """
     Build tumbling event-time windows on one plain TCP worker.
     Supply a positive duration in nanoseconds up to U64.max_value() / 4.
-    Fitzroy drops events before the start of the current window.
+    By default Fitzroy drops late events. Use with_late_data_policy
+    on the returned builder to select another policy.
     """
     RangeWindowsBuilder._create(range)
 

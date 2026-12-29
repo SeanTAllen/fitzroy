@@ -75,7 +75,12 @@ class _WindowStep[A: Any val, B: Any val, S: Any ref]
         _states.insert(
           stored, _Tumbling[A, B, S](stored, _windows, _watermark, offset))
       end
-    _output.input(frame, state(input, _clock.event, _watermark))
+    (let closed, let late) =
+      state(input, _clock.event, _watermark, _windows._policy())
+    if late is None then _output.input(frame, closed)
+    elseif closed is None then _output.input(frame, late)
+    else _WindowPair[B](_output, frame, closed, late)
+    end
 
   fun ref sweep(now: U64, ending: Bool) =>
     _flush = ending or ((now - _heard) >= (interval() * 2))
@@ -96,4 +101,31 @@ class _WindowStep[A: Any val, B: Any val, S: Any ref]
       else _Unreachable()
       end
     else None
+    end
+
+// A downstream stage can own a live iterator. Let the driver drain it
+// and acknowledge its writes before dispatching the late result.
+class _WindowPair[B: Any val] is _Pending
+  let _output: _WindowOutput[B]
+  let _frame: U64
+  let _closed: (B | None)
+  let _late: (B | None)
+  var _index: USize = 0
+
+  new create(
+    output: _WindowOutput[B],
+    frame: U64,
+    closed: (B | None),
+    late: (B | None))
+  =>
+    _output = output
+    _frame = frame
+    _closed = closed
+    _late = late
+
+  fun ref pull(): (_Result | None) =>
+    _index = _index + 1
+    match _index
+    | 1 => _output.input(_frame, _closed)
+    | 2 => _output.input(_frame, _late)
     end

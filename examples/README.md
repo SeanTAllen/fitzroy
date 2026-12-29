@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, tumbling windows, a computation with multiple outputs and finally checkpointing with the replay sender.
+Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, keyed windows, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -28,7 +28,7 @@ Groups transactions into pairs per user with `local_key_by`. A filter on the sou
 
 ## [alerts_windowed](alerts_windowed/)
 
-Uses `to_window` to total five seconds of transactions per user. Pass `count` to group up to four transactions per user with `count_windows`. The source reads a timestamp from each frame. The aggregation emits an alert only when the total exceeds 2000 or falls below −2000.
+Totals five seconds of transactions per user and drops late transactions by default. Pass `fire` to check each one separately or `oldest` to add it to the open window. Pass `count` to group up to four transactions per user with `count_windows`. Pass `ephemeral` to release a user’s key after the total and a retention period.
 
 ## [word_count](word_count/)
 
