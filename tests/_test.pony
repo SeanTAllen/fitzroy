@@ -203,6 +203,7 @@ actor \nodoc\ Main is pt.TestList
         bytes
       end
     _ForwardTests(test, large)
+    _DetectorTests(test)
     test(_TestPassthrough("maximum", "\x00\x10\x00\x00" + large, large, 1))
     // A frame larger than the read buffer starts the partial-frame timer.
     test(

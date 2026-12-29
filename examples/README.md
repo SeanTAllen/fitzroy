@@ -14,6 +14,10 @@ Uses `TCPSourceConfig.framed` with a `FramedSourceHandler` to read a marker and 
 
 Forwards each binary body through an identity stage and writes four zero bytes after it. Use `WorkerConfig` to split the source and sink across two processes. Add `status 0` to query each worker for cluster status, source IDs and partition assignments while it runs. Fitzroy supplies the worker codec for `Array[U8] val`.
 
+## [multi_partition_detector](multi_partition_detector/)
+
+Checks a separate sequence for each key and includes the last four numbers in each output frame. Use `key_by` with a `StateComputation` to detect gaps and duplicates. Run locally or on two workers with a codec for each reading type.
+
 ## [alerts_stateless](alerts_stateless/)
 
 Uses `Pipeline.to` to filter amounts. The computation returns an empty iterator for an amount between −1000 and 1000 inclusive. Each other amount produces one alert. The worker counts every input frame.
