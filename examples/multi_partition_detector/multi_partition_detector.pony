@@ -3,6 +3,7 @@ Check the sequence of each input key and emit its last four numbers.
 """
 use buffered = "buffered"
 use f = "fitzroy"
+use files = "files"
 use json = "json"
 use time = "time"
 
@@ -11,32 +12,77 @@ actor Main
     try
       let port = _port(env.args(1)?)?
       if port == 0 then error end
-      let worker =
-        match env.args.size()
-        | 2 => None
-        | 4 =>
-          let peer = _port(env.args(3)?)?
-          match env.args(2)?
-          | "listen" => f.WorkerConfig.listen("detector/1", peer)
-          | "connect" if peer != 0 =>
-            f.WorkerConfig.connect("detector/1", peer)
-          else error
-          end
-        else error
-        end
-      let input = f.TCPSourceConfig[Reading].u32_be(Readings, "127.0.0.1", 0)
+      let name = "multi_partition_detector"
+      let revision = "detector/1"
       let output = f.TCPSinkConfig[String](Frames, "127.0.0.1", port)
-      let source = f.Fitzroy.source[Reading]("Detector", input)
-      let traced = source.to(TraceID, 1)
-      let windows = traced.key_by(ByKey).to(TraceWindow, 1_000_000)
-      let app = windows.to_sink(output)
-        .with_codec(Readings)
-        .with_codec(TaggedReadings)
-      f.Fitzroy.build_application(env, "multi_partition_detector", app, worker)
+      match env.args.size()
+      | 2 | 4 =>
+        let worker =
+          if env.args.size() == 4 then
+            let peer = _port(env.args(3)?)?
+            match env.args(2)?
+            | "listen" => f.WorkerConfig.listen(revision, peer)
+            | "connect" if peer != 0 => f.WorkerConfig.connect(revision, peer)
+            else error
+            end
+          end
+        let input = f.TCPSourceConfig[Reading].u32_be(Readings, "127.0.0.1", 0)
+        let source = f.Fitzroy.source[Reading]("Detector", input)
+        f.Fitzroy.build_application(
+          env, name, _build[f.Plain](source, output), worker)
+      | 6 | 8 =>
+        if env.args(2)? != "checkpoint" then error end
+        let directory = env.args(3)?
+        let interval = env.args(4)?
+        let stream = env.args(5)?
+        let every = interval.u64()?
+        if (directory == "") or (interval != every.string()) or
+          (stream == "") or (stream.size() > 1_048_576)
+        then
+          error
+        end
+        let path = files.FilePath(files.FileAuth(env.root), directory)
+        let checkpoint =
+          match \exhaustive\ f.MakeCheckpointConfig(path, revision, every)
+          | let config: f.CheckpointConfig => config
+          | let _: f.CheckpointConfigError => error
+          end
+        let peer = if env.args.size() == 8 then _peer(env.args)? end
+        let input =
+          f.ReplaySourceConfig[Reading](Readings, "127.0.0.1", 0, stream)
+        let source = f.Fitzroy.replay_source[Reading]("Detector", input)
+        f.Fitzroy.build_recoverable_application(
+          env, name, _build[f.Replayable](source, output), checkpoint, peer)
+      else error
+      end
     else
       env.err.print(
-        "usage: multi_partition_detector SINK_PORT [listen|connect PEER_PORT]")
+        "usage: multi_partition_detector SINK_PORT " +
+          "[checkpoint DIR EVERY_FRAMES STREAM_ID] [listen|connect PEER_PORT]")
       env.exitcode(1)
+    end
+
+  fun _build[R: f.SourceMode](
+    source: f.Pipeline[Reading, R],
+    output: f.TCPSinkConfig[String])
+    : f.Application[R]
+  =>
+    let traced = source.to(TraceID, 1)
+    let windows = traced.key_by(ByKey).to(TraceWindow, 1_000_000, Histories)
+    windows.to_sink(output)
+      .with_codec(Readings)
+      .with_codec(TaggedReadings)
+
+  fun _peer(args: Array[String] val): f.PeerConfig ? =>
+    let port = _port(args(7)?)?
+    match args(6)?
+    | "listen" => f.MakePeerConfig.listen(port)
+    | "connect" =>
+      match \exhaustive\ f.MakePeerConfig.connect(port)
+      | let config: f.PeerConfig => config
+      | f.ZeroPeerPort => error
+      end
+    else error
     end
 
   fun _port(text: String): U16 ? =>
@@ -181,3 +227,54 @@ primitive Frames
   """
   fun apply(line: String, writer: buffered.Writer): Array[ByteSeq] val =>
     writer .> u32_be(line.size().u32()) .> write(line).done()
+
+primitive Histories is f.StateCodec[History]
+  """
+  Save four big-endian sequence numbers, oldest first, then the key.
+  """
+  fun schema(): String =>
+    """
+    Identify the first version of the history checkpoint format.
+    """
+    "history/1"
+
+  fun encode(state: History box, writer: buffered.Writer): Array[ByteSeq] val =>
+    """
+    Write four big-endian U64 values, then the UTF-8 key. An empty
+    history has four zeros and no key bytes.
+    """
+    writer
+      .> u64_be(state.oldest)
+      .> u64_be(state.second)
+      .> u64_be(state.third)
+      .> u64_be(state.latest)
+      .> write(state.key)
+      .done()
+
+  fun decode(bytes: Array[U8] val): History ? =>
+    """
+    Restore a fresh history. Reject gaps, repeats and misplaced padding.
+    """
+    if (bytes.size() < 32) or (bytes.size() > 288) then error end
+    let state = History
+    state.oldest = _read(bytes, 0)?
+    state.second = _read(bytes, 8)?
+    state.third = _read(bytes, 16)?
+    state.latest = _read(bytes, 24)?
+    _check(state.oldest, state.second)?
+    _check(state.second, state.third)?
+    _check(state.third, state.latest)?
+    if state.latest == 0 then
+      if bytes.size() != 32 then error end
+    else
+      state.key = _Key(String.from_array(bytes.trim(32)))?
+    end
+    state
+
+  fun _read(bytes: Array[U8] val, offset: USize): U64 ? =>
+    let raw = bytes.read_u64(offset)?
+    ifdef littleendian then raw.bswap() else raw end
+
+  fun _check(previous: U64, current: U64) ? =>
+    if (previous == 0) and (current == 0) then return end
+    if current != (previous +? 1) then error end

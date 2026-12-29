@@ -88,6 +88,7 @@ class \nodoc\ val _Round
   let frames: Array[String] val
   let acks: Array[U64] val
   let output: String
+  let _detector: (_CheckOutput | None)
   let pause: U64
   let fault: String
   let trial: (_CrashStep | None)
@@ -110,6 +111,30 @@ class \nodoc\ val _Round
     pause = pause'
     fault = fault'
     trial = trial'
+    _detector = None
+
+  new val detector(
+    base': U64,
+    every': U64,
+    frames': Array[String] val,
+    acks': Array[U64] val,
+    check: _CheckOutput)
+  =>
+    base = base'
+    every = every'
+    frames = frames'
+    acks = acks'
+    output = ""
+    pause = 0
+    fault = ""
+    trial = None
+    _detector = check
+
+  fun program(): String =>
+    if _detector is None then "word_count" else "multi_partition_detector" end
+
+  fun limit(): USize =>
+    if _detector is None then output.size() else 4096 end
 
   fun clean(): Bool =>
     match trial
@@ -124,6 +149,9 @@ class \nodoc\ val _Round
     end
 
   fun accepts_output(bytes: String box): Bool =>
+    match _detector
+    | let check: _CheckOutput => return check(bytes.clone())
+    end
     if (trial isnt None) and (not clean()) then output.at(bytes)
     else output == bytes
     end
@@ -306,7 +334,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
         ((_round.fault == "locks") and (id <= 2))
       then
         "tests"
-      else "word_count"
+      else _round.program()
       end
     match \exhaustive\
       _RecSpawn(_h.env, program, args, this, id where peer = listener)
@@ -410,7 +438,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
 
   be sink_received(id: USize, text: String) =>
     if _stopping then return end
-    if (id != 1) or ((_output.size() + text.size()) > _round.output.size()) then
+    if (id != 1) or ((_output.size() + text.size()) > _round.limit()) then
       _fail("unexpected sink data " + text.trim(0, 256))
       return
     end
