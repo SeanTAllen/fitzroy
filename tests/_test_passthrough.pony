@@ -6,6 +6,15 @@ use proc = "process"
 use signals = "signals"
 use time = "time"
 
+type _CheckOutput is {(String): Bool} val
+type _ExpectedOutput is (String | _CheckOutput)
+
+class \nodoc\ _CapturedOutput
+  let check: _CheckOutput
+  embed bytes: _Transcript = _Transcript
+
+  new create(check': _CheckOutput) => check = check'
+
 primitive \nodoc\ _AwaitClient
 primitive \nodoc\ _AwaitInput
 primitive \nodoc\ _AwaitDrain
@@ -38,7 +47,7 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
   let _program: String
   let _next: ((USize, String) | None)
   let _input: String
-  let _expected: String
+  let _expected: _ExpectedOutput
   let _extra: (String | None)
   let _result: _ExpectedExit
   let _mode: (String | None)
@@ -48,7 +57,7 @@ class \nodoc\ iso _TestPassthrough is pt.UnitTest
   new iso create(
     case_name: String,
     input: String,
-    expected: String,
+    expected: _ExpectedOutput,
     result: _ExpectedExit,
     next: ((USize, String) | None) = None,
     program: String = "passthrough",
@@ -131,7 +140,7 @@ actor \nodoc\ _Probe is
   (net.TCPConnectionActor & net.ClientLifecycleEventReceiver)
   let _h: pt.TestHelper
   let _input: String
-  let _expected: String
+  let _expected: (String | _CapturedOutput)
   let _result: _ExpectedExit
   let _path: files.FilePath
   let _receiver: _Receiver
@@ -173,7 +182,7 @@ actor \nodoc\ _Probe is
     h: pt.TestHelper,
     path: files.FilePath,
     input: String,
-    expected: String,
+    expected: _ExpectedOutput,
     result: _ExpectedExit,
     next: ((USize, String) | None),
     timers: time.Timers,
@@ -189,8 +198,12 @@ actor \nodoc\ _Probe is
     _pause = pause
     _next = next
     _input = input
-    _expected = expected
     _result = result
+    _expected =
+      match \exhaustive\ expected
+      | let check: _CheckOutput => _CapturedOutput(check)
+      | let text: String => text
+      end
     _path = path
     let auth = net.TCPListenAuth(h.env.root)
     _receiver = _Receiver(this, auth, result is _AwaitDrain)
@@ -323,6 +336,7 @@ actor \nodoc\ _Probe is
   fun _label(): String =>
     match files.Path.base(_path.path)
     | "multi_worker_forwarding" => "Multiworker Forwarding / Input / "
+    | "multi_partition_detector" => "multi_partition_detector / Detector / "
     | "two_sinks" => "Votes / Input / "
     | "word_count" => "Word Count / Input / "
     | "alphabet" => "Alphabet / Input / "
@@ -565,15 +579,22 @@ actor \nodoc\ _Probe is
 
   be received(bytes: String) =>
     if _state isnt _Running then return end
-    if not _expected.at(bytes, _received.isize()) then
-      _fail("wrong response at offset " + _received.string())
-    end
+    let offset = _received
     _received = _received + bytes.size()
-    if (_result is _LoseConnector) and (_received == _expected.size()) then
-      match _child
-      | let child: proc.ProcessMonitor => child.dispose()
-      else _fail("missing connector")
+    match \exhaustive\ _expected
+    | let expected: String =>
+      if not expected.at(bytes, offset.isize()) then
+        _fail("wrong response at offset " + offset.string())
       end
+      if (_result is _LoseConnector) and (_received == expected.size()) then
+        match _child
+        | let child: proc.ProcessMonitor => child.dispose()
+        else _fail("missing connector")
+        end
+      end
+    | let capture: _CapturedOutput =>
+      capture.bytes.append(bytes)
+      if capture.bytes.overflow() then _fail("output exceeds 4096 bytes") end
     end
     match _next
     | (let after: USize, _) =>
@@ -688,7 +709,11 @@ actor \nodoc\ _Probe is
     if (_second isnt None) and (not _second_closed) then return end
     if _receiver_closed then
       _state = _Done
-      _h.assert_eq[USize](_expected.size(), _received)
+      match \exhaustive\ _expected
+      | let expected: String => _h.assert_eq[USize](expected.size(), _received)
+      | let capture: _CapturedOutput =>
+        _h.assert_true(capture.check(capture.bytes.string()))
+      end
       _h.complete(true)
     elseif (_result is _WrongJob) or (_result is _OccupiedPort) then
       _receiver.verify_unused()

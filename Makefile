@@ -22,6 +22,8 @@ integration: build
 
 EXAMPLE := examples/passthrough
 FORWARD := examples/multi_worker_forwarding
+DETECTOR := examples/multi_partition_detector
+DETECTOR_SOURCES := $(DETECTOR) $(wildcard $(DETECTOR)/*.pony)
 SHORT := examples/short_frames
 ALERTS := examples/alerts_stateless
 PAIRS := examples/alerts_local_aggregations
@@ -36,7 +38,7 @@ COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
 EXTERNAL := examples/external_sender
-EXAMPLES := $(EXAMPLE) $(FORWARD) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
+EXAMPLES := $(EXAMPLE) $(FORWARD) $(DETECTOR) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
             $(PAIRS) $(TOTALS_PAIR) $(WINDOWS) $(MARKET) $(TWO_SINKS) \
             $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER) $(EXTERNAL)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
@@ -56,6 +58,9 @@ $(BUILD_DIR)/typed: tests/typed $(wildcard tests/typed/*.pony) $(LIB)
 
 $(BUILD_DIR)/passthrough: $(EXAMPLE_SOURCES) $(LIB)
 	$(PONYC) $(EXAMPLE)
+
+$(BUILD_DIR)/multi_partition_detector: $(DETECTOR_SOURCES) $(LIB)
+	$(PONYC) $(DETECTOR)
 
 $(BUILD_DIR)/multi_worker_forwarding: $(FORWARD) $(wildcard $(FORWARD)/*.pony) $(LIB)
 	$(PONYC) $(FORWARD)
@@ -102,7 +107,7 @@ $(BUILD_DIR)/receiver: $(RECEIVER) $(wildcard $(RECEIVER)/*.pony) $(LIB)
 $(BUILD_DIR)/replay_sender: $(REPLAY_SENDER_SOURCES) $(COMMON)
 	$(PONYC) $(REPLAY_SENDER)
 
-$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(MARKET_SOURCES) $(WORD_SOURCES) $(LIB)
+$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(MARKET_SOURCES) $(DETECTOR_SOURCES) $(WORD_SOURCES) $(LIB)
 	$(PONYC) tests
 
 $(BUILD_DIR)/fixture: tests/fixture $(wildcard tests/fixture/*.pony) $(COMMON)
