@@ -144,6 +144,11 @@ actor \nodoc\ _Probe is
   var _second_ready: Bool = false
   var _second_closed: Bool = false
   var _announcement: String = ""
+  var _status_port: String = ""
+  var _listener_status: String = ""
+  var _pending_port: String = ""
+  var _checked: USize = 0
+  var _checking: Bool = false
   var _port: U16 = 0
   var _pause: U64
   var _paused: Bool = false
@@ -208,6 +213,12 @@ actor \nodoc\ _Probe is
     _second_closed = true
     _complete()
 
+  fun _status_enabled(): Bool =>
+    match _mode
+    | "status" => true
+    else false
+    end
+
   fun ref _launch_ready() =>
     if (_state isnt _Running) or (_port == 0) then return end
     if (_second isnt None) and (_second_port == "") then return end
@@ -222,6 +233,10 @@ actor \nodoc\ _Probe is
     elseif _paired then
       let args = _peer_args(port.string(), "listen", "0")
       _peer = _launch_child(_ListenerCapture(this), args)
+    elseif _status_enabled() then
+      let args: Array[String] val =
+        [_path.path; port.string(); "status"; "0"; "--ponymaxthreads=2"]
+      _child = _launch_child(this, args)
     elseif _second isnt None then
       let args: Array[String] val =
         [_path.path; port.string(); extra; "--ponymaxthreads=2"]
@@ -241,12 +256,27 @@ actor \nodoc\ _Probe is
     if (_state isnt _Running) or (_announcement != "") then return end
     if not prefix.contains("\n") then return end
     try
-      let line = prefix.trim(0, prefix.find("\n")?.usize())
+      var address = prefix
+      if _status_enabled() then
+        (_listener_status, address) = _StatusAddress(prefix)?
+        if not address.contains("\n") then return end
+      end
+      let line = address.trim(0, address.find("\n")?.usize())
       let marker = "peer 127.0.0.1 "
       if not line.at(marker) then error end
       let port = line.trim(marker.size())
       if (port.u16()? == 0) or (port.u16()?.string() != port) then error end
-      _announcement = line + "\n"
+      let offset = prefix.size() - address.size()
+      _announcement = prefix.trim(0, offset + line.size() + 1)
+      if _status_enabled() then
+        _pending_port = port
+        _StatusQuery(
+          this,
+          _h.env.root,
+          _listener_status,
+          "\x00\x00\x00\x02\x00\x0b")
+        return
+      end
       let sink =
         if _result is _WrongJob then
           if _port == 1 then "2" else "1" end
@@ -260,6 +290,9 @@ actor \nodoc\ _Probe is
     end
 
   fun _peer_args(sink: String, role: String, port: String): Array[String] val =>
+    if _status_enabled() then
+      return [_path.path; sink; role; port; "status"; "0"; "--ponymaxthreads=2"]
+    end
     let option = if _second isnt None then _second_port else _mode end
     match option
     | let value: String =>
@@ -274,7 +307,7 @@ actor \nodoc\ _Probe is
       proc.StartProcess(
         proc.StartProcessAuth(_h.env.root),
         bp.ApplyReleaseBackpressureAuth(_h.env.root),
-        _Capture(observer),
+        _Capture(observer where lines = if _status_enabled() then 3 else 2 end),
         _path,
         args,
         [])
@@ -362,12 +395,18 @@ actor \nodoc\ _Probe is
     if _address == "" then
       if not prefix.contains("\n") then return end
       try
-        let line = prefix.trim(0, prefix.find("\n")?.usize())
+        var address = prefix
+        if _status_enabled() then
+          (_status_port, address) = _StatusAddress(prefix)?
+          if not address.contains("\n") then return end
+        end
+        let line = address.trim(0, address.find("\n")?.usize())
         let marker = "listening 127.0.0.1 "
         if not line.at(marker) then error end
         let port = line.trim(marker.size())
         if (port.u16()? == 0) or (port.u16()?.string() != port) then error end
-        _address = line + "\n"
+        let offset = prefix.size() - address.size()
+        _address = prefix.trim(0, offset + line.size() + 1)
         if _result is _AwaitClient then return end
         _socket =
           net.TCPConnection.client(
@@ -404,11 +443,37 @@ actor \nodoc\ _Probe is
     _receiver_ready = true
     _start()
 
+  be status_received() =>
+    if _state isnt _Running then return end
+    if _pending_port != "" then
+      let args = _peer_args(_port.string(), "connect", _pending_port)
+      _pending_port = ""
+      _child = _launch_child(this, args)
+    else
+      _checked = _checked + 1
+      _checking = false
+      _start()
+    end
+
   fun ref _start() =>
     if not _receiver_ready then return end
     if (_second isnt None) and (not _second_ready) then return end
     if _state isnt _Running then return end
     if _started or (not _connected) or (not _ready) then return end
+    if _status_enabled() then
+      if _checking then return end
+      if (_checked == 0) or (_paired and (_checked == 1)) then
+        _checking = true
+        let port = if _checked == 0 then _status_port else _listener_status end
+        _StatusQuery(
+          this,
+          _h.env.root,
+          port,
+          _StatusExpected.running(_paired),
+          if _checked == 1 then 32 else 0 end)
+        return
+      end
+    end
     _started = true
     if _result is _LosePeer then
       match _peer

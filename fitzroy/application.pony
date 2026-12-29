@@ -20,7 +20,8 @@ class val Application[R: SourceMode = Plain]
 
   fun _label(name: String): String => _start.label(name)
 
-  fun _launch(env: Env, name: String) => _start(env, name)
+  fun _launch(env: Env, name: String, status: (U16 | None) = None) =>
+    _start(env, name, status)
 
   fun _launch_recoverable(
     env: Env,

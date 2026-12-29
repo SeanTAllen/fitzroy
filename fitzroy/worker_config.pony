@@ -28,7 +28,12 @@ class val WorkerConfig
     _revision = revision
     _port = port
 
-  fun _start(env: Env, name: String, app: Application[Plain]) =>
+  fun _start(
+    env: Env,
+    name: String,
+    app: Application[Plain],
+    status: (U16 | None) = None)
+  =>
     let label = app._label(name)
     if (not _listen) and (_port == 0) then
       _fail(env, label, "peer port must be nonzero")
@@ -41,10 +46,10 @@ class val WorkerConfig
         if _listen then
           let routes = job.routes
           let receiver = recover iso routes.receiver(routes.preferred())? end
-          _Accept(env, label, job, _port, consume receiver)
+          _Accept(env, label, job, _port, consume receiver, status)
         else
           let sender = recover iso _PlainInput.connect(job)? end
-          _Run.connect(env, label, job, _port, consume sender)
+          _Run.connect(env, label, job, _port, consume sender, status)
         end
       else
         _fail(env, label, "cannot bind worker")

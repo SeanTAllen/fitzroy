@@ -32,19 +32,29 @@ actor _Run is net.TCPListenerActor
   embed _life: _Lifecycle
   var _records: U64 = 0
   var _merge: (_MergeStart | None) = None
+  var _status: (_StatusListener | None) = None
+  var _pending_peer: ((_Job, U16) | None) = None
 
   new create(
     env: Env,
     label: String,
     config: _Endpoints,
-    input: _PlainInput iso)
+    input: _PlainInput iso,
+    status: (U16 | None) = None)
   =>
     _env = env
     _label = label
     _config = config
     _input = consume input
     _life = _Lifecycle(_Connecting)
-    _sink = _OpenOutputs(this, net.TCPConnectAuth(env.root), config)
+    _sink = None
+    match status
+    | let port: U16 => _status = _StatusListener(env.root, this, port)
+    else _open_local()
+    end
+
+  fun ref _open_local() =>
+    _sink = _OpenOutputs(this, net.TCPConnectAuth(_env.root), _config)
     _startup.start()
 
   new connect(
@@ -52,7 +62,8 @@ actor _Run is net.TCPListenerActor
     label: String,
     job: _PlainJob,
     port: U16,
-    input: _PlainInput iso)
+    input: _PlainInput iso,
+    status: (U16 | None) = None)
   =>
     _env = env
     _label = label
@@ -65,8 +76,52 @@ actor _Run is net.TCPListenerActor
       end
     _input = consume input
     _life = _Lifecycle(_Connecting)
-    _sink = _Connect(this, net.TCPConnectAuth(env.root), job, port)
+    _sink = None
+    match (status, job)
+    | (let requested: U16, let plain: _Job) =>
+      _pending_peer = (plain, port)
+      _status = _StatusListener(env.root, this, requested)
+    else _connect_peer(job, port)
+    end
+
+  fun ref _connect_peer(job: _PlainJob, port: U16) =>
+    _sink = _Connect(this, net.TCPConnectAuth(_env.root), job, port)
     _startup.start()
+
+  be status_lost() =>
+    _env.err.print(_label + " / status / listener closed")
+
+  be status_bound(port: U16) =>
+    if (_status is None) or (_sink isnt None) then return end
+    let peer: U16 =
+      match _pending_peer
+      | (_, let p: U16) => p
+      else 0
+      end
+    if not _StatusPort.available(port, _config, peer) then
+      _fail("status / port conflict")
+      return
+    end
+    _env.out.print("status 127.0.0.1 " + port.string())
+    _env.out.flush()
+    match _pending_peer = None
+    | (let job: _Job, let service: U16) => _connect_peer(job, service)
+    else _open_local()
+    end
+
+  be status_query(client: _StatusClient) =>
+    client.reply(_life.status(), _config_is_pair())
+
+  fun _config_is_pair(): Bool =>
+    match _sink
+    | let _: _Connect => true
+    else false
+    end
+
+  fun ref _stop_status() =>
+    match _status = None
+    | let listener: _StatusListener => listener.stop()
+    end
 
   new coordinated(
     env: Env,
@@ -303,6 +358,7 @@ actor _Run is net.TCPListenerActor
       if _life.releasing() then source.release_store() end
     | let _: _Source =>
       if not _life.drained() then return end
+      _stop_status()
       _env.out.print("records " + _records.string())
     | None => _Unreachable()
     end
@@ -324,6 +380,7 @@ actor _Run is net.TCPListenerActor
   fun ref _retire(): Bool =>
     let listening = _life.listening()
     if not _life.fail() then return false end
+    _stop_status()
     _startup.dispose()
     if listening then _socket.close() end
     true

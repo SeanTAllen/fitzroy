@@ -139,13 +139,19 @@ class \nodoc\ iso _Capture is proc.ProcessNotify
   embed _err: _Transcript = _Transcript
   embed _completion: _Completion = _Completion
   let _stop_after_output: Bool
+  let _lines: USize
 
-  new iso create(worker: _Observer, stop_after_output: Bool = false) =>
+  new iso create(
+    worker: _Observer,
+    stop_after_output: Bool = false,
+    lines: USize = 2)
+  =>
+    _lines = lines
     _worker = worker
     _stop_after_output = stop_after_output
 
   fun ref stdout(process: proc.ProcessMonitor ref, data: Array[U8] iso) =>
-    match _out.startup(consume data)
+    match _out.startup(consume data, _lines)
     | let prefix: String => _worker.output(prefix)
     end
     _check_stop(process)

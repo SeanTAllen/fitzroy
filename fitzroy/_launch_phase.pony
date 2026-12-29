@@ -1,5 +1,5 @@
-// Each listener accepts one connection. Ignore late callbacks, including
-// timer cancellation after the worker has started.
+// Source and peer listeners accept one connection each. Ignore late
+// callbacks, including timer cancellation after the worker has started.
 class _Lifecycle
   var _phase: _LaunchPhase
 
@@ -17,6 +17,8 @@ class _Lifecycle
   fun ref finished(): Bool => _enter(_phase.finished())
   fun ref fail(): Bool => _enter(_phase.fail())
 
+  fun status(): _StatusPhase => _phase.status()
+
   fun restoring(): Bool => _phase is _Restoring
   fun listening(): Bool => _phase is _Listening
   fun starting(): Bool => _phase is _Starting
@@ -28,6 +30,7 @@ class _Lifecycle
     true
 
 trait val _BeforeStart is _LaunchPhase
+  fun val status(): _StatusPhase => _Uninitialized
   fun val setup(): Bool => true
   fun val drain(): _LaunchPhase => this
   fun val drained(): _LaunchPhase => this
@@ -45,6 +48,7 @@ trait val _AfterStart is _LaunchPhase
   fun val started(): _LaunchPhase => this
 
 trait val _LaunchPhase
+  fun val status(): _StatusPhase
   fun val restored(): _LaunchPhase
   fun val connected(): _LaunchPhase
   fun val bound(): _LaunchPhase
@@ -99,6 +103,7 @@ primitive _Starting is _BeforeStart
   fun val accept(): _LaunchPhase => this
 
 primitive _Running is _AfterStart
+  fun val status(): _StatusPhase => _Running
   fun val drain(): _LaunchPhase => _Draining
   fun val finished(): _LaunchPhase => _Finished
   fun val fail(): _LaunchPhase => _Finished
@@ -108,6 +113,7 @@ primitive _Running is _AfterStart
   fun val released(): _LaunchPhase => this
 
 primitive _Draining is _AfterStart
+  fun val status(): _StatusPhase => _Draining
   fun val drained(): _LaunchPhase => _Finished
   fun val releasing(): _LaunchPhase => _Releasing
   fun val fail(): _LaunchPhase => _Finished
@@ -117,6 +123,7 @@ primitive _Draining is _AfterStart
   fun val finished(): _LaunchPhase => this
 
 primitive _Releasing is _AfterStart
+  fun val status(): _StatusPhase => _Draining
   fun val released(): _LaunchPhase => _Finished
 
   fun val drain(): _LaunchPhase => this
@@ -126,6 +133,7 @@ primitive _Releasing is _AfterStart
   fun val fail(): _LaunchPhase => this
 
 primitive _Finished is _AfterStart
+  fun val status(): _StatusPhase => _Finished
   fun val drain(): _LaunchPhase => this
   fun val drained(): _LaunchPhase => this
   fun val releasing(): _LaunchPhase => this

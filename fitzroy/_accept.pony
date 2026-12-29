@@ -10,19 +10,54 @@ actor _Accept is net.TCPListenerActor
   embed _startup: _Startup = _Startup(this)
   var _worker: (_Receive | _CoordReceive | None) = None
   embed _life: _Lifecycle = _Lifecycle(_Binding)
+  var _status: (_StatusListener | None) = None
+  var _peer_port: U16 = 0
 
   new create(
     env: Env,
     label: String,
     job: _Job,
     port: U16,
-    head: _Inbound iso)
+    head: _Inbound iso,
+    status: (U16 | None) = None)
   =>
     _env = env
     _label = label
     _job = job
     _head = consume head
-    _listen(port)
+    match status
+    | let requested: U16 =>
+      _peer_port = port
+      _status = _StatusListener(env.root, this, requested)
+    else _listen(port)
+    end
+
+  be status_lost() =>
+    _env.err.print(_label + " / status / listener closed")
+
+  be status_bound(port: U16) =>
+    if _status is None then return end
+    match _job
+    | let plain: _Job =>
+      if not _StatusPort.available(port, plain.endpoints, _peer_port) then
+        _fail("status / port conflict")
+        return
+      end
+    else
+      _Unreachable()
+      return
+    end
+    _env.out.print("status 127.0.0.1 " + port.string())
+    _env.out.flush()
+    _listen(_peer_port)
+
+  be status_query(client: _StatusClient) =>
+    client.reply(_life.status(), true)
+
+  fun ref _stop_status() =>
+    match _status = None
+    | let listener: _StatusListener => listener.stop()
+    end
 
   new merged(
     env: Env,
@@ -108,8 +143,15 @@ actor _Accept is net.TCPListenerActor
     if not _life.started() then return end
     _startup.dispose()
 
+  be draining() => _life.drain()
+
   be finished(count: U64) =>
-    if not _life.finished() then return end
+    match _job
+    | let _: _Job => if not _life.drained() then return end
+    else
+      if not _life.finished() then return end
+    end
+    _stop_status()
     _env.out.print("records " + count.string())
 
   be suspend_startup() =>
@@ -125,6 +167,7 @@ actor _Accept is net.TCPListenerActor
   fun ref _fail(reason: String) =>
     let listening = _life.listening()
     if not _life.fail() then return end
+    _stop_status()
     _startup.dispose()
     if listening then _socket.close() end
     match _head = None

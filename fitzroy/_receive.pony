@@ -165,7 +165,9 @@ actor _Receive is
       | let pair: _MergeSuffix =>
         _link.wait.start(_link, 10)
         pair.finish(_replies.count)
-      else (_sink as _LocalSink).drain(_replies.count)
+      else
+        _owner.draining()
+        (_sink as _LocalSink).drain(_replies.count)
       end
     | _WaitValue => _link.wait.start(_link, 30)
     | _CloseFrame =>
