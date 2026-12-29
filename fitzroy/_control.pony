@@ -3,6 +3,9 @@ use m = "msgpack"
 
 type _PlainJob is (_Job | _MergeJob)
 
+primitive _FrameEnd
+primitive _FrameClosed
+primitive _FrameProgress
 primitive _BothBound
 primitive _Joining
 primitive _Hello
@@ -17,7 +20,8 @@ primitive _Mismatch
 primitive _Data
 
 type _Progress is ((_Busy | _Credit), U64)
-type _Ending is (_End | _Drained | _Confirm | _Joining)
+type _FrameSignal is (_FrameEnd | _FrameClosed | _FrameProgress)
+type _Ending is (_End | _Drained | _Confirm | _Joining | _FrameSignal)
 type _Totals is (_Ending, U64, U64)
 type _Control is (_Hello | _Ready | _Started | _BothBound | _Progress | _Totals)
 type _Message is (_Control | _Mismatch | _Data)
@@ -53,6 +57,13 @@ primitive _Signals
         | _Joining =>
           if not _merged(job) then error end
           11
+        | let group: _FrameSignal =>
+          _check_frame(job, last, count)?
+          match \exhaustive\ group
+          | _FrameEnd => 12
+          | _FrameClosed => 13
+          | _FrameProgress => 14
+          end
         end
       _start(body, 4, kind)
       m.MessagePackEncoder.uint(body, last)
@@ -63,6 +74,22 @@ primitive _Signals
     let output = prefix.done()
     output.append(body.done())
     consume output
+
+  fun expanding(job: _PlainJob): Bool =>
+    match job
+    | let pair: _MergeJob => pair.left_limit > 1
+    else false
+    end
+
+  fun _check_frame(job: _PlainJob, seq: U64, frame: U64) ? =>
+    if (not expanding(job)) or (seq == 0) or (frame == 0) then error end
+
+  fun _frame(input: m.ZeroCopyReader, job: _PlainJob, kind: _FrameSignal)
+    : _Totals ?
+  =>
+    let msg = _totals(input, kind)?
+    _check_frame(job, msg._2, msg._3)?
+    msg
 
   fun _merged(job: _PlainJob): Bool =>
     match job
@@ -127,6 +154,9 @@ primitive _Signals
       | (9, 4) => _totals(input, _Confirm)?
       | (10, 2) if _merged(job) => _BothBound
       | (11, 4) if _merged(job) => _totals(input, _Joining)?
+      | (12, 4) => _frame(input, job, _FrameEnd)?
+      | (13, 4) => _frame(input, job, _FrameClosed)?
+      | (14, 4) => _frame(input, job, _FrameProgress)?
       else error
       end
     if input.size() != 0 then error end
@@ -160,6 +190,6 @@ class val _V1LinkCodec is _LinkCodec[_Control, _Message]
   fun allow_pipelined(message: _Message): Bool =>
     match message
     | _Started => not _Signals._merged(_job)
-    | (_Busy, _) | (_Joining, _, _) => true
+    | (_Busy, _) | (_Joining, _, _) | (_FrameProgress, _, _) => true
     else false
     end

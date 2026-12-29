@@ -110,7 +110,8 @@ primitive _Describe
     revision: String,
     inputs: _MergedEndpoints,
     branches: _MergeBranches,
-    shared: _BranchEdges)
+    shared: _BranchEdges,
+    expanding: Bool)
     : String ?
   =>
     (let left, let right) = inputs
@@ -118,7 +119,7 @@ primitive _Describe
     let out: buffered.Writer = buffered.Writer
     m.MessagePackEncoder.array(out, 10)
     m.MessagePackEncoder.uint(out, _Wire.version())
-    _bin(out, "merge/1")?
+    _bin(out, if expanding then "merge/2" else "merge/1" end)?
     _bin(out, name)?
     _bin(out, revision)?
     m.MessagePackEncoder.array(out, 7)

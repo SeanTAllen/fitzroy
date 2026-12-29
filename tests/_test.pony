@@ -114,7 +114,7 @@ actor \nodoc\ Main is pt.TestList
         "two_sinks", "peer", ["1"; "2"; "connect"; "0"], usage_two))
     let usage_totals: String val =
       "usage: local_totals SINK_PORT (listen|connect) PEER_PORT " +
-      "[LEFT_PORT RIGHT_PORT]\n"
+      "[LEFT_PORT RIGHT_PORT | units]\n"
     test(
       _TestStartup.with_args(
         "local_totals", "missing", ["1"; "listen"; "0"; "0"], usage_totals))
@@ -136,6 +136,12 @@ actor \nodoc\ Main is pt.TestList
     test(_TestLocalTotals("bad-left"))
     test(_TestLocalTotals("bad-right"))
     test(_TestLocalTotals("mismatch"))
+    test(_TestLocalTotals("units"))
+    test(_TestLocalTotals("units-left"))
+    test(_TestLocalTotals("units-right"))
+    test(_TestLocalTotals("units-empty"))
+    test(_TestLocalTotals("units-filtered"))
+    test(_TestLocalTotals("units-limit"))
     test(_TestLocalTotals("left"))
     test(_TestLocalTotals("right"))
     test(_TestLocalTotals("empty"))

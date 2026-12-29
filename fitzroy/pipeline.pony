@@ -26,8 +26,7 @@ class val Pipeline[A: Any val, R: SourceMode = Plain]
     key. After a global selection, local stages stay on the sink worker.
 
     Before a two-worker merge, each source worker runs its local
-    stages. Set max_outputs to 1 on the last stateless stage of the
-    left branch if it has one.
+    stages. The listener finishes each frame before switching inputs.
 
     Use a plain TCP source. Replayable runs reject local state at startup.
     """

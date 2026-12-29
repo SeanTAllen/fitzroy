@@ -38,6 +38,7 @@ class _MergeTurns
   var _first: _MergeLane
   var _active: (_MergeLane | None) = None
   var _draining: Bool = false
+  var _reserved: Bool = false
 
   new create(left: _Head, right: _Head, position: U64 = 0) =>
     _left = _MergeLane(left, _LeftInput)
@@ -60,6 +61,12 @@ class _MergeTurns
 
   fun ref finish(side: _InputSide) => _lane(side).ended = true
 
+  fun ref reserve() => _reserved = true
+
+  fun ref release() =>
+    if not _reserved then _Unreachable() end
+    _reserved = false
+
   fun ref written(): Bool => _driver.written()
 
   fun ref next(): _MergeTurn =>
@@ -73,7 +80,10 @@ class _MergeTurns
       return _result(current, _driver.resume())
     end
     let lane =
-      if _first.payload isnt None then _first
+      if _reserved then
+        if _left.payload is None then return _MergeWait end
+        _left
+      elseif _first.payload isnt None then _first
       elseif _left.payload isnt None then _left
       elseif _right.payload isnt None then _right
       elseif _left.ended and _right.ended then

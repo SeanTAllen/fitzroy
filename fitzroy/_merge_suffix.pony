@@ -87,6 +87,16 @@ actor _MergeSuffix is (_SinkOwner & _MergePump)
     _turns.finish(side)
     _pump()
 
+  be close_frame(seq: U64, frame': U64) =>
+    if _stopped then return end
+    if not _left.finish(seq, frame') then
+      _fail("peer / invalid frame boundary")
+      return
+    end
+    _turns.release()
+    _peer.released()
+    _pump()
+
   be finish(count: U64) =>
     if _stopped then return end
     _remote_count = count
@@ -109,7 +119,9 @@ actor _MergeSuffix is (_SinkOwner & _MergePump)
 
   fun ref _credit(side: _InputSide) =>
     if side is _RightInput then _right.credit()
-    else _peer.completed(_left.sequence, _left.original_frame())
+    else
+      if _left.expanding() then _turns.reserve() end
+      _peer.completed(_left.sequence, _left.original_frame())
     end
 
   fun ref _drain() =>

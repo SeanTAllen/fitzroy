@@ -32,10 +32,13 @@ interface val _Launch
 // A bare driver could bypass the commit protocol and write to a raw sink.
 class _PlainInput
   let driver: _Driver
+  var expanding: Bool = false
 
   new create(launch: _Launch) => driver = launch.bind_plain()
 
-  new merged(job: _MergeJob) ? => driver = job.sender()?
+  new merged(job: _MergeJob) ? =>
+    driver = job.sender()?
+    expanding = job.left_limit > 1
 
   new connect(job: _Job) ? =>
     driver = job.routes.sender(job.routes.preferred())?

@@ -46,3 +46,26 @@ listen a 11 18 listen 23
 ```
 
 The connector reports two input frames. The listener reports four. When both senders run at once, the order across inputs can change. Each source keeps its own order. The final global total remains 23.
+
+## Expand the left input
+
+Restart the receiver. Run both workers with `units` as the last argument. Use the new peer port.
+
+```sh
+build/release/local_totals 9001 listen 0 units
+build/release/local_totals 9001 connect PEER_PORT units
+```
+
+Send the same frames to the new input ports. Wait for five lines from the left input before sending the right payments. The connector splits each left payment into units before updating the subtotal. Each unit still belongs to its original frame. The example sets a limit of ten units per left payment. A larger payment stops the run after the first ten units. Fitzroy does not roll back earlier writes.
+
+```text
+connect a 1 1 listen 1
+connect a 1 2 listen 2
+connect a 1 3 listen 3
+connect a 1 4 listen 4
+connect a 1 5 listen 5
+listen a 7 7 listen 12
+listen a 11 18 listen 23
+```
+
+The frame counts stay at two and four. If you send to both inputs at once, a right payment can come between the two left payments. It cannot come between units from the same payment.

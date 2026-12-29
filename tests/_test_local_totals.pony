@@ -48,6 +48,7 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
   let _h: pt.TestHelper
   let _binary: files.FilePath
   let _mode: String
+  let _units: Bool
   let _receiver: _Receiver
   var _sink: String = ""
   var _left: (proc.ProcessMonitor | None) = None
@@ -64,7 +65,8 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
   new create(h: pt.TestHelper, binary: files.FilePath, mode: String) =>
     _h = h
     _binary = binary
-    _mode = mode
+    _units = mode.at("units")
+    _mode = if mode.at("units-") then mode.trim(6) else mode end
     _receiver =
       _Receiver(this, net.TCPListenAuth(h.env.root), false, mode.at("bind-"))
 
@@ -77,7 +79,9 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
     let role = if left then "connect" else "listen" end
     let sink = if left and (_mode == "mismatch") then "1" else _sink end
     let args: Array[String] val =
-      if _mode.at("bind-") then
+      if _units then
+        [_binary.path; sink; role; port; "units"; "--ponymaxthreads=2"]
+      elseif _mode.at("bind-") then
         let a = if _mode == "bind-left" then sink else "0" end
         let b = if _mode == "bind-left" then "0" else sink end
         [_binary.path; sink; role; port; a; b; "--ponymaxthreads=2"]
@@ -124,6 +128,13 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
     if (_a == "") or (_b == "") then return end
     let auth = net.TCPConnectAuth(_h.env.root)
     let frame = "\x00\x00\x00\x02"
+    if _mode == "limit" then
+      if _client_a is None then
+        let data: String val = frame + "a\x0b" + frame + "a\x02"
+        _client_a = _MergeClient(this, auth, _a, data, false, "127.0.0.1")
+      end
+      return
+    end
     if _mode == "bad-left" then
       if _client_a is None then
         _client_a =
@@ -149,8 +160,9 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
         end
       _client_a = _MergeClient(this, auth, _a, data, false, "127.0.0.1")
     end
+    let lines: USize = if _units then 5 else 2 end
     if (_client_b is None) and
-      ((_mode != "left") or (_bytes.count("\n") == 2))
+      ((_mode != "left") or (_bytes.count("\n") == lines))
     then
       let last = if _mode == "distinct" then "b" else "a" end
       let data: String val = frame + "a\x07" + frame + last + "\x0b"
@@ -182,13 +194,15 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
         if overflow then error end
         let code = (status as proc.Exited).exit_code()
         match _mode
-        | "bad-left" | "bad-right" | "mismatch" | "bind-left" | "bind-right" =>
+        | "bad-left" | "bad-right" | "mismatch" | "bind-left" | "bind-right"
+        | "limit" =>
           _h.assert_eq[I32](1, code)
           _h.assert_false(out.contains("records "))
           let reason =
             match (_mode, left)
             | ("bind-left", true) => "setup / listen failed"
             | ("bind-right", false) => "right / setup / listen failed"
+            | ("limit", true) => "stage 1 / Unit payments / output limit 10"
             | ("bad-left", true) => "input / decode failed"
             | ("bad-right", false) => "right / input / decode failed"
             | ("mismatch", true) => "peer / job mismatch"
@@ -258,10 +272,15 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
         match line.split(" ")(0)?
         | "connect" =>
           left = left + 1
-          if left == 1 then ("connect a 2 2", USize(2))
+          if _units then
+            ("connect a 1 " + left.string(), USize(1))
+          elseif left == 1 then ("connect a 2 2", USize(2))
           else ("connect a 3 5", USize(3))
           end
         | "listen" =>
+          if _units then
+            _h.assert_true((left == 0) or (left == 2) or (left == 5))
+          end
           right = right + 1
           if right == 1 then ("listen a 7 7", USize(7))
           elseif _mode == "distinct" then ("listen b 11 11", USize(11))
@@ -273,8 +292,14 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
       expected.append(prefix + " listen " + sum.string() + "\n")
     end
     _h.assert_eq[String](expected.clone(), _bytes)
+    if _mode == "limit" then
+      _h.assert_eq[USize](10, left)
+      _h.assert_eq[USize](0, right)
+      return
+    end
     let skip = (_mode == "empty") or (_mode == "filtered")
-    _h.assert_eq[USize](if skip then 0 else 2 end, left)
+    let sent: USize = if _units then 5 else 2 end
+    _h.assert_eq[USize](if skip then 0 else sent end, left)
     _h.assert_eq[USize](2, right)
     _h.assert_eq[USize](if skip then 18 else 23 end, sum)
 

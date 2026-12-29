@@ -44,7 +44,7 @@ actor _Receive is
     _job = job
     _head = consume heads
     _link = _Link[_Control, _Message](_V1LinkCodec(job), this)
-    _replies = _Replies(job.cut.one_per_frame, true)
+    _replies = _Replies(job.cut.one_per_frame, true, job.left_limit > 1)
     let auth = net.TCPServerAuth(net.TCPListenAuth(env.root))
     _link.socket = net.TCPConnection.server(auth, fd, this, this)
 
@@ -103,6 +103,14 @@ actor _Receive is
     else fail("peer / invalid completion")
     end
 
+  be released() =>
+    if _link.stopped then return end
+    try
+      _link.wait.cancel(_link)
+      _apply(_replies.released(_link.idle())?)?
+    else fail("peer / invalid frame completion")
+    end
+
   be right_ready() =>
     if not _link.stopped then _owner.started() end
 
@@ -159,6 +167,12 @@ actor _Receive is
         pair.finish(_replies.count)
       else (_sink as _LocalSink).drain(_replies.count)
       end
+    | _WaitValue => _link.wait.start(_link, 30)
+    | _CloseFrame =>
+      _link.wait.start(_link, 30)
+      (_merged as _MergeSuffix).close_frame(seq, _replies.counts.last_frame())
+    | _ScheduleClosed =>
+      _next((_FrameClosed, seq, _replies.counts.last_frame()))
     | _Joining => _link.signal((_Joining, seq, _replies.count))?
     | _ReplaceJoining =>
       _link.replace_heartbeat((_Drained, seq, _replies.count))?
