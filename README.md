@@ -333,7 +333,7 @@ let worker = f.WorkerConfig.connect("word-count/1", port)
 f.Fitzroy.build_application(env, "Word Count", app, worker)
 ```
 
-The peer connection uses plaintext TCP on IPv4 loopback. Fitzroy does not authenticate the processes. After each worker validates its configuration and binds its stages, it has 30 seconds to complete network setup. This includes the connection from the input sender.
+The peer connection uses plaintext TCP on IPv4 loopback. Fitzroy does not authenticate the processes. Each worker validates its configuration and binds its stages and any status listener. It then has 30 seconds to complete data network setup. This includes the connection from the input sender.
 
 Before opening application sockets, the workers compare the application and source names, endpoint addresses and ports, framing mode and header length, stage names and limits, the selector kind and scope for each keyed stage, codec schemas for the stream types in the pipeline and where the pipeline splits. Use the same spelling for addresses. Each encoded job description can use up to 1 MiB, excluding the handshake header.
 
@@ -344,6 +344,26 @@ For one source, Fitzroy splits the pipeline automatically. The listening worker 
 The connecting worker waits for the listening worker to finish each transfer. During processing, the listening worker sends a progress message every 10 seconds if no peer write is pending. Once the connecting worker finishes writing a transfer, it stops the run if it receives neither progress nor completion for 30 seconds. Progress messages indicate that the network actor can respond. A computation on the listening worker can still take an unlimited amount of time. After sending the first value from a left frame, the connector can report progress only between iterator calls. A slow call can exceed the listener's 30-second deadline.
 
 Check both process exit codes. Each worker prints `records COUNT` on success. With one source, both counts include every original input frame, even a frame that produces no output. For a [merge on two workers](#merge-on-two-workers), the connector counts left frames and the listener counts both inputs. A failure during the final exchange can leave one process reporting success while the other fails. Fitzroy does not retry the connection or roll back output.
+
+### Query cluster status
+
+Use `Fitzroy.build_application_with_status` for one plain TCP input. Choose an available loopback port with zero or specify a port number. Use a different port number from the source, each sink and the peer, even on different hosts. The worker checks the assigned number before it opens data connections. A conflict stops startup. If the OS assigns a conflicting number, retry with a different port.
+
+```pony
+f.Fitzroy.build_application_with_status(env, "Word Count", app, 0, worker)
+```
+
+The worker prints `status 127.0.0.1 PORT` before its peer or source address. Keep track of which process printed each address. The status listener accepts up to eight simultaneous connections. Each connection has five seconds to complete one query. Send the six bytes `00 00 00 02 00 09` in hexadecimal. The worker sends one reply and closes the connection. A malformed query stops only that connection.
+
+Each response starts with a four-byte big-endian length. It counts the two-byte big-endian message ID and the body. ID 11 has no body. It means that startup is incomplete. ID 10 carries a JSON object with these fields.
+
+- `worker_names` lists `initializer` for a local job. Both members of a pair list `initializer` for the listener and `worker1` for the connector.
+- `worker_count` is the number of names.
+- `processing_messages` is true after this worker starts processing and false when it starts to drain. A worker waiting for more input still reports true.
+
+Each worker reports its own state. The two workers can enter or leave processing at different times. The names describe the configured job. They do not prove that the other process is alive. A missing or incomplete reply gives no status. The listener closes when the worker finishes or fails. If the status listener closes unexpectedly after startup, the worker reports the loss on stderr and continues processing.
+
+See [Query the workers](examples/multi_worker_forwarding/#query-the-workers) for the shell commands.
 
 ### Worker codecs
 
@@ -507,11 +527,11 @@ Use `TCPSourceConfig[A].u32_be` for a four-byte big-endian length. For another f
 
 The [decoder](fitzroy/source_handler.pony) receives one complete body, including an empty body for a zero length. A body can contain up to 1 MiB. The [encoder](fitzroy/tcp_sink_encoder.pony) receives a fresh writer and can return up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. A zero-byte result sends no bytes.
 
-For raw sinks, each network setup phase has a 30-second deadline. See [committed output](#committed-output) for receiver deadlines. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. Time spent waiting for a window sweep while reads are paused does not count toward the partial frame deadline. The worker pauses each input after it reads a complete frame. It resumes that input after it processes the frame and completes all writes for it. During a merge, the other input can still read one frame or time out on a partial frame. After setup, an input can wait indefinitely between frames.
+For raw sinks, each data connection setup phase has a 30-second deadline. These deadlines start after the optional status listener binds. Each status query has a separate five-second deadline. See [committed output](#committed-output) for receiver deadlines. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. Time spent waiting for a window sweep while reads are paused does not count toward the partial frame deadline. The worker pauses each input after it reads a complete frame. It resumes that input after it processes the frame and completes all writes for it. During a merge, the other input can still read one frame or time out on a partial frame. After setup, an input can wait indefinitely between frames.
 
 For plain TCP sources, close the sender's write side to end input. (Replay sources end input with `END(last_frame)`.) The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
 
-A truncated or oversized frame, a decode error, an output limit violation or a timeout stops the run. The run also fails if the worker detects a receiver close before it starts closing the output connection. On failure, the worker prints a diagnostic on stderr and sets a nonzero process exit code.
+A truncated or oversized frame, a decode error, an output limit violation or a data connection timeout stops the run. A status query timeout closes only that query connection. The run also fails if the worker detects a receiver close before it starts closing the output connection. On failure, the worker prints a diagnostic on stderr and sets a nonzero process exit code.
 
 ## Build and test
 

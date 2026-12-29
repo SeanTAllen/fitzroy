@@ -49,6 +49,9 @@ actor \nodoc\ Main is pt.TestList
 
   fun tag tests(test: pt.PonyTest) =>
     test(_TestFrames)
+    test(_TestStatusPhase)
+    test(_TestStatusPort)
+    test(_TestStatusWire)
     test(_TestOutputsProgress)
     test(_TestOutputsBuffers)
     test(_TestOutputsRoute)

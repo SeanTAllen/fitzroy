@@ -16,14 +16,14 @@ class \nodoc\ _Transcript
     if data.size() > available then _overflow = true end
     _bytes.append(data, 0, available)
 
-  fun ref startup(data: ByteSeq): (String | None) =>
+  fun ref startup(data: ByteSeq, lines_to_send: USize = 2): (String | None) =>
     """
-    Publish the prefix when either of the first two lines completes.
+    Publish the prefix when one of the startup lines completes.
     A worker can announce its address and readiness separately.
     """
     let offset = _bytes.size()
     append(data)
-    if _lines < 2 then
+    if _lines < lines_to_send then
       let lines = _bytes.count("\n", offset.isize())
       if lines > 0 then
         _lines = _lines + lines

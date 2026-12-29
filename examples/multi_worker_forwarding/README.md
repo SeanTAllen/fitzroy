@@ -47,3 +47,41 @@ Restart the receiver. Start one worker with the sink port alone. Repeat the send
 ```sh
 build/release/multi_worker_forwarding 9001
 ```
+
+## Query the workers
+
+Restart the receiver. Repeat the two-worker run with `status 0` at the end of each worker command. Each worker prints a separate `status 127.0.0.1 STATUS_PORT` line before the usual address. Keep the listener and connector status ports separate.
+
+```sh
+build/release/multi_worker_forwarding 9001 listen 0 status 0
+```
+
+```sh
+build/release/multi_worker_forwarding 9001 connect PEER_PORT status 0
+```
+
+Connect the sender to the connector's `listening` port within 30 seconds. Leave this terminal open without typing any data.
+
+```sh
+nc -N 127.0.0.1 PORT
+```
+
+After the connector prints `ready`, use another terminal to query each status port. The first six bytes of the reply give the length and message ID. Show the reply with OpenBSD netcat and `od`.
+
+```sh
+printf '\000\000\000\002\000\011' | nc -N -w 6 127.0.0.1 STATUS_PORT | od -An -v -tx1
+```
+
+A reply of `00 00 00 02 00 0b` means the worker has yet to start processing. Repeat the query. An empty reply gives no status. For a complete reply with ID `00 0a`, you can read the JSON body by skipping the first six bytes of a new response.
+
+```sh
+printf '\000\000\000\002\000\011' | nc -N -w 6 127.0.0.1 STATUS_PORT | tail -c +7
+```
+
+Both workers report the same membership while they process input.
+
+```json
+{"processing_messages":true,"worker_names":["initializer","worker1"],"worker_count":2}
+```
+
+The listener is `initializer`. The connector is `worker1`. Each reports its own [processing state](../../README.md#query-cluster-status). Press Ctrl-D in the sender terminal to finish. Both workers report `records 0` and exit.

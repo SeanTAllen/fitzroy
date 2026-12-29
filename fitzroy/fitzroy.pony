@@ -132,6 +132,28 @@ primitive Fitzroy
     | let config: WorkerConfig => config._start(env, name, app)
     end
 
+  fun build_application_with_status(
+    env: Env,
+    name: String,
+    app: Application[Plain],
+    status_port: U16,
+    worker: (WorkerConfig | None) = None)
+  =>
+    """
+    Run a plain TCP application with a loopback cluster status listener.
+    Use a separate port number from the source, sinks and peer. Zero
+    requests an available port. Read the status address from stdout.
+    A conflict with a configured port stops startup.
+
+    Each connection accepts one Wallaroo cluster status query. The
+    response describes this worker's processing phase and configured
+    membership. It does not check whether the other worker is alive.
+    """
+    match \exhaustive\ worker
+    | None => app._launch(env, name, status_port)
+    | let config: WorkerConfig => config._start(env, name, app, status_port)
+    end
+
   fun build_recoverable_application(
     env: Env,
     name: String,

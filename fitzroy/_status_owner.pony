@@ -1,0 +1,161 @@
+use buffered = "buffered"
+use collections = "collections"
+use net = "net"
+
+primitive _Uninitialized
+
+type _StatusPhase is (_Uninitialized | _Running | _Draining | _Finished)
+
+primitive _StatusWire
+  fun request(data: Array[U8] box): Bool =>
+    try
+      (data.size() == 6) and (data(0)? == 0) and (data(1)? == 0) and
+        (data(2)? == 0) and (data(3)? == 2) and (data(4)? == 0) and
+        (data(5)? == 9)
+    else
+      _Unreachable()
+      false
+    end
+
+  fun reply(phase: (_Uninitialized | _Running | _Draining), pair: Bool)
+    : Array[ByteSeq] val
+  =>
+    let w = buffered.Writer
+    if phase is _Uninitialized then
+      return w .> u32_be(2) .> u16_be(11).done()
+    end
+    let names: Array[String] val =
+      if pair then ["initializer"; "worker1"] else ["initializer"] end
+    let body: String val =
+      "{\"processing_messages\":" + (phase is _Running).string() +
+      ",\"worker_names\":[\"" + "\",\"".join(names.values()) +
+      "\"],\"worker_count\":" + names.size().string() + "}"
+    w .> u32_be(body.size().u32() + 2) .> u16_be(10) .> write(body).done()
+
+primitive _StatusPort
+  fun available(port: U16, endpoints: _Endpoints, peer: U16): Bool =>
+    if (port == 0) or (port == peer) or (port == endpoints.port) or
+      (port == endpoints.service)
+    then
+      return false
+    end
+    for (_, extra) in endpoints.extra.values() do
+      if port == extra then return false end
+    end
+    true
+
+interface tag _StatusOwner
+  be status_lost()
+  be status_bound(port: U16)
+  be status_query(client: _StatusClient)
+  be failed(reason: String)
+
+actor _StatusListener is net.TCPListenerActor
+  let _owner: _StatusOwner
+  let _auth: net.TCPServerAuth
+  let _clients: collections.SetIs[_StatusClient] =
+    collections.SetIs[_StatusClient]
+  var _stopping: Bool = false
+  var _socket: net.TCPListener = net.TCPListener.none()
+
+  new create(root: AmbientAuth, owner: _StatusOwner, port: U16) =>
+    _owner = owner
+    let auth = net.TCPListenAuth(root)
+    _auth = net.TCPServerAuth(auth)
+    match net.MakeMaxSpawn(8)
+    | let limit: net.MaxSpawn =>
+      _socket =
+        net.TCPListener(
+          auth, "127.0.0.1", port.string(), this where limit = limit)
+    else _Unreachable()
+    end
+
+  fun ref _listener(): net.TCPListener => _socket
+
+  fun ref _on_listening() =>
+    try
+      (_, let port) = _socket.local_address().name()?
+      _owner.status_bound(port.u16()?)
+    else
+      _owner.failed("status / cannot read listener address")
+    end
+
+  fun ref _on_listen_failure() => _owner.failed("status / listen failed")
+
+  fun ref _on_accept(fd: U32): _StatusClient =>
+    let client = _StatusClient(this, _owner, _auth, fd)
+    _clients.set(client)
+    client
+
+  be closed(client: _StatusClient) => _clients.unset(client)
+
+  fun ref _on_closed() =>
+    if not _stopping then _owner.status_lost() end
+
+  be stop() =>
+    _stopping = true
+    _socket.close()
+    for client in _clients.values() do client.dispose() end
+    _clients.clear()
+
+actor _StatusClient is
+  (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
+  let _listener: _StatusListener
+  let _owner: _StatusOwner
+  var _socket: net.TCPConnection = net.TCPConnection.none()
+  embed _deadline: _Deadline = _Deadline
+
+  new create(
+    listener: _StatusListener,
+    owner: _StatusOwner,
+    auth: net.TCPServerAuth,
+    fd: U32)
+  =>
+    _listener = listener
+    _owner = owner
+    _socket = net.TCPConnection.server(auth, fd, this, this)
+
+  fun ref _connection(): net.TCPConnection => _socket
+
+  fun ref _on_started() =>
+    match net.MakeBufferSize(6)
+    | let size: net.BufferSize =>
+      if (_socket.buffer_until(size) is net.BufferUntilSet) and
+        _deadline.arm(_socket, 5_000)
+      then
+        return
+      end
+    end
+    _socket.hard_close()
+
+  fun ref _on_received(data: Array[U8] iso): net.ReadAction =>
+    if _StatusWire.request(consume data) then
+      // A client can close its write side before the owner replies.
+      _socket.mute()
+      _owner.status_query(this)
+    else
+      _socket.hard_close()
+    end
+    net.YieldReading
+
+  be reply(phase: _StatusPhase, pair: Bool) =>
+    match \exhaustive\ phase
+    | _Finished => _socket.hard_close()
+    | let live: (_Uninitialized | _Running | _Draining) =>
+      match _socket.send(_StatusWire.reply(live, pair))
+      | let _: net.SendError => _socket.hard_close()
+      end
+    end
+
+  fun ref _on_sent(token: net.SendToken) => _socket.hard_close()
+  fun ref _on_send_failed(token: net.SendToken) => _socket.hard_close()
+
+  fun ref _on_start_failure(reason: net.StartFailureReason) =>
+    _listener.closed(this)
+
+  fun ref _on_closed() => _listener.closed(this)
+
+  fun ref _on_timer(token: net.TimerToken) =>
+    if _deadline.fired(token) then _socket.hard_close() end
+
+  fun ref _on_timer_failure() => _socket.hard_close()

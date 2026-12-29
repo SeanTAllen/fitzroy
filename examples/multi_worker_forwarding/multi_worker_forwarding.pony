@@ -11,8 +11,14 @@ actor Main
     try
       let port = _port(env.args(1)?)?
       if port == 0 then error end
+      var argc = env.args.size()
+      let status =
+        if (argc >= 4) and (env.args(argc - 2)? == "status") then
+          argc = argc - 2
+          _port(env.args(argc + 1)?)?
+        end
       let worker =
-        match env.args.size()
+        match argc
         | 2 => None
         | 4 =>
           let peer = _port(env.args(3)?)?
@@ -27,10 +33,16 @@ actor Main
       let output = f.TCPSinkConfig[_Blob](_Encode, "127.0.0.1", port)
       let blobs = f.Fitzroy.source[_Blob]("Input", input)
       let app = blobs.to[_Blob](_Identity, 1).to_sink(output)
-      f.Fitzroy.build_application(env, "Multiworker Forwarding", app, worker)
+      let name = "Multiworker Forwarding"
+      match status
+      | let service: U16 =>
+        f.Fitzroy.build_application_with_status(env, name, app, service, worker)
+      else f.Fitzroy.build_application(env, name, app, worker)
+      end
     else
       env.err.print(
-        "usage: multi_worker_forwarding SINK_PORT [listen|connect PEER_PORT]")
+        "usage: multi_worker_forwarding SINK_PORT " +
+        "[listen|connect PEER_PORT] [status PORT]")
       env.exitcode(1)
     end
 
