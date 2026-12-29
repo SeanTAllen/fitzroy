@@ -720,17 +720,7 @@ actor \nodoc\ Main is pt.TestList
     end
 
   fun tag _payment(user: U8, timestamp: U64, amount: F64): String =>
-    let frame = recover trn String(21) end
-    frame.append("\x00\x00\x00\x11")
-    frame.push(user)
-    for value in [timestamp; amount.bits()].values() do
-      var shift: U64 = 64
-      while shift > 0 do
-        shift = shift - 8
-        frame.push((value >> shift).u8())
-      end
-    end
-    consume frame
+    "\x00\x00\x00\x11" + _PaymentBody(user, timestamp, amount)
 
   fun tag _pairs(test: pt.PonyTest) =>
     let program = "alerts_local_aggregations"
@@ -948,6 +938,19 @@ actor \nodoc\ Main is pt.TestList
     let size = "Typed / Input / config / header size must be 1 to 1048576\n"
     test(_TestStartup("typed", "zero-header", size))
     test(_TestStartup("typed", "large-header", size))
+
+primitive \nodoc\ _PaymentBody
+  fun apply(user: U8, timestamp: U64, amount: F64): String =>
+    let frame = recover trn String(17) end
+    frame.push(user)
+    for value in [timestamp; amount.bits()].values() do
+      var shift: U64 = 64
+      while shift > 0 do
+        shift = shift - 8
+        frame.push((value >> shift).u8())
+      end
+    end
+    consume frame
 
 class \nodoc\ iso _TestTranscript is pt.UnitTest
   fun name(): String => "transcript/fragmented-ready-and-limit"
