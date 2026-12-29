@@ -40,7 +40,7 @@ actor _Run is net.TCPListenerActor
     label: String,
     config: _Endpoints,
     input: _PlainInput iso,
-    status: (U16 | None) = None)
+    status: ((U16, _Partitions) | None) = None)
   =>
     _env = env
     _label = label
@@ -49,7 +49,8 @@ actor _Run is net.TCPListenerActor
     _life = _Lifecycle(_Connecting)
     _sink = None
     match status
-    | let port: U16 => _status = _StatusListener(env.root, this, port)
+    | (let port: U16, let parts: _Partitions) =>
+      _status = _StatusListener(env.root, this, port, parts)
     else _open_local()
     end
 
@@ -80,7 +81,8 @@ actor _Run is net.TCPListenerActor
     match (status, job)
     | (let requested: U16, let plain: _Job) =>
       _pending_peer = (plain, port)
-      _status = _StatusListener(env.root, this, requested)
+      let parts = _Partitions.pair(plain.routes, true)
+      _status = _StatusListener(env.root, this, requested, parts)
     else _connect_peer(job, port)
     end
 

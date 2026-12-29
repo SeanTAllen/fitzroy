@@ -9,12 +9,21 @@ type _StatusPhase is (_Uninitialized | _Running | _Draining | _Finished)
 
 primitive _ClusterQuery
 primitive _SourceIdsQuery
+primitive _AllQuery
+primitive _AllCountQuery
+primitive _StatelessQuery
+primitive _StatelessCountQuery
+
+type _PartitionQuery is
+  (_AllQuery | _AllCountQuery | _StatelessQuery | _StatelessCountQuery)
+
+type _Query is (_ClusterQuery | _SourceIdsQuery | _PartitionQuery)
 
 primitive _StatusWire
   fun _initializer(): String => "initializer"
   fun _worker(): String => "worker1"
 
-  fun request(data: Array[U8] box): (_ClusterQuery | _SourceIdsQuery | None) =>
+  fun request(data: Array[U8] box): (_Query | None) =>
     if data.size() != 6 then return None end
     try
       if (data(0)? != 0) or (data(1)? != 0) or (data(2)? != 0) or
@@ -23,8 +32,12 @@ primitive _StatusWire
         return None
       end
       match data(5)?
+      | 7 => _AllQuery
       | 9 => _ClusterQuery
+      | 12 => _AllCountQuery
       | 14 => _SourceIdsQuery
+      | 19 => _StatelessQuery
+      | 23 => _StatelessCountQuery
       end
     else
       _Unreachable()
@@ -61,6 +74,55 @@ primitive _StatusWire
     reader.append(crypto.MD5(key)?)
     reader.u128_le()?.string()
 
+  fun partitions(parts: _Partitions, query: _PartitionQuery)
+    : Array[ByteSeq] val ?
+  =>
+    let worker = if parts.connector then _worker() else _initializer() end
+    (let reply_id: U16, let counts: Bool, let both: Bool) =
+      match \exhaustive\ query
+      | _AllQuery => (8, false, true)
+      | _AllCountQuery => (13, true, true)
+      | _StatelessQuery => (20, false, false)
+      | _StatelessCountQuery => (24, true, false)
+      end
+    let body =
+      recover val
+        let out = String
+        if both then
+          out.append("{\"state_partitions\":")
+          _group(out, parts.state, worker, counts)?
+          out.append(",\"stateless_partitions\":")
+        end
+        _group(out, parts.stateless, worker, counts)?
+        if both then out.push('}') end
+        out
+      end
+    if body.size() > (U32.max_value().usize() - 2) then error end
+    _frame(reply_id, body)
+
+  fun _group(
+    out: String ref,
+    positions: Array[USize] val,
+    worker: String,
+    counts: Bool)
+    ?
+  =>
+    out.push('{')
+    for (i, position) in positions.pairs() do
+      if i > 0 then out.push(',') end
+      let id = position.string()
+      out .> push('"') .> append(id) .> append("\":{\"")
+        .> append(worker) .> append("\":")
+      if not counts then
+        out .> append("[\"") .> append(id) .> append("\"]")
+      else
+        out.push('1')
+      end
+      out.push('}')
+      if out.size() > U32.max_value().usize() then error end
+    end
+    out.push('}')
+
   fun _frame(id: U16, body: String): Array[ByteSeq] val =>
     let w = buffered.Writer
     w .> u32_be(body.size().u32() + 2) .> u16_be(id) .> write(body).done()
@@ -86,13 +148,20 @@ interface tag _StatusOwner
 
 actor _StatusListener is net.TCPListenerActor
   let _owner: _StatusOwner
+  let _parts: _Partitions
   let _auth: net.TCPServerAuth
   let _clients: collections.SetIs[_StatusClient] =
     collections.SetIs[_StatusClient]
   var _stopping: Bool = false
   var _socket: net.TCPListener = net.TCPListener.none()
 
-  new create(root: AmbientAuth, owner: _StatusOwner, port: U16) =>
+  new create(
+    root: AmbientAuth,
+    owner: _StatusOwner,
+    port: U16,
+    parts: _Partitions)
+  =>
+    _parts = parts
     _owner = owner
     let auth = net.TCPListenAuth(root)
     _auth = net.TCPServerAuth(auth)
@@ -117,7 +186,7 @@ actor _StatusListener is net.TCPListenerActor
   fun ref _on_listen_failure() => _owner.failed("status / listen failed")
 
   fun ref _on_accept(fd: U32): _StatusClient =>
-    let client = _StatusClient(this, _owner, _auth, fd)
+    let client = _StatusClient(this, _owner, _auth, fd, _parts)
     _clients.set(client)
     client
 
@@ -136,6 +205,7 @@ actor _StatusClient is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
   let _listener: _StatusListener
   let _owner: _StatusOwner
+  let _parts: _Partitions
   var _socket: net.TCPConnection = net.TCPConnection.none()
   embed _deadline: _Deadline = _Deadline
 
@@ -143,8 +213,10 @@ actor _StatusClient is
     listener: _StatusListener,
     owner: _StatusOwner,
     auth: net.TCPServerAuth,
-    fd: U32)
+    fd: U32,
+    parts: _Partitions)
   =>
+    _parts = parts
     _listener = listener
     _owner = owner
     _socket = net.TCPConnection.server(auth, fd, this, this)
@@ -168,6 +240,10 @@ actor _StatusClient is
     match \exhaustive\ _StatusWire.request(consume data)
     | _ClusterQuery => _owner.status_query(this)
     | _SourceIdsQuery => _owner.source_ids_query(this)
+    | let query: _PartitionQuery =>
+      try _send(_StatusWire.partitions(_parts, query)?)
+      else _socket.hard_close()
+      end
     | None => _socket.hard_close()
     end
     net.YieldReading

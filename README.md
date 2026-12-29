@@ -367,6 +367,19 @@ To list the worker's source IDs, send `00 00 00 02 00 0e` on a new connection. T
 
 Fitzroy uses [Wallaroo's TCP source numbering](https://github.com/SeanTAllen/wallaroo/blob/2b985a3e756786139316c72ebcca342346546ba7/lib/wallaroo/core/source/tcp_source/tcp_source_coordinator.pony#L164-L169) with the Fitzroy source name and slot zero. The same source name and worker name give the same ID across runs. Use the ID only within a job. If the system cannot compute the ID, the worker closes that query connection without a reply.
 
+To find the stages assigned to this worker, send a partition query. The reply maps each stage position to this worker's name and a list or count of steps. Fitzroy assigns one step to each stage. Its ID is the one-based stage position as a decimal string. A stage has one step even if it stores many keys or emits multiple results.
+
+| Request bytes in hexadecimal | Reply ID in decimal | Result |
+| --- | --- | --- |
+| `00 00 00 02 00 07` | 8 | Step IDs for all stages |
+| `00 00 00 02 00 0c` | 13 | Step counts for all stages |
+| `00 00 00 02 00 13` | 20 | Step IDs for stateless stages |
+| `00 00 00 02 00 17` | 24 | Step counts for stateless stages |
+
+The first two replies contain two JSON objects. `state_partitions` covers keyed computations and windows. `stateless_partitions` covers stateless computations. The last two queries return the stateless object alone. An empty object means this worker has no stages of that kind.
+
+The assignments are available when the status listener opens. They do not show whether setup succeeded or whether the workers have compared job descriptions. For a two-worker job, check cluster status on both workers before treating the pipeline as running.
+
 See [Query the workers](examples/multi_worker_forwarding/#query-the-workers) for the shell commands.
 
 ### Worker codecs

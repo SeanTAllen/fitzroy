@@ -62,6 +62,7 @@ class \nodoc\ val _CountBinds is _Path[String]
   fun issue(): None => None
   fun windowed(): Bool => false
   fun position(): USize => 0
+  fun partitions(state: Array[USize], stateless: Array[USize]) => None
   fun describe(coverage: _Coverage): None => None
   fun checkpoint(stages: Array[_CheckpointStage]): None => None
 

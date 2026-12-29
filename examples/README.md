@@ -12,7 +12,7 @@ Uses `TCPSourceConfig.framed` with a `FramedSourceHandler` to read a marker and 
 
 ## [multi_worker_forwarding](multi_worker_forwarding/)
 
-Forwards each binary body through an identity stage and writes four zero bytes after it. Use `WorkerConfig` to split the source and sink across two processes. Add `status 0` to query each worker for cluster status and source IDs while it runs. Fitzroy supplies the worker codec for `Array[U8] val`.
+Forwards each binary body through an identity stage and writes four zero bytes after it. Use `WorkerConfig` to split the source and sink across two processes. Add `status 0` to query each worker for cluster status, source IDs and partition assignments while it runs. Fitzroy supplies the worker codec for `Array[U8] val`.
 
 ## [alerts_stateless](alerts_stateless/)
 
