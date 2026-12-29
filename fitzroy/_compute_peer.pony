@@ -40,6 +40,15 @@ class \nodoc\ iso _ComputePeer is InputNotify
     _start = _input.u64_be()?
     _finish = _input.u64_be()?
     if (_finish <= _start) or ((_finish - _start) > 4096) then error end
+    load_entries()?
+    let w: buffered.Writer = buffered.Writer
+    w.u64_be(_start)
+    w.u64_be(_finish)
+    w.u32_be(_table.size().u32())
+    _env.out.write(_Join(w.done()))
+    _env.out.flush()
+
+  fun ref load_entries() ? =>
     while _input.size() > 0 do
       let key = _TransferBatch.read_key(_input)?
       let data = _TransferBatch.read(_input, 288)?
@@ -51,17 +60,27 @@ class \nodoc\ iso _ComputePeer is InputNotify
         ifdef posix then @raise(I32(9)) end
       end
     end
-    let w: buffered.Writer = buffered.Writer
-    w.u64_be(_start)
-    w.u64_be(_finish)
-    w.u32_be(_table.size().u32())
-    _env.out.write(_Join(w.done()))
-    _env.out.flush()
+
+  fun ref restore(data: _Bytes): USize ? =>
+    _input.append(data)
+    load_entries()?
+    _table.size()
+
+  fun ref run(first: U64, last: U64, data: _Bytes): _Bytes ? =>
+    _start = first
+    _finish = last
+    _input.append(data)
+    _result()?
 
   fun ref _process() ? =>
     if (_input.u64_be()? != _start) or (_input.u64_be()? != _finish) then
       error
     end
+    _env.out.write(_result()?)
+    _env.out.flush()
+    _done = true
+
+  fun ref _result(): _Bytes ? =>
     let w: buffered.Writer = buffered.Writer
     w.u64_be(_start)
     w.u64_be(_finish)
@@ -103,9 +122,7 @@ class \nodoc\ iso _ComputePeer is InputNotify
       end
     end
     if _mode == "trailing" then w.u8(0) end
-    _env.out.write(_Join(w.done()))
-    _env.out.flush()
-    _done = true
+    _Join(w.done())
 
   fun ref read_failed() => _bad = true
 

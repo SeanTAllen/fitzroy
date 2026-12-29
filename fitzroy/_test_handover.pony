@@ -76,18 +76,42 @@ primitive \nodoc\ _Placement
     end
     second(hash)
 
+class \nodoc\ _SplitOwners
+  let local_table: _Table = _TransferBatch.table()
+  let expected: c.Map[String, U64] = c.Map[String, U64]
+  let load: _Bytes
+  let loaded: USize
+
+  new create(driver: _Driver, start: U64, finish: U64, live: Bool) ? =>
+    let binding = driver._checkpoint_binding() as _CheckpointBinding box
+    let w: buffered.Writer = buffered.Writer
+    w.u64_be(start)
+    if not live then w.u64_be(finish) end
+    var n: USize = 0
+    for (key, state) in _TransferBatch.states(binding.slots(0)?)?.values() do
+      expected(key) = _TransferBatch.history(key, state)?
+      if _Placement(key)? then
+        _TransferBatch.put(w, key)
+        _TransferBatch.put(w, state)
+        n = n + 1
+      elseif local_table.load(key, state) isnt None then error
+      end
+    end
+    loaded = n
+    load = _TransferBatch.packet(w)
+
 class \nodoc\ _Interval
   let start: U64
   let finish: U64
-  let _local: _Table = _TransferBatch.table()
+  let _local: _Table
   let _final: _Driver
-  let _expected: c.Map[String, U64] = c.Map[String, U64]
+  let _expected: c.Map[String, U64]
   let _local_jobs: Array[(U64, d.Tagged)] = Array[(U64, d.Tagged)]
   let _remote: Array[U64] = Array[U64]
   let _outputs: Array[_Bytes] = Array[_Bytes]
   let _owners: Array[(String, Bool)] = Array[(String, Bool)]
   let load: _Bytes
-  let work: _Bytes
+  var work: _Bytes = []
   let loaded: USize
 
   new create(
@@ -105,22 +129,12 @@ class \nodoc\ _Interval
       error
     end
     _final = _TransferBatch.spec()?._bind_at(finish)
-    let binding = driver._checkpoint_binding() as _CheckpointBinding box
+    let owners = _SplitOwners(driver, start, finish, false)?
+    _local = owners.local_table
+    _expected = owners.expected
+    loaded = owners.loaded
+    load = owners.load
     let w: buffered.Writer = buffered.Writer
-    w.u64_be(start)
-    w.u64_be(finish)
-    var n: USize = 0
-    for (key, state) in _TransferBatch.states(binding.slots(0)?)?.values() do
-      _expected(key) = _TransferBatch.history(key, state)?
-      if _Placement(key)? then
-        _TransferBatch.put(w, key)
-        _TransferBatch.put(w, state)
-        n = n + 1
-      elseif _local.load(key, state) isnt None then error
-      end
-    end
-    loaded = n
-    load = _TransferBatch.packet(w)
     let r: buffered.Reader = buffered.Reader
     r.append(data)
     var id: U64 = 0
@@ -130,23 +144,47 @@ class \nodoc\ _Interval
       let body = _TransferBatch.read(r, 264)?
       id = id + 1
       if id <= start then continue end
-      let tagged = d.TraceID(d.Readings.decode(body)?).next()?
-      let key = d.ByKey(tagged)
-      let prev = try _expected(key)? else U64(0) end
-      if tagged.reading.number != (prev +? 1) then error end
-      _expected(key) = tagged.reading.number
-      if _expected.size() > 4096 then error end
-      _outputs.push([])
-      if _Placement(key)? then
-        _remote.push(id)
-        w.u64_be(id)
-        let parts = d.TaggedReadings.encode(tagged, buffered.Writer)
-        _TransferBatch.put(w, _Join(parts))
-      else
-        _local_jobs.push((id, tagged))
-      end
+      _append(id, body, w)?
     end
     work = _TransferBatch.packet(w)
+
+  new live(owners: _SplitOwners, start': U64, bodies: Array[_Bytes] val) ? =>
+    start = start'
+    finish = start +? bodies.size().u64()
+    if (finish == start) or (bodies.size() > 4096) then error end
+    _local = owners.local_table
+    _expected = owners.expected
+    loaded = owners.loaded
+    load = owners.load
+    _final = _TransferBatch.spec()?._bind_at(finish)
+    let w: buffered.Writer = buffered.Writer
+    w.u64_be(start)
+    w.u64_be(finish)
+    var id = start
+    for body in bodies.values() do
+      id = id + 1
+      _append(id, body, w)?
+    end
+    work = _TransferBatch.packet(w)
+
+  fun ref merged(): _Driver => _final
+
+  fun ref _append(id: U64, body: _Bytes, w: buffered.Writer) ? =>
+    let tagged = d.TraceID(d.Readings.decode(body)?).next()?
+    let key = d.ByKey(tagged)
+    let prev = try _expected(key)? else U64(0) end
+    if tagged.reading.number != (prev +? 1) then error end
+    _expected(key) = tagged.reading.number
+    if _expected.size() > 4096 then error end
+    _outputs.push([])
+    if _Placement(key)? then
+      _remote.push(id)
+      w.u64_be(id)
+      let parts = d.TaggedReadings.encode(tagged, buffered.Writer)
+      _TransferBatch.put(w, _Join(parts))
+    else
+      _local_jobs.push((id, tagged))
+    end
 
   fun ref local_work() ? =>
     for (id, tagged) in _local_jobs.values() do
@@ -192,7 +230,10 @@ class \nodoc\ _Interval
     let output: String val = consume out
     output.array()
 
-  fun report(env: Env) =>
+  fun report(env: Env, ids: Bool = false) =>
+    if ids and (_outputs.size() <= 16) then
+      for id in _remote.values() do env.out.print("frame " + id.string()) end
+    end
     for (key, remote) in _owners.values() do
       let who = if remote then "peer " else "local " end
       env.out.print(who + json.JSONPrinter.print(key))
