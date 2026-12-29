@@ -61,14 +61,13 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
       return _label() + _WorkerLocal.unsupported[A](_key)
     end
     match _windows
-    | let w: RangeWindows[A, B, S] if w._timing().slide < w._range() =>
+    | let w: RangeWindows[A, B, S] =>
       if not w._align() then
         return _label() + "replay requires aligned windows"
       end
     | let _: CountWindows[A, B, S] => None
     else
-      return _label() +
-        "replay requires count windows or aligned overlapping range windows"
+      return _label() + "replay requires count or aligned range windows"
     end
     try
       let replay = _path.source_desc()? as _ReplaySourceDesc

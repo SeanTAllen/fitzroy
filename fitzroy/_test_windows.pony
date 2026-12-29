@@ -100,9 +100,20 @@ class \nodoc\ iso _TestWindowConfig is pt.UnitTest
     let job = Fitzroy.replay_source[String]("Input", replay)
       .key_by(_Word).to_window(spec, 1).to_sink(sink)
     h.assert_eq[String](
-      prefix +
-        "replay requires count windows or aligned overlapping range windows",
+      prefix + "missing state codec",
       job._checkpoint_spec("A", "1") as String)
+    let unaligned = Fitzroy.replay_source[String]("Input", replay)
+      .key_by(_Word).to_window(builder.over(_WindowCount), 1, _CounterCodec)
+      .to_sink(sink)
+    h.assert_eq[String](
+      prefix + "replay requires aligned windows",
+      unaligned._checkpoint_spec("A", "1") as String)
+    let sessions = Fitzroy.ephemeral_windows(10, 5).over(_WindowCount)
+    let transient = Fitzroy.replay_source[String]("Input", replay)
+      .key_by(_Word).to_window(sessions, 1, _CounterCodec).to_sink(sink)
+    h.assert_eq[String](
+      prefix + "replay requires count or aligned range windows",
+      transient._checkpoint_spec("A", "1") as String)
 
 class \nodoc\ iso _TestWindowTime is pt.UnitTest
   fun name(): String => "windows/idle"

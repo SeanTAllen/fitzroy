@@ -170,6 +170,27 @@ Check the worker’s exit status. It can fail after acknowledging frame four. Re
 
 To resume after an interruption, restart the receiver and worker with the same directory. Run the sender with the same input file, stream ID and the new listening port. A crash can repeat output since the last checkpoint. If the worker already saved the final state, the receiver gets no more alerts. Use a new directory and stream ID for a different input file.
 
+## Restart within a tumbling window
+
+Start a new receiver. Use the same four deposits from [Restart between panes](#restart-between-panes). Start the worker with a fresh directory and the `tumbling` option.
+
+```sh
+mkdir "$work/tumbling"
+build/release/alerts_windowed 9001 checkpoint "$work/tumbling" totals tumbling
+```
+
+Send the file to the new listening port.
+
+```sh
+build/release/replay_sender 127.0.0.1 PORT "$frames" totals u32-be
+```
+
+The worker saves a total of 3000 after two frames. The other two deposits go into the same five-second window. Each deposit contributes to one window. On `END` the receiver prints one alert.
+
+```text
+DepositAlert for a: 6000 ending 4999999999
+```
+
 ## Restart within a group
 
 Start a new receiver. Use the same four deposits from [Restart between panes](#restart-between-panes). Give the count window a fresh checkpoint directory and stream ID. In the second terminal, run the worker.
