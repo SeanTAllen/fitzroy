@@ -60,7 +60,7 @@ Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words 
 
 ## [replay_sender](replay_sender/)
 
-Sends newline-delimited frames from a file to a recoverable Fitzroy worker using the MessagePack replay protocol v1. Pair it with `word_count` in `checkpoint` mode to test `RESUME`, `DATA`, `CHECKPOINTED`, `END` and crash recovery.
+Sends lines or length-prefixed frames from a file to a recoverable Fitzroy worker using the MessagePack replay protocol v1. Pair it with `word_count` in `checkpoint` mode to test `RESUME`, `DATA`, `CHECKPOINTED`, `END` and crash recovery.
 
 ## [receiver](receiver/)
 
