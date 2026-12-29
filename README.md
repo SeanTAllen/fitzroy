@@ -445,7 +445,7 @@ f.Fitzroy.build_recoverable_application(env, "Word Count", app, checkpoint)
 
 Use a private directory for each worker. The checkpoint directory must already exist, must not be a symlink and must grant `FileLookup`, `FileRead`, `FileWrite`, `FileCreate`, `FileRemove`, `FileRename`, `FileStat`, `FileSync` and `FileChmod`. The filesystem must support non-blocking exclusive `flock` on directories and regular files. For recovery after a crash during lock creation, the process umask must permit owner read and write access.
 
-For a raw sink, Fitzroy locks the directory at startup and checks for files that belong to other modes. It refuses to start if it finds a receiver file (`receiver`, `receiver.init`, `receiver.lock` or `receiver.tmp`) or a file reserved for committed output (`output.init`, `output.lock`, `output.tmp`, `output.epoch`, `output.current` or `output.pending`). It also rejects files reserved for a pair of workers with committed output (`pair.connector.init`, `pair.listener.init`, `pair.lock`, `pair.tmp`, `pair.epoch`, `pair.current`, `pair.pending` or `pair.prepared`). Keep older workers out of committed output directories. They can create `lock` or remove `pending` without detecting the conflict.
+For a raw sink, Fitzroy locks the directory at startup and checks for files that belong to other modes. It refuses to start if it finds a receiver file (`receiver`, `receiver.init`, `receiver.lock` or `receiver.tmp`) or a file reserved for committed output (`output.init`, `output.lock`, `output.tmp`, `output.epoch`, `output.current` or `output.pending`). It also rejects files reserved for a pair of workers with committed output (`pair.connector.init`, `pair.listener.init`, `pair.lock`, `pair.tmp`, `pair.epoch`, `pair.current`, `pair.pending` or `pair.prepared`). The archive marker `archive.id` also prevents startup. Keep older workers out of committed output directories. They can create `lock` or remove `pending` without detecting the conflict.
 
 Fitzroy locks the worker's `lock` file before it releases the directory lock. It holds the file lock until the sink finishes draining. Only one worker can use a checkpoint directory at a time.
 
@@ -466,6 +466,14 @@ The command locks the store and restores `current` with the application codecs. 
 The command can return before the check finishes. Drain stdout and stderr concurrently through EOF. Check the process exit status. On failure, use the diagnostic on stderr and discard stdout. On success, stdout contains one line of the form `checkpoint POSITION MARKER DIGEST`. The position counts completed input frames. The marker is `finalized` if the image records the final window flush. Otherwise it is `no-marker`, even after a successful run without windows. The digest is the stored SHA-256 value in lowercase hexadecimal.
 
 Two images can have the same position and different window state. Repeating `END` on an earlier image can repeat the final output. A digest cannot tell you which copy is newer. Keep the input after the oldest position you may restore, even if the running worker acknowledges later frames. The check cannot establish that a copy is durable or that later input is available. See [Word Count](examples/word_count/#verify-a-stopped-copy) for a restart from a saved copy.
+
+#### Archive a single-worker checkpoint
+
+Call `Fitzroy.archive_checkpoint(env, name, app, archive, revision, incoming)` on the backup host after a successful transfer. Use the same application and callbacks as for verification. The archive is a private directory with an empty `archive.id` file. The incoming argument is the name of a directory inside the archive. Use the prefix `.incoming.` followed by eight ASCII letters or digits. The directory must contain only a complete `current` file and an empty `lock`. Sync and close the receiving file before publication.
+
+Use one writer per archive. The command checks the incoming image and the latest generation with the application codecs. It rejects a lower position, a different digest at the same position and marker, or any change after finalization. The final window flush can advance the marker at the same position. Keep one source history per archive. The digest cannot detect a switch to another history at a later position.
+
+Publication runs independently of worker acknowledgments. A copy can precede the acknowledgment for that position or lag behind the worker indefinitely. Keep the full input independently. See [Word Count](examples/word_count/#archive-a-checkpoint-from-a-running-worker) for transfer, status, failure and recovery procedures. This command does not support worker pairs or committed output.
 
 #### Committed output
 

@@ -507,7 +507,8 @@ primitive _FileLocks
     : (_OwnedFD | _StoreLocked | String)
   =>
     for markers in
-      [_LedgerNames.markers(); _OutputNames.markers(); _PairMarkers()].values()
+      [ _LedgerNames.markers(); _OutputNames.markers(); _PairMarkers()
+        recover val ["archive.id"] end ].values()
     do
       match _check(dir, markers)
       | let err: String => return err

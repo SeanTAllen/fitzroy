@@ -53,7 +53,8 @@ class val CheckpointConfig
   output.current, output.pending). It also rejects files reserved for a
   pair of workers with committed output (pair.connector.init,
   pair.listener.init, pair.lock, pair.tmp, pair.epoch, pair.current,
-  pair.pending, pair.prepared).
+  pair.pending, pair.prepared). The archive root marker archive.id also
+  prevents startup. Keep workers out of the generations inside the archive.
   A single worker with a committed sink uses the prefix "output."
   for its files.
   Provision its directory with Fitzroy.init_committed_application.

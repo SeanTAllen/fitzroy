@@ -220,7 +220,8 @@ actor \nodoc\ Main is pt.TestList
       "usage: word_count SINK_PORT " +
         "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
         "EVERY_FRAMES STREAM_ID [listen|connect PORT]]\n" +
-        "       word_count verify DIR STREAM_ID\n"
+        "       word_count verify DIR STREAM_ID\n" +
+        "       word_count archive ARCHIVE LEAF STREAM_ID\n"
     test(
       _TestStartup.with_args(
         "word_count", "verify-dir", ["verify"; ""; "s"], words))
@@ -230,6 +231,21 @@ actor \nodoc\ Main is pt.TestList
     test(
       _TestStartup.with_args(
         "word_count", "verify-extra", ["verify"; "."; "s"; "x"], words))
+    test(
+      _TestStartup.with_args(
+        "word_count", "archive-dir", ["archive"; ""; "leaf"; "s"], words))
+    test(
+      _TestStartup.with_args(
+        "word_count", "archive-parent", ["archive"; ".."; "leaf"; "s"], words))
+    test(
+      _TestStartup.with_args(
+        "word_count", "archive-leaf", ["archive"; "."; ""; "s"], words))
+    test(
+      _TestStartup.with_args(
+        "word_count", "archive-stream", ["archive"; "."; "leaf"; ""], words))
+    test(
+      _TestStartup.with_args(
+        "word_count", "archive-short", ["archive"; "."; "leaf"], words))
     let examples =
       [ "passthrough"; "alphabet"; "short_frames"; "word_count"
         "alerts_stateless"; "alerts_stateful"; "alerts_local_aggregations"

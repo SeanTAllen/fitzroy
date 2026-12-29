@@ -56,7 +56,7 @@ Queries the loopback status port of one worker and prints a JSON object. Use Wal
 
 ## [word_count](word_count/)
 
-Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words and send them to a keyed counter. Run the same program locally, split it across two processes with `WorkerConfig` or run with checkpoints on one or two workers. In plain TCP mode, add `status 0` to query the number of distinct words. Pass a `PeerConfig` to `Fitzroy.build_recoverable_application` to coordinate recovery across two workers. Use `verify` to check a stopped single-worker checkpoint.
+Uses `Pipeline.to` with a `StatelessComputation` to split each frame into words and send them to a keyed counter. Run the same program locally, split it across two processes with `WorkerConfig` or run with checkpoints on one or two workers. In plain TCP mode, add `status 0` to query the number of distinct words. Pass a `PeerConfig` to `Fitzroy.build_recoverable_application` to coordinate recovery across two workers. Use `verify` to check a stopped single-worker checkpoint. Use `archive` to publish a copy on a backup host.
 
 ## [replay_sender](replay_sender/)
 

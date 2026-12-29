@@ -1494,7 +1494,7 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
       _finish_stopping()
       return
     end
-    if (run_id == 60) or (run_id == 70) then
+    if (run_id == 60) or (run_id == 70) or (run_id == 80) then
       try
         if overflow then error end
         let code = (status as proc.Exited).exit_code()
@@ -1502,11 +1502,19 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
           let expected: String = "checkpoint 2 no-marker " + _digest()? + "\n"
           if (code != 0) or (out != expected) or (err != "") then error end
           _verify(70, "s-wrong")
-        else
+        elseif run_id == 70 then
           let expected =
             "Word Count / Input / checkpoint / read / " +
             "incompatible checkpoint description\n"
           if (code != 1) or (out != "") or (err != expected) then error end
+          _archive()?
+        else
+          let digest = _digest()?
+          let expected: String = "saved 2 no-marker " + digest + "\n"
+          if (code != 0) or (out != expected) or (err != "") then error end
+          let path: String = "backup/checkpoint-2-n-" + digest + "/current"
+          let saved = _FixtureFile.read(_root, path)?
+          if saved != _FixtureFile.read(_ckpt, "current")? then error end
           _start_round(2)
         end
       else
@@ -1572,6 +1580,24 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
     match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, id, false)
     | let p: proc.ProcessMonitor => _worker = p
     | let err: proc.ProcessError => _fail("spawn verifier: " + err.string())
+    end
+
+  fun ref _archive() ? =>
+    let root = files.FilePath.from(_root, "backup", _root.caps)?
+    let leaf = ".incoming.abCD9876"
+    let stage = files.FilePath.from(root, leaf, root.caps)?
+    if (not root.mkdir()) or (not stage.mkdir()) then error end
+    for file in ["archive.id"; leaf + "/lock"].values() do
+      let path = files.FilePath.from(root, file, root.caps)?
+      let marker = files.CreateFile(path) as files.File
+      marker.dispose()
+    end
+    let image = _FixtureFile.read(_ckpt, "current")?
+    _FixtureFile.replace(stage, "current", image)?
+    let args: Array[String] val = ["archive"; root.path; leaf; "s-ex"]
+    match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, 80, false)
+    | let p: proc.ProcessMonitor => _worker = p
+    | let err: proc.ProcessError => _fail("spawn archive: " + err.string())
     end
 
   fun _digest(): String ? =>
