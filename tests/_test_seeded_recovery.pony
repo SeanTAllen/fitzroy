@@ -1,3 +1,4 @@
+use f = "../fitzroy"
 use pt = "pony_test"
 use random = "random"
 
@@ -10,7 +11,7 @@ class \nodoc\ iso _TestSeededRecovery is pt.UnitTest
 
   fun apply(h: pt.TestHelper) ? =>
     let seed =
-      try _RecoverySeed(h.env.vars)?
+      try f.Main.make().test_seed(h.env.vars)?
       else
         h.fail("FITZROY_TEST_SEED must be a decimal U64 without leading zeros")
         return
@@ -19,19 +20,6 @@ class \nodoc\ iso _TestSeededRecovery is pt.UnitTest
     let frames = _RecoveryWords(seed)
     let rounds = _RecoveryRounds(frames, _fault)?
     _TestPair(name(), rounds).apply(h)?
-
-primitive \nodoc\ _RecoverySeed
-  fun apply(vars: Array[String] val): U64 ? =>
-    let prefix = "FITZROY_TEST_SEED="
-    for entry in vars.values() do
-      if entry.at(prefix) then
-        let text = entry.trim(prefix.size())
-        let seed = text.u64()?
-        if seed.string() != text then error end
-        return seed
-      end
-    end
-    42
 
 primitive \nodoc\ _RecoveryWords
   fun apply(seed: U64): Array[String] val =>
@@ -99,11 +87,15 @@ class \nodoc\ iso _TestRecoveryRounds is pt.UnitTest
   fun name(): String => "coord/seeded/rounds"
 
   fun apply(h: pt.TestHelper) ? =>
-    h.assert_eq[U64](42, _RecoverySeed([])?)
-    h.assert_eq[U64](0, _RecoverySeed(["FITZROY_TEST_SEED=0"])?)
+    let runner = f.Main.make()
+    h.assert_eq[U64](42, runner.test_seed([])?)
+    h.assert_eq[U64](0, runner.test_seed(["FITZROY_TEST_SEED=0"])?)
+    h.assert_eq[U64](
+      U64.max_value(),
+      runner.test_seed(["OTHER=x"; "FITZROY_TEST_SEED=18446744073709551615"])?)
     for bad in [""; "00"; "-1"; "18446744073709551616"].values() do
       try
-        _RecoverySeed(["FITZROY_TEST_SEED=" + bad])?
+        runner.test_seed(["FITZROY_TEST_SEED=" + bad])?
         h.fail("accepted invalid seed " + bad)
       end
     end

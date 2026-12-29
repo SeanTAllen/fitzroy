@@ -7,6 +7,8 @@ use time = "time"
 primitive \nodoc\ _CoordLaunchTests
   fun apply(test: pt.PonyTest) =>
     test(_TestRecoveryRounds)
+    test(_TestLoadRounds)
+    test(_TestReplayLoad)
     let empty = _Round(0, 2, [], [], "")
     let seed = _Round(0, 1, ["a"], [1], "a, 1\n")
     let again = _Round(1, 1, ["a"], [2], "a, 2\n")
@@ -175,8 +177,14 @@ class \nodoc\ val _Round
 class \nodoc\ iso _TestPair is pt.UnitTest
   let _case: String
   let _rounds: Array[_Round] val
+  let _seconds: U64
 
-  new iso create(case': String, rounds: Array[_Round] val) =>
+  new iso create(
+    case': String,
+    rounds: Array[_Round] val,
+    seconds: U64 = 45)
+  =>
+    _seconds = seconds
     _case = case'
     _rounds = rounds
 
@@ -191,7 +199,7 @@ class \nodoc\ iso _TestPair is pt.UnitTest
         source.remove()
         error
       end
-    h.long_test(time.Nanos.from_seconds(45))
+    h.long_test(time.Nanos.from_seconds(_seconds))
     h.dispose_when_done(_PairRunner(h, source, sink, _rounds, _rounds(0)?))
 
 actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
@@ -403,7 +411,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
   be sink_received(id: USize, text: String) =>
     if _stopping then return end
     if (id != 1) or ((_output.size() + text.size()) > _round.output.size()) then
-      _fail("unexpected sink data " + text)
+      _fail("unexpected sink data " + text.trim(0, 256))
       return
     end
     _output.append(text)
@@ -413,7 +421,11 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     if (id != 1) or (not _round.accepts_output(_output)) or
       (not _round.opens_sink())
     then
-      _fail("unexpected output " + _output.clone())
+      let size = _output.size()
+      let start = if size > 256 then size - 256 else 0 end
+      _fail(
+        "unexpected output (" + size.string() + " bytes) " +
+          _output.substring(start.isize()))
       return
     end
     _sink_done = true

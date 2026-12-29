@@ -61,7 +61,8 @@ primitive \nodoc\ _RunFrame
   fun apply(
     driver: _Driver,
     input: _Bytes,
-    receiver: (_Driver | None) = None)
+    receiver: (_Driver | None) = None,
+    max_turns: USize = 100)
     : String ?
   =>
     let result = recover trn String end
@@ -69,7 +70,7 @@ primitive \nodoc\ _RunFrame
     var turns: USize = 0
     while true do
       turns = turns + 1
-      if turns > 100 then error end
+      if turns > max_turns then error end
       match \exhaustive\ action
       | let _: _Batch => error
       | let out: Array[ByteSeq] val =>
@@ -82,7 +83,7 @@ primitive \nodoc\ _RunFrame
           for chunk in out.values() do frames.append(chunk) end
           let data = frames.next() as _Bytes
           if not frames.empty() then error end
-          result.append(_RunFrame(other, data)?)
+          result.append(_RunFrame(other, data where max_turns = max_turns)?)
           if other.blocked() then break end
         else
           for chunk in out.values() do

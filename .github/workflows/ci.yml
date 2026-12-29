@@ -19,12 +19,29 @@ jobs:
       fail-fast: false
       matrix:
         config: [debug, release]
+    env:
+      IMAGE: ghcr.io/ponylang/shared-docker-ci-standard-builder:nightly
+      CONFIG: ${{ matrix.config }}
     steps:
       - uses: actions/checkout@v6
       - name: Build, lint and test
-        env:
-          IMAGE: ghcr.io/ponylang/shared-docker-ci-standard-builder:nightly
-          CONFIG: ${{ matrix.config }}
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src "$IMAGE" \
             sh -ec 'apk add --no-cache openssl-dev && corral fetch && make lint test config="$1"' sh "$CONFIG"
+      - name: Repeat topology and recovery checks with the run seed
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          FITZROY_TEST_SEED: ${{ github.run_id }}
+        run: |
+          echo "FITZROY_TEST_SEED=$FITZROY_TEST_SEED"
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e FITZROY_TEST_SEED -e CONFIG "$IMAGE" sh -ec '
+              set -o pipefail
+              runner=build/$CONFIG/tests
+              "$runner" --ponymaxthreads=2 --sequential --only=topology/seeded | tee /tmp/graphs
+              grep -qF "Passed: topology/seeded" /tmp/graphs
+              "$runner" --ponymaxthreads=2 --sequential --only=integration/coord/seeded | tee /tmp/restarts
+              for fault in source-pending sink-pending sink-current; do
+                grep -qF "Passed: integration/coord/seeded/$fault" /tmp/restarts
+              done
+            '

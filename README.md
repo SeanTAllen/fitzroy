@@ -528,9 +528,24 @@ make test config=debug
 
 `make test` includes `make typecheck`. `make typecheck` compiles a valid application and checks the expected compiler errors from [invalid calls](tests/negative/negative.pony).
 
-The seeded two-worker recovery tests use seed 42 by default. Changing the seed can change the checkpoint interval and the words after the first two frames. Set `FITZROY_TEST_SEED` to a decimal U64 without leading zeros to repeat a run. Use the same seed to compare failures before and after the commit decision.
+The longer topology tests and three checkpoint failure tests use seed 42 by default. Set `FITZROY_TEST_SEED` to a decimal U64 without leading zeros to vary the pipelines, checkpoint interval and words after the first two frames.
+
+The topology tests check every combination of one to three stages from seven operations. In one fixed pipeline, each of the first three stages emits two values per input. Each of the next five emits one. They also use the seed to generate 32 pipelines with four to eight stages. The tests compare the final output with an independent model for direct execution and every possible split. They also check the number of transfers at each split.
+
+Daily and manual CI runs repeat the longer pipelines and the three checkpoint failures with the GitHub run ID as the seed. Copy the seed from the job log to repeat the run locally.
 
 ```sh
 make config=debug build
-FITZROY_TEST_SEED=42 build/debug/tests --ponymaxthreads=2 --sequential --only=integration/coord/seeded
+export FITZROY_TEST_SEED=42
+build/debug/tests --ponymaxthreads=2 --sequential --only=topology/seeded
+build/debug/tests --ponymaxthreads=2 --sequential --only=integration/coord/seeded
+```
+
+The two-worker replay load test checks every output and checkpoint acknowledgment. It restarts the workers to check the saved counts and starts them again with no new input. Each full interval has 128 frames. The first run ends with three more frames to force a partial checkpoint.
+
+The default test uses two full intervals. Set `FITZROY_LOAD_INTERVALS` to a value from 1 to 1024 in decimal digits without leading zeros. Runs with more than two intervals have a ten-minute deadline.
+
+```sh
+make config=release build
+FITZROY_LOAD_INTERVALS=1024 build/release/tests --sequential --ponymaxthreads=2 --only=integration/coord/load
 ```
