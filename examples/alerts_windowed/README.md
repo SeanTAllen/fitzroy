@@ -47,7 +47,7 @@ Use the new listening port for `PORT`. Send a deposit of 2001 at two seconds.
 printf '\000\000\000\021\141\000\000\000\000\167\065\224\000\100\237\104\000\000\000\000\000' | nc -N 127.0.0.1 PORT
 ```
 
-The worker uses five-second windows with a two-second slide and a two-second delay. The first window starts at zero. The second starts at two seconds. Both include the deposit. Closing the input flushes both totals. The worker reports `records 1`. Sliding and checkpoint modes print the last nanosecond of each window.
+The worker uses five-second windows with a two-second slide and a two-second delay. The first window starts at zero. The second starts at two seconds. Both include the deposit. Closing the input flushes both totals. The worker reports `records 1`. Sliding windows print the last nanosecond of each window with or without checkpoints.
 
 ```text
 DepositAlert for a: 2001 ending 4999999999
@@ -169,3 +169,26 @@ DepositAlert for a: 3000 ending 6999999999
 Check the worker’s exit status. It can fail after acknowledging frame four. Restart after a worker failure even if the sender succeeded.
 
 To resume after an interruption, restart the receiver and worker with the same directory. Run the sender with the same input file, stream ID and the new listening port. A crash can repeat output since the last checkpoint. If the worker already saved the final state, the receiver gets no more alerts. Use a new directory and stream ID for a different input file.
+
+## Restart within a group
+
+Start a new receiver. Use the same four deposits from [Restart between panes](#restart-between-panes). Give the count window a fresh checkpoint directory and stream ID. In the second terminal, run the worker.
+
+```sh
+mkdir "$work/groups"
+build/release/alerts_windowed 9001 checkpoint "$work/groups" groups count
+```
+
+In the third terminal, replace PORT with the new listening port and run the sender.
+
+```sh
+build/release/replay_sender 127.0.0.1 PORT "$frames" groups u32-be
+```
+
+After two deposits the worker saves a count of two and a total of 3000. If the worker stops at that checkpoint, restart the receiver and repeat both commands with the same directory, file and stream ID. Update the port. The worker adds the last two deposits to the saved total. The fourth deposit closes the group.
+
+```text
+DepositAlert for a: 6000
+```
+
+With replay, the worker closes a partial group only when the sender sends END. A pause of five seconds leaves the group open. As with sliding windows, a crash before the next checkpoint can repeat an alert.

@@ -38,10 +38,13 @@ primitive Fitzroy
 
   fun count_windows(count: USize): CountWindowsBuilder =>
     """
-    Group up to count updates per key on one plain TCP worker. Supply
-    a positive count. The worker schedules a sweep five seconds after
+    Group up to count updates per key on one worker. Supply a positive
+    count. For plain TCP, the worker schedules a sweep five seconds after
     it starts reading and five seconds after each sweep finishes.
     Each sweep closes partial groups. Pending work can delay it.
+
+    For replay, supply an EventTime decoder and pass a StateCodec to
+    to_window. Only END closes partial groups during replay.
     """
     CountWindowsBuilder._create(count)
 

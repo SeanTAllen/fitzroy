@@ -179,7 +179,7 @@ The connector reports the left input count. The listener reports the combined in
 
 ### Keyed windows
 
-Use one window stage on one worker. Plain TCP inputs support all window types. Replay supports [aligned sliding windows](#replayable-sliding-windows). [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
+Use one window stage on one worker. Plain TCP inputs support all window types. Replay supports [aligned sliding windows](#replayable-sliding-windows) and [count windows](#count-windows). [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
 
 ```pony
 let windows = f.Fitzroy.range_windows(5_000_000_000)
@@ -309,9 +309,13 @@ let alerts = transactions.key_by(User).to_window(groups, 26)
 
 Fitzroy counts updates in arrival order, including multiple updates from one frame. A full group closes with the timestamp of its last update. The worker accepts out-of-order timestamps and the entire `U64` range. Count windows never call `combine`.
 
-The worker schedules a sweep five seconds after it starts reading input and five seconds after each completed sweep. Pending work can delay a sweep. Each sweep closes all partial groups, even while input continues. Closing the input between frames also closes partial groups. Each partial group uses the last source watermark that reached the window stage. The worker skips empty groups.
+With plain TCP, the worker schedules a sweep five seconds after it starts reading input and five seconds after each completed sweep. Pending work can delay a sweep. Each sweep closes all partial groups, even while input continues. Closing the input between frames also closes partial groups. Each partial group uses the last source watermark that reached the window stage. The worker skips empty groups.
 
 The worker resets the group even when `output` returns `None`. Timestamps can repeat or decrease. Count updates in your accumulator if you need to distinguish full and partial groups.
+
+For replay, supply an event time decoder and pass a state codec as the third argument to `to_window`. Use one worker and one raw TCP sink. Before `END`, each checkpoint saves the count and accumulator for every key, including keys that just completed a group. A filter can advance the source watermark without passing a value to the stage. The worker saves both watermarks.
+
+Replay closes partial groups only on `END`. A timer could close a group at a different point after a restart. The worker visits keys in reverse order of first use and skips empty groups. As with [sliding windows](#replayable-sliding-windows), repeat `END` after a failure. A crash before the final save can repeat raw output. Once the worker saves the completion marker, another `END` produces no results. Use a new stream ID and directory for new input.
 
 ### Two workers
 
@@ -453,7 +457,7 @@ Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-
 
 Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, selector kinds, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
 
-Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. The final checkpoint for [replayable sliding windows](#replayable-sliding-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
+Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. For a nonempty stream, the final checkpoint for [sliding windows](#replayable-sliding-windows) and [count windows](#count-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
 
 #### Verify a single-worker checkpoint
 

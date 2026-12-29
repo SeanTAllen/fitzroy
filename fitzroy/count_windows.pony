@@ -4,6 +4,8 @@ class val CountWindows[A: Any val, B: Any val, S: Any ref]
   Count updates in arrival order. A full group uses the last update's
   timestamp. A partial group uses the last watermark at the stage.
   Count windows accept out-of-order events and never call combine.
+  Replay closes partial groups only at END. Plain TCP also closes
+  partial groups on each five-second sweep.
   """
   let _count: USize
   let _agg: Aggregation[A, B, S]
@@ -11,6 +13,8 @@ class val CountWindows[A: Any val, B: Any val, S: Any ref]
   new val _create(count: USize, agg: Aggregation[A, B, S]) =>
     _count = count
     _agg = agg
+
+  fun _trigger(): USize => _count
 
   fun _aggregation(): Aggregation[A, B, S] => _agg
 

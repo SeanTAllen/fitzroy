@@ -60,13 +60,15 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
     if _scope is _WorkerLocal then
       return _label() + _WorkerLocal.unsupported[A](_key)
     end
-    let windows =
-      match _windows
-      | let w: RangeWindows[A, B, S] if w._timing().slide < w._range() => w
-      else return _label() + "replay requires overlapping range windows"
+    match _windows
+    | let w: RangeWindows[A, B, S] if w._timing().slide < w._range() =>
+      if not w._align() then
+        return _label() + "replay requires aligned windows"
       end
-    if not windows._align() then
-      return _label() + "replay requires aligned windows"
+    | let _: CountWindows[A, B, S] => None
+    else
+      return _label() +
+        "replay requires count windows or aligned overlapping range windows"
     end
     try
       let replay = _path.source_desc()? as _ReplaySourceDesc
@@ -79,10 +81,23 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
       if schema.size() == 0 then
         return _label() + "empty state codec schema"
       end
-      stages.push(_stage(windows, schema))
+      match _windows
+      | let w: RangeWindows[A, B, S] => stages.push(_stage(w, schema))
+      | let w: CountWindows[A, B, S] => stages.push(_groups(w, schema))
+      else _Unreachable()
+      end
       None
     else _label() + "missing state codec"
     end
+
+  fun _groups(w: CountWindows[A, B, S], schema: String): _GroupStage =>
+    _GroupStage(
+      position(),
+      w._aggregation().name(),
+      _limit,
+      schema,
+      w._trigger(),
+      _key is _CollectKey[A])
 
   fun _stage(w: RangeWindows[A, B, S], schema: String): _PaneStage =>
     _PaneStage(
@@ -103,6 +118,19 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
   =>
     let stamp: _FrameTime = _FrameTime
     match (slots, _windows, _codec)
+    | (let list: Array[_StateSlot], let w: CountWindows[A, B, S],
+      let codec: StateCodec[S]) =>
+      let live =
+        _ReplayCount[A, B, S](
+          _key,
+          w._aggregation(),
+          _groups(w, codec.schema()),
+          stamp,
+          dest,
+          codec)
+      let head = _path.bind(live, cut, slots, stamp)
+      list.push(live)
+      return _WindowHead(head, live)
     | (let list: Array[_StateSlot], let w: RangeWindows[A, B, S],
       let codec: StateCodec[S]) =>
       let live =

@@ -1,7 +1,7 @@
 class val CountWindowsBuilder
   """
-  Group up to count updates per key. A timer or the end of input
-  can close a group before it reaches count.
+  Group up to count updates per key. The end of input closes partial
+  groups. With plain TCP, a timer also closes partial groups.
   """
   let _count: USize
 
