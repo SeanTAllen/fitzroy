@@ -28,7 +28,7 @@ Groups transactions into pairs per user with `local_key_by`. A filter on the sou
 
 ## [alerts_windowed](alerts_windowed/)
 
-Uses `range_windows` and `to_window` to total five seconds of transactions per user. The source reads a timestamp from each frame. The aggregation emits an alert only when the total exceeds 2000 or falls below −2000.
+Uses `to_window` to total five seconds of transactions per user. Pass `count` to group up to four transactions per user with `count_windows`. The source reads a timestamp from each frame. The aggregation emits an alert only when the total exceeds 2000 or falls below −2000.
 
 ## [word_count](word_count/)
 

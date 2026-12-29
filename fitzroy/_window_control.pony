@@ -23,15 +23,12 @@ class _WindowStep[A: Any val, B: Any val, S: Any ref]
   let _limit: USize
   let _label: String
   let _clock: _FrameTime
-  let _dest: _Step[B]
-  let _skip: Array[ByteSeq] val = []
+  embed _output: _WindowOutput[B]
   embed _random: random.Rand = random.Rand(time.Time.nanos())
   embed _states: c.Map[String, _Tumbling[A, B, S]] =
     c.Map[String, _Tumbling[A, B, S]]
   var _watermark: U64 = 0
   var _heard: U64 = 0
-  var _frame: U64 = 0
-  var _group: U64 = 0
   var _flush: Bool = false
   var _flushed: Bool = false
   var _keys: (Iterator[_Tumbling[A, B, S]] | None) = None
@@ -49,7 +46,7 @@ class _WindowStep[A: Any val, B: Any val, S: Any ref]
     _limit = limit
     _label = label
     _clock = clock
-    _dest = dest
+    _output = _WindowOutput[B](dest)
 
   fun interval(): U64 => _windows._range() * 2
 
@@ -78,17 +75,7 @@ class _WindowStep[A: Any val, B: Any val, S: Any ref]
         _states.insert(
           stored, _Tumbling[A, B, S](stored, _windows, _watermark, offset))
       end
-    if _frame != frame then
-      _frame = frame
-      _group = _group + 1
-    end
-    _emit(state(input, _clock.event, _watermark))
-
-  fun ref _emit(result: (B | None)): _Result =>
-    match \exhaustive\ result
-    | None => _skip
-    | let value: B => _dest(value, _group)
-    end
+    _output.input(frame, state(input, _clock.event, _watermark))
 
   fun ref sweep(now: U64, ending: Bool) =>
     _flush = ending or ((now - _heard) >= (interval() * 2))
@@ -102,12 +89,10 @@ class _WindowStep[A: Any val, B: Any val, S: Any ref]
         _keys = None
         return None
       end
-      // Each timer result gets its own downstream expansion budget.
-      // Return empty buffers for a skip. None would end the sweep.
-      _group = _group + 1
       try
         let state = keys.next()?
-        _emit(if _flush then state.flush() else state.advance(_watermark) end)
+        _output.swept(
+          if _flush then state.flush() else state.advance(_watermark) end)
       else _Unreachable()
       end
     else None

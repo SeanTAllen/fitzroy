@@ -141,6 +141,8 @@ actor \nodoc\ Main is pt.TestList
     for program in examples.values() do
       let usage: String val =
         if program == "word_count" then words
+        elseif program == "alerts_windowed" then
+          "usage: alerts_windowed SINK_PORT [count]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [listen|connect PORT]\n"
         else "usage: " + program + " SINK_PORT\n"
@@ -476,6 +478,20 @@ actor \nodoc\ Main is pt.TestList
         first,
         4 where program = program))
     let high = _payment('a', 0, 2001)
+    let zero = _payment('a', 0, 0)
+    test(
+      _TestPassthrough(
+        prefix + "count",
+        high + zero + zero + zero + next,
+        first + second,
+        5 where program = program, mode = "count"))
+    test(
+      _TestPassthrough(
+        prefix + "count-timer",
+        high,
+        first + second,
+        2,
+        (first.size(), next) where program = program, mode = "count"))
     test(
       _TestPassthrough(
         prefix + "truncated",

@@ -1,5 +1,6 @@
 """
-Report five-second totals outside the inclusive range -2000 to 2000.
+Report totals outside -2000 to 2000 for each user. Group transactions
+by five seconds or by up to four updates.
 """
 use buffered = "buffered"
 use f = "fitzroy"
@@ -7,7 +8,12 @@ use f = "fitzroy"
 actor Main
   new create(env: Env) =>
     try
-      if env.args.size() != 2 then error end
+      let by_count = env.args.size() == 3
+      if by_count then
+        if env.args(2)? != "count" then error end
+      elseif env.args.size() != 2 then
+        error
+      end
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
@@ -15,13 +21,14 @@ actor Main
         f.TCPSourceConfig[_Transaction].u32_be(_Decode, "127.0.0.1", 0)
       let output = f.TCPSinkConfig[String](_Encode, "127.0.0.1", port)
       let transactions = f.Fitzroy.source[_Transaction]("Transactions", input)
-      let windows =
-        f.Fitzroy.range_windows(5_000_000_000)
-          .over[_Transaction, String, _Total](_Sum)
+      let windows: f.Windows[_Transaction, String, _Total] =
+        if by_count then f.Fitzroy.count_windows(4).over(_Sum)
+        else f.Fitzroy.range_windows(5_000_000_000).over(_Sum)
+        end
       let alerts = transactions.key_by(_User).to_window(windows, 26)
       f.Fitzroy.build_application(env, "Alerts", alerts.to_sink(output))
     else
-      env.err.print("usage: alerts_windowed SINK_PORT")
+      env.err.print("usage: alerts_windowed SINK_PORT [count]")
       env.exitcode(1)
     end
 

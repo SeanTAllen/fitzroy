@@ -26,6 +26,9 @@ interface val Aggregation[A: Any val, B: Any val, S: Any ref]
 
   fun output(key: String, window_end_ts: U64, acc: box->S): (B | None)
     """
-    Return a result or None to skip this window. The timestamp is the
-    last nanosecond in the window. An empty window uses the identity.
+    Return a result or None to skip this window. Range windows use
+    the last nanosecond in the window and the identity for an empty
+    window. Count windows use the last event time for a full group
+    or the stage watermark for a partial group. Timestamps can repeat
+    or decrease. To identify a partial group, count updates in acc.
     """
