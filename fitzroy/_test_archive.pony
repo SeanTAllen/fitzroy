@@ -200,6 +200,14 @@ class \nodoc\ iso _TestArchive is pt.UnitTest
       h.assert_true(entry.remove())
       if name' == "archive.id" then _WriteAllBytes(entry, [])? end
     end
+    let digest: String = _ReceiverHex(_DigestBytes.zero())
+    let malformed: String = "checkpoint-04-n-" + digest
+    let bad = _SubDir(h, archive, malformed)?
+    h.assert_eq[String](
+      "archive / invalid inventory", _run(archive, leaf, spec)? as String)
+    h.assert_array_eq[U8](before, _ReadAllBytes(old)?)
+    h.assert_array_eq[U8](data, _ReadAllBytes(input)?)
+    h.assert_true(bad.remove())
     for dir in [prior; stage].values() do
       let phase = if dir is prior then "latest" else "incoming" end
       let invalid: String = phase + " / archive / invalid image directory"
