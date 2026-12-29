@@ -107,3 +107,52 @@ primitive \nodoc\ _StatusExpected
           "\"worker_count\":1}"
       end
     String.from_array([0; 0; 0; body.size().u8() + 2; 0; 10]) + body
+
+class \nodoc\ _StatusChecks
+  embed _cases: Array[(String, U8, String, USize)] =
+    Array[(String, U8, String, USize)]
+  var _index: USize = 0
+
+  new create(source: String, listener: String, paired: Bool) =>
+    _worker(source, paired, false)
+    if paired then _worker(listener, true, true) end
+
+  new waiting(port: String) =>
+    _cases.push((port, 9, "\x00\x00\x00\x02\x00\x0b", 0))
+    _partitions(port, true)
+
+  fun ref _worker(port: String, paired: Bool, listener: Bool) =>
+    let retries: USize = if listener then 32 else 0 end
+    _cases.push((port, 9, _StatusExpected.running(paired), retries))
+    _cases.push((port, 14, _StatusExpected.sources(paired, listener), 0))
+    _partitions(port, listener or (not paired))
+
+  fun ref _partitions(port: String, owns_stage: Bool) =>
+    let ids =
+      if owns_stage then "{\"1\":{\"initializer\":[\"1\"]}}" else "{}" end
+    let counts = if owns_stage then "{\"1\":{\"initializer\":1}}" else "{}" end
+    _cases.push((port, 19, _frame(20, ids), 0))
+    _cases.push((port, 23, _frame(24, counts), 0))
+    let prefix = "{\"state_partitions\":{},\"stateless_partitions\":"
+    _cases.push((port, 7, _frame(8, prefix + ids + "}"), 0))
+    _cases.push((port, 12, _frame(13, prefix + counts + "}"), 0))
+
+  fun _frame(id: U8, body: String): String =>
+    String.from_array([0; 0; 0; body.size().u8() + 2; 0; id]) + body
+
+  fun ref start_next(probe: _Probe, root: AmbientAuth): Bool =>
+    if _index >= _cases.size() then return false end
+    try
+      (let port, let id, let expected, let retries) = _cases(_index)?
+      _index = _index + 1
+      _StatusQuery(
+        probe,
+        root,
+        port,
+        expected,
+        retries,
+        String.from_array([0; 0; 0; 2; 0; id]))
+    else
+      probe.failed("missing status query")
+    end
+    true

@@ -25,6 +25,11 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun service(): U16 => _path.service()
   fun framing(): _Framing ? => _path.framing()?
   fun source_desc(): _SourceDesc ? => _path.source_desc()?
+
+  fun partitions(state: Array[USize], stateless: Array[USize]) =>
+    _path.partitions(state, stateless)
+    state.push(position())
+
   fun windowed(): Bool => true
   fun position(): USize => _path.position() + 1
 

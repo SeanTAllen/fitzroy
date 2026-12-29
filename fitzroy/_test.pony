@@ -52,6 +52,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestStatusPhase)
     test(_TestStatusPort)
     test(_TestStatusWire)
+    test(_TestPartitions)
     test(_TestOutputsProgress)
     test(_TestOutputsBuffers)
     test(_TestOutputsRoute)

@@ -98,4 +98,34 @@ The listener returns `{"source_ids":[]}`. The connector returns the ID for slot 
 {"source_ids":["36495755345162841133819368395580604978"]}
 ```
 
+To locate the identity stage, query each worker for its stateless partitions.
+
+```sh
+printf '\000\000\000\002\000\023' | nc -N -w 6 127.0.0.1 STATUS_PORT | tail -c +7
+```
+
+The listener returns `{"1":{"initializer":["1"]}}`. The first `"1"` identifies the stage. The array lists the ID of its only step. To count the steps for each stateless stage, use the count query.
+
+```sh
+printf '\000\000\000\002\000\027' | nc -N -w 6 127.0.0.1 STATUS_PORT | tail -c +7
+```
+
+The listener returns `{"1":{"initializer":1}}`. The connector sends the decoded input to the listener before the identity stage runs. The connector returns `{}` for both stateless partition queries.
+
+To include stateful stages, use these requests for IDs and counts.
+
+```sh
+printf '\000\000\000\002\000\007' | nc -N -w 6 127.0.0.1 STATUS_PORT | tail -c +7
+```
+
+```sh
+printf '\000\000\000\002\000\014' | nc -N -w 6 127.0.0.1 STATUS_PORT | tail -c +7
+```
+
+Each reply puts the previous result in `stateless_partitions`. This job has no stateful stages, so both workers return an empty `state_partitions` object. For example, the listener returns these counts.
+
+```json
+{"state_partitions":{},"stateless_partitions":{"1":{"initializer":1}}}
+```
+
 Press Ctrl-D in the sender terminal to finish. Both workers report `records 0` and exit.

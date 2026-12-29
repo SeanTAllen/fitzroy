@@ -9,6 +9,7 @@ interface val _Path[A: Any val]
   fun source_desc(): _SourceDesc ?
   fun issue(): (String | None)
   fun position(): USize
+  fun partitions(state: Array[USize], stateless: Array[USize])
   fun windowed(): Bool
   fun describe(coverage: _Coverage): (String | None)
   fun checkpoint(stages: Array[_CheckpointStage]): (String | None)
@@ -92,6 +93,7 @@ class val _Start[A: Any val] is _Path[A]
   fun issue(): (String | None) => None
   fun windowed(): Bool => false
   fun position(): USize => 0
+  fun partitions(state: Array[USize], stateless: Array[USize]) => None
 
   fun describe(coverage: _Coverage): (String | None) =>
     _SourceEdges.describe[A](coverage)
@@ -155,6 +157,7 @@ class val _ReplayStart[A: Any val] is _Path[A]
 
   fun windowed(): Bool => false
   fun position(): USize => 0
+  fun partitions(state: Array[USize], stateless: Array[USize]) => None
 
   fun describe(coverage: _Coverage): (String | None) =>
     _SourceEdges.describe[A](coverage)
@@ -220,6 +223,11 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun service(): U16 => _path.service()
   fun framing(): _Framing ? => _path.framing()?
   fun source_desc(): _SourceDesc ? => _path.source_desc()?
+
+  fun partitions(state: Array[USize], stateless: Array[USize]) =>
+    _path.partitions(state, stateless)
+    state.push(position())
+
   fun windowed(): Bool => _path.windowed()
   fun position(): USize => _position
 
@@ -351,6 +359,10 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
   fun source_desc(): _SourceDesc ? => _path.source_desc()?
   fun windowed(): Bool => _path.windowed()
   fun position(): USize => _position
+
+  fun partitions(state: Array[USize], stateless: Array[USize]) =>
+    _path.partitions(state, stateless)
+    stateless.push(_position)
 
   fun issue(): (String | None) =>
     match _path.issue()

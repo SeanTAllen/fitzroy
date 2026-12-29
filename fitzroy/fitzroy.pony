@@ -149,6 +149,8 @@ primitive Fitzroy
     processing phase and configured membership. It does not check whether
     the other worker is alive. A source ID query lists this worker's
     source slot from the time the source binds through drain.
+    Partition queries list or count the steps in each stage
+    assigned to this worker. Use the stage position to identify a step.
     """
     match \exhaustive\ worker
     | None => app._launch(env, name, status_port)

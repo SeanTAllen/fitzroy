@@ -142,7 +142,11 @@ class val _Direct[A: Any val] is _Launch
         match \exhaustive\ endpoints()
         | let config: _Endpoints =>
           let input = recover iso _PlainInput(this) end
-          _Run(env, prefix, config, consume input, status)
+          let monitor =
+            match status
+            | let port: U16 => (port, _Partitions.local(_input))
+            end
+          _Run(env, prefix, config, consume input, monitor)
           return
         | let reason: String => reason
         end

@@ -148,7 +148,7 @@ actor \nodoc\ _Probe is
   var _listener_status: String = ""
   var _pending_port: String = ""
   var _pending_input: String = ""
-  var _checked: USize = 0
+  var _checks: (_StatusChecks | None) = None
   var _checking: Bool = false
   var _port: U16 = 0
   var _pause: U64
@@ -271,11 +271,9 @@ actor \nodoc\ _Probe is
       _announcement = prefix.trim(0, offset + line.size() + 1)
       if _status_enabled() then
         _pending_port = port
-        _StatusQuery(
-          this,
-          _h.env.root,
-          _listener_status,
-          "\x00\x00\x00\x02\x00\x0b")
+        let waiting = _StatusChecks.waiting(_listener_status)
+        _checks = waiting
+        if not waiting.start_next(this, _h.env.root) then error end
         return
       end
       let sink =
@@ -411,7 +409,7 @@ actor \nodoc\ _Probe is
         if _result is _AwaitClient then return end
         if _status_enabled() then
           _pending_input = port
-          _query_sources(_status_port, false)
+          _query_sources()
           return
         end
         _open_input(port)
@@ -430,12 +428,12 @@ actor \nodoc\ _Probe is
       net.TCPConnection.client(
         net.TCPConnectAuth(_h.env.root), "127.0.0.1", port, "", this, this)
 
-  fun _query_sources(port: String, listener: Bool) =>
+  fun _query_sources() =>
     _StatusQuery(
       this,
       _h.env.root,
-      port,
-      _StatusExpected.sources(_paired, listener)
+      _status_port,
+      _StatusExpected.sources(_paired, false)
       where request = "\x00\x00\x00\x02\x00\x0e")
 
   fun ref _connection(): net.TCPConnection => _socket
@@ -458,13 +456,20 @@ actor \nodoc\ _Probe is
   be status_received() =>
     if _state isnt _Running then return end
     if _pending_port != "" then
+      match _checks
+      | let waiting: _StatusChecks =>
+        if waiting.start_next(this, _h.env.root) then return end
+        _checks = None
+      else
+        _fail("missing listener status checks")
+        return
+      end
       let args = _peer_args(_port.string(), "connect", _pending_port)
       _pending_port = ""
       _child = _launch_child(this, args)
     elseif _pending_input != "" then
       _open_input(_pending_input = "")
     else
-      _checked = _checked + 1
       _checking = false
       _start()
     end
@@ -476,22 +481,16 @@ actor \nodoc\ _Probe is
     if _started or (not _connected) or (not _ready) then return end
     if _status_enabled() then
       if _checking then return end
-      if (_checked < 2) or (_paired and (_checked < 4)) then
-        _checking = true
-        let listener = _checked >= 2
-        let port = if listener then _listener_status else _status_port end
-        if (_checked % 2) == 0 then
-          _StatusQuery(
-            this,
-            _h.env.root,
-            port,
-            _StatusExpected.running(_paired),
-            if listener then 32 else 0 end)
+      let checks =
+        match _checks
+        | let existing: _StatusChecks => existing
         else
-          _query_sources(port, listener)
+          let pending = _StatusChecks(_status_port, _listener_status, _paired)
+          _checks = pending
+          pending
         end
-        return
-      end
+      _checking = checks.start_next(this, _h.env.root)
+      if _checking then return end
     end
     _started = true
     if _result is _LosePeer then

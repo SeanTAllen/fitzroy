@@ -28,7 +28,8 @@ actor _Accept is net.TCPListenerActor
     match status
     | let requested: U16 =>
       _peer_port = port
-      _status = _StatusListener(env.root, this, requested)
+      let parts = _Partitions.pair(job.routes, false)
+      _status = _StatusListener(env.root, this, requested, parts)
     else _listen(port)
     end
 
