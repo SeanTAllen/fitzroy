@@ -28,12 +28,14 @@ WINDOWS := examples/alerts_windowed
 MARKET := examples/market_spread
 TOTALS := examples/alerts_stateful
 ALPHABET := examples/alphabet
+TWO_SINKS := examples/two_sinks
 WORDS := examples/word_count
 COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
 EXAMPLES := $(EXAMPLE) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
-            $(PAIRS) $(WINDOWS) $(MARKET) $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
+            $(PAIRS) $(WINDOWS) $(MARKET) $(TWO_SINKS) \
+            $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
@@ -69,6 +71,9 @@ $(BUILD_DIR)/alerts_windowed: $(WINDOWS) $(wildcard $(WINDOWS)/*.pony) $(LIB)
 
 $(BUILD_DIR)/market_spread: $(MARKET_SOURCES) $(LIB)
 	$(PONYC) $(MARKET)
+
+$(BUILD_DIR)/two_sinks: $(TWO_SINKS) $(wildcard $(TWO_SINKS)/*.pony) $(ALPHABET_SOURCES) $(LIB)
+	$(PONYC) $(TWO_SINKS)
 
 $(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
 	$(PONYC) $(ALPHABET)

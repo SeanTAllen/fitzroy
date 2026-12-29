@@ -313,6 +313,7 @@ primitive _ReplayReading is _ReplayPhase
 
   fun _dispatch(ctx: _ReplayContext, action: _ReplayAction) =>
     match \exhaustive\ action
+    | let _: _Batch => _Unreachable()
     | _ReplayWaitRecord => ctx.set_phase(_ReplayWaitingSink)
     | let r: _WorkerRecord =>
       ctx.set_phase(_ReplayWaitingSink)

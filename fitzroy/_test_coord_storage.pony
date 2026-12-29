@@ -263,6 +263,7 @@ primitive \nodoc\ _CoordApp
   fun drive_transfers(driver: _Driver, payload: String): Array[_Bytes] ? =>
     let out = Array[_Bytes]
     match \exhaustive\ driver.start(payload.array())
+    | let _: _Batch => error
     | let chunks: Array[ByteSeq] val =>
       out.push(strip_prefix(chunks)?)
       if not driver.written() then error end
@@ -271,6 +272,7 @@ primitive \nodoc\ _CoordApp
     end
     while driver.pending() do
       match \exhaustive\ driver.resume()
+      | let _: _Batch => error
       | let chunks: Array[ByteSeq] val =>
         out.push(strip_prefix(chunks)?)
         if not driver.written() then error end
@@ -297,6 +299,7 @@ primitive \nodoc\ _CoordApp
   fun drive_sink(driver: _Driver, wire_body: _Bytes): String ? =>
     let out = recover iso String end
     match \exhaustive\ driver.start(wire_body)
+    | let _: _Batch => error
     | let chunks: Array[ByteSeq] val =>
       out.append(String.from_array(flatten(chunks)))
       if not driver.written() then error end
@@ -305,6 +308,7 @@ primitive \nodoc\ _CoordApp
     end
     while driver.pending() do
       match \exhaustive\ driver.resume()
+      | let _: _Batch => error
       | let chunks: Array[ByteSeq] val =>
         out.append(String.from_array(flatten(chunks)))
         if not driver.written() then error end
@@ -902,7 +906,7 @@ class \nodoc\ iso _TestCoordTransfer is pt.UnitTest
     let bad_tx = _Transfer.for_epoch(U64(5))?
     bad_tx([as ByteSeq: "alpha:2"], 13)
     let bad_pkt2 = bad_tx([as ByteSeq: "alpha:2"], 13) as Array[ByteSeq] val
-    _CoordApp.assert_err[(Array[ByteSeq] val | None)](
+    _CoordApp.assert_err[(_SinkBuffers | _Batch | None)](
       h, ld.start(_CoordApp.strip_prefix(bad_pkt2)?), "invalid frame")
     h.assert_eq[U64](11, ld.original_frame())
 
@@ -910,7 +914,7 @@ class \nodoc\ iso _TestCoordTransfer is pt.UnitTest
     let bad_seq_tx = _Transfer.for_epoch(U64(5))?
     bad_seq_tx([as ByteSeq: "x"], 11)
     let bad_seq = bad_seq_tx([as ByteSeq: "x"], 12) as Array[ByteSeq] val
-    _CoordApp.assert_err[(Array[ByteSeq] val | None)](
+    _CoordApp.assert_err[(_SinkBuffers | _Batch | None)](
       h, fail_ld.start(_CoordApp.strip_prefix(bad_seq)?), "invalid transfer")
     h.assert_eq[U64](10, fail_ld.original_frame())
 
@@ -918,7 +922,7 @@ class \nodoc\ iso _TestCoordTransfer is pt.UnitTest
     let max_tx = _Transfer.for_epoch(U64(5))?
     let max_pkt =
       max_tx([as ByteSeq: "x"], U64.max_value()) as Array[ByteSeq] val
-    _CoordApp.assert_err[(Array[ByteSeq] val | None)](
+    _CoordApp.assert_err[(_SinkBuffers | _Batch | None)](
       h, max_ld.start(_CoordApp.strip_prefix(max_pkt)?), "invalid transfer")
 
     let ov_ld: _Driver = lspec._bind_restore(5, U64.max_value() - 1)?
@@ -929,13 +933,13 @@ class \nodoc\ iso _TestCoordTransfer is pt.UnitTest
       "a:1=10", _CoordApp.drive_sink(ov_ld, _CoordApp.strip_prefix(ov_p1)?)?)
     let ov_p2 =
       ov_tx([as ByteSeq: "a:2"], U64.max_value()) as Array[ByteSeq] val
-    _CoordApp.assert_err[(Array[ByteSeq] val | None)](
+    _CoordApp.assert_err[(_SinkBuffers | _Batch | None)](
       h, ov_ld.start(_CoordApp.strip_prefix(ov_p2)?), "invalid frame")
 
     let cd_ep5: _Driver = cspec._bind_restore(5, 10)?
     let ld_ep6: _Driver = lspec._bind_restore(6, 10)?
     let ep5_wire = _CoordApp.drive_transfer(cd_ep5, "alpha")?
-    _CoordApp.assert_err[(Array[ByteSeq] val | None)](
+    _CoordApp.assert_err[(_SinkBuffers | _Batch | None)](
       h, ld_ep6.start(_CoordApp.strip_prefix(ep5_wire)?), "invalid transfer")
     h.assert_eq[U64](10, ld_ep6.original_frame())
 

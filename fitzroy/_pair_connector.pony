@@ -52,6 +52,7 @@ class _PairConnector
 
   fun ref _advance(action: _Action): _ConnectorAdvance =>
     match \exhaustive\ action
+    | let _: _Batch => _fail("output / unexpected sink group")
     | let chunks: Array[ByteSeq] val =>
       try _sequence = _sequence +? 1
       else return _fail("peer / transfer count overflow")

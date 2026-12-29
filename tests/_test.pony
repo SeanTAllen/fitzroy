@@ -9,7 +9,8 @@ actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
       if env.args(1)? == "--fitzroy-merge" then
-        _SharedCount(env, env.args(2)?.u16()?, env.args(3)?)
+        _SharedCount(
+          env, env.args(2)?.u16()?, env.args(3)?, env.args(4)?.u16()?)
         return
       end
       if (env.args(1)? == "--fitzroy-publication-sender") or
@@ -81,7 +82,38 @@ actor \nodoc\ Main is pt.TestList
     test(_TestAlphabetOverflow)
     test(_TestWire)
     test(_TestWireFailures)
+    let ballots: String val =
+      "\x00\x00\x00\x05a\x00\x00\x00\x03" +
+        "\x00\x00\x00\x05b\x00\x00\x00\x02" +
+        "\x00\x00\x00\x05a\x00\x00\x00\x04"
+    let binary: String val =
+      "a\x00\x00\x00\x00\x00\x00\x00\x03" +
+        "b\x00\x00\x00\x00\x00\x00\x00\x02" +
+        "a\x00\x00\x00\x00\x00\x00\x00\x07"
+    for paired_run in [false; true].values() do
+      let label = if paired_run then "outputs/pair" else "outputs/local" end
+      test(
+        _TestPassthrough(
+          label, ballots, "a 3\nb 2\na 7\n", 3
+          where program = "two_sinks", paired = paired_run, extra = binary))
+    end
+    test(
+      _TestPassthrough(
+        "outputs/closed", "", "", _LoseSink
+        where program = "two_sinks", extra = ""))
+    let usage_two =
+      "usage: two_sinks TEXT_PORT BINARY_PORT [listen|connect PORT]\n"
+    test(_TestStartup.with_args("two_sinks", "missing", ["1"], usage_two))
+    test(_TestStartup.with_args("two_sinks", "first", ["0"; "1"], usage_two))
+    test(_TestStartup.with_args("two_sinks", "second", ["1"; "0"], usage_two))
+    test(
+      _TestStartup.with_args(
+        "two_sinks", "extra", ["1"; "2"; "connect"], usage_two))
+    test(
+      _TestStartup.with_args(
+        "two_sinks", "peer", ["1"; "2"; "connect"; "0"], usage_two))
     test(_TestMarket)
+    test(_TestMergeSockets("outputs"))
     test(_TestMergeSockets("bind"))
     test(_TestMergeSockets("sink"))
     test(_TestMergeSockets("filter"))

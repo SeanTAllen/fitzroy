@@ -2212,6 +2212,7 @@ class \nodoc\ _LockstepPair
   fun ref _process_listener_data(body: _Bytes) ? =>
     let out = recover iso String end
     match \exhaustive\ l_sess.driver_start(body)
+    | let _: _Batch => error
     | let chunks: Array[ByteSeq] val =>
       out.append(String.from_array(_CoordApp.flatten(chunks)))
       if not l_sess.driver_written() then error end
@@ -2223,6 +2224,7 @@ class \nodoc\ _LockstepPair
     end
     while l_sess.driver_pending() do
       match \exhaustive\ l_sess.driver_resume()
+      | let _: _Batch => error
       | let chunks: Array[ByteSeq] val =>
         out.append(String.from_array(_CoordApp.flatten(chunks)))
         if not l_sess.driver_written() then error end
@@ -2389,6 +2391,7 @@ class \nodoc\ _LockstepPair
 
   fun ref send_frame(payload: String) ? =>
     match \exhaustive\ c_sess.driver_start(payload.array())
+    | let _: _Batch => error
     | let chunks: Array[ByteSeq] val =>
       _ship_transfer(chunks)?
       if not c_sess.driver_written() then error end
@@ -2400,6 +2403,7 @@ class \nodoc\ _LockstepPair
     end
     while c_sess.driver_pending() do
       match \exhaustive\ c_sess.driver_resume()
+      | let _: _Batch => error
       | let chunks: Array[ByteSeq] val =>
         _ship_transfer(chunks)?
         if not c_sess.driver_written() then error end

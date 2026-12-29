@@ -11,7 +11,7 @@ class \nodoc\ _SharedTotal
   var count: USize = 0
 
 primitive \nodoc\ _SharedCount
-  fun apply(env: Env, port: U16, mode: String) =>
+  fun apply(env: Env, port: U16, mode: String, extra: U16) =>
     // Keep the receiver port reserved on .1 while an input uses it on .2.
     let a: U16 = if (mode == "left") or (mode == "bind") then port else 0 end
     let b: U16 = if (mode == "right") or (mode == "bind") then port else 0 end
@@ -24,6 +24,10 @@ primitive \nodoc\ _SharedCount
     let totals = left.merge[String](right).to[String, _SharedTotal](_AddOne, 3)
     let app =
       if mode == "filter" then totals.to[String](_SkipFirst, 1).to_sink(output)
+      elseif mode == "outputs" then
+        let first = f.TCPSinkConfig[String](_SparseEncode, "127.0.0.1", port)
+        let second = f.TCPSinkConfig[String](_Marked, "127.0.0.1", extra)
+        totals.to_sinks(first, [second])
       else totals.to_sink(output)
       end
     f.Fitzroy.build_merged_application(env, "Counts", app)
@@ -60,6 +64,14 @@ primitive \nodoc\ _AddOne
 primitive \nodoc\ _SharedEncode
   fun apply(input: String, writer: buffered.Writer): Array[ByteSeq] val =>
     [input]
+
+primitive \nodoc\ _SparseEncode
+  fun apply(input: String, writer: buffered.Writer): Array[ByteSeq] val =>
+    if input == "c1" then [] else [input] end
+
+primitive \nodoc\ _Marked
+  fun apply(input: String, writer: buffered.Writer): Array[ByteSeq] val =>
+    [input; "!"]
 
 class \nodoc\ iso _TestMergeSockets is pt.UnitTest
   let _mode: String
@@ -141,6 +153,8 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
   var _second: (_MergeClient | None) = None
   var _other: String = ""
   var _reserved: String = ""
+  var _extra: (_ExtraReceiver | None) = None
+  var _extra_closed: Bool = false
   var _accepted: Bool = false
   var _listening: Bool = false
   var _got: String = ""
@@ -158,8 +172,24 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
   be listened(port: U16) =>
     if _stopped then return end
     _reserved = port.string()
+    if _mode == "outputs" then
+      _extra =
+        _ExtraReceiver(this, net.TCPListenAuth(_h.env.root), "c1!a1!b1!b2!a2!")
+    else _launch("0")
+    end
+
+  be extra_listened(port: U16) =>
+    if not _stopped then _launch(port.string()) end
+
+  be extra_ready() => None
+
+  be extra_closed() =>
+    _extra_closed = true
+    _check()
+
+  fun ref _launch(extra: String) =>
     let args: Array[String] val =
-      [ _path.path; "--fitzroy-merge"; port.string(); _mode
+      [ _path.path; "--fitzroy-merge"; _reserved; _mode; extra
         "--ponymaxthreads=2" ]
     _start = time.Time.nanos()
     match \exhaustive\ proc.StartProcess(
@@ -196,7 +226,8 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
       let pair = "\x00\x00\x00\x01a\x00\x00\x00\x01b"
       let frames: String val =
         if _mode == "right" then "\x01a\x01b"
-        elseif _mode == "filter" then "\x00\x00\x00\x01c" + pair
+        elseif (_mode == "filter") or (_mode == "outputs") then
+          "\x00\x00\x00\x01c" + pair
         elseif _mode == "overlap" then pair + "\x00\x00\x00\x01"
         else pair
         end
@@ -299,7 +330,10 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
         _h.assert_eq[I32](0, exit.exit_code())
         _h.assert_eq[String]("", err)
         let count =
-          if (_mode == "overlap") or (_mode == "filter") then "5" else "4" end
+          match _mode
+          | "overlap" | "filter" | "outputs" => "5"
+          else "4"
+          end
         _h.assert_true(out.contains("records " + count + "\n"))
       end
       _check()
@@ -310,12 +344,14 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
     _h.assert_true((time.Time.nanos() - _start) >= time.Nanos.from_seconds(29))
 
   fun ref _check() =>
+    if (_extra isnt None) and (not _extra_closed) then return end
     if _stopped or (not _closed) or (_child isnt None) then return end
     _stopped = true
     let expected =
       if (_mode == "bind") or (_mode == "sink") then ""
       elseif (_mode == "left") or (_mode == "right") or (_mode == "filter") then
         "a1b1b2a2"
+      elseif _mode == "outputs" then "a1b1b2a2"
       elseif _mode == "overlap" then "a1b1b2a2a3"
       else "a1b1"
       end
@@ -336,6 +372,9 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
   be dispose() =>
     _stopped = true
     _receiver.shutdown()
+    match _extra
+    | let receiver: _ExtraReceiver => receiver.dispose()
+    end
     match _child
     | let child: proc.ProcessMonitor => child.dispose()
     end

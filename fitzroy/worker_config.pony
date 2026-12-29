@@ -11,7 +11,7 @@ class val WorkerConfig
 
   new val listen(revision: String, port: U16) =>
     """
-    Accept one peer on 127.0.0.1 and own the sink. Port zero requests
+    Accept one peer on 127.0.0.1 and own all sinks. Port zero requests
     an available port. Read the selected port from the peer line on stdout.
     """
     _listen = true

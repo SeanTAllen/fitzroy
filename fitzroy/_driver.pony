@@ -1,4 +1,4 @@
-type _Action is (Array[ByteSeq] val | String | None)
+type _Action is (_SinkBuffers | _Batch | String | None)
 
 primitive _DriverBusy
 primitive _DriverStopped
@@ -192,6 +192,9 @@ class _Driver
         _waiting = true
         output
       end
+    | let batch: _Batch =>
+      _waiting = true
+      batch
     | let reason: String =>
       _stopped = true
       reason

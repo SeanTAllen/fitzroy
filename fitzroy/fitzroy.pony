@@ -2,22 +2,22 @@
 Build an immutable stream processing application in Pony. A TCP source
 decodes one value per frame. Stateless stages can emit zero or more
 values per input. Keyed stages update a separate state for each key.
-Use a raw TCP sink or commit replay results to a Fitzroy receiver with
-one or two workers on the same host.
+Use one or more TCP sinks for plain input. Send replay results to one
+TCP sink or commit them to a Fitzroy receiver.
 """
 use files = "files"
 
 primitive Fitzroy
   """
-  Start a plain TCP pipeline with source and run it locally or across two
-  workers with build_application. To merge two keyed inputs, finish
-  with MergedPipeline.to_sink and run on one worker with
-  build_merged_application. Start a replayable pipeline with
-  replay_source and run it on one or two workers with durable checkpointing and
-  recovery using build_recoverable_application. Finish a single input
-  pipeline with Pipeline.to_sink. For replay with a Fitzroy receiver, use
-  to_committed_sink and either build_committed_application for one worker
-  or build_committed_pair for two.
+  Start a plain TCP pipeline with source. Finish with Pipeline.to_sink
+  or Fitzroy.to_sinks and run on one or two workers with build_application.
+  To merge two keyed inputs, use MergedPipeline.to_sink or
+  MergedPipeline.to_sinks and run on one worker with build_merged_application.
+
+  Start a replayable pipeline with replay_source. Use Pipeline.to_sink
+  and build_recoverable_application for durable checkpoints and recovery.
+  For replay with a Fitzroy receiver, use to_committed_sink and either
+  build_committed_application for one worker or build_committed_pair for two.
   """
   fun ephemeral_windows(trigger_range: U64, post_trigger_range: U64)
     : EphemeralWindowsBuilder
@@ -79,6 +79,19 @@ primitive Fitzroy
     """
     Pipeline[A, Replayable]._create_replay(name, config)
 
+  fun to_sinks[A: Any val](
+    pipeline: Pipeline[A, Plain],
+    first: TCPSinkConfig[A],
+    rest: Array[TCPSinkConfig[A]] val)
+    : Application[Plain]
+  =>
+    """
+    Send each result to every TCP sink. Pass an empty array for one
+    sink. Each entry opens a separate connection. A failure stops
+    the run and can leave some receivers with more data than others.
+    """
+    pipeline._to_sinks(first, rest)
+
   fun build_merged_application(
     env: Env,
     name: String,
@@ -87,7 +100,7 @@ primitive Fitzroy
     """
     Run two keyed TCP inputs on one worker. Both listeners must bind
     before either input can send work to the shared stage. Each input
-    takes one connection. After both reach EOF, drain the sink and
+    takes one connection. After both reach EOF, drain all sinks and
     report the total number of frames. A failure stops both inputs.
     """
     app._launch(env, name)

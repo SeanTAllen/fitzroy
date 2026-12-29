@@ -24,7 +24,8 @@ primitive _Describe
     : String ?
   =>
     let out: buffered.Writer = buffered.Writer
-    m.MessagePackEncoder.array(out, 14)
+    let many = config.extra.size() > 0
+    m.MessagePackEncoder.array(out, if many then 15 else 14 end)
     m.MessagePackEncoder.uint(out, _Wire.version())
     _bin(out, name)?
     _bin(out, revision)?
@@ -51,6 +52,16 @@ primitive _Describe
     m.MessagePackEncoder.uint(out, stages)
     m.MessagePackEncoder.array(out, routes.edges.size().u32())
     for edge in routes.edges.values() do _edge(out, edge)? end
+    if many then
+      if config.extra.size() > _Limits.description() then error end
+      m.MessagePackEncoder.array(out, config.extra.size().u32())
+      for (host, port) in config.extra.values() do
+        m.MessagePackEncoder.array(out, 2)
+        _bin(out, host)?
+        m.MessagePackEncoder.uint(out, port.u64())
+        if out.size() > _Limits.description() then error end
+      end
+    end
     if out.size() > _Limits.description() then error end
     _finish(out)
 

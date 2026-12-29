@@ -108,6 +108,7 @@ primitive \nodoc\ _Drain
         return
       end
       match \exhaustive\ action
+      | let _: _Batch => error
       | let output: Array[ByteSeq] val =>
         _Value(h, output, expected(count)?)
         count = count + 1

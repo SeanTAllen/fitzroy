@@ -36,6 +36,7 @@ class _PairListener
 
   fun ref _advance(a: _WorkerAvailable, action: _Action): _ListenerAdvance =>
     match \exhaustive\ action
+    | let _: _Batch => _fail("output / unexpected sink group")
     | let chunks: Array[ByteSeq] val =>
       _phase = _WorkerAwaitCredit(a)
       _WorkerRecord(a.turn, _driver.output_frame(), chunks)

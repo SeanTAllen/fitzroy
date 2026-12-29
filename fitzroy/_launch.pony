@@ -42,8 +42,15 @@ class val _Direct[A: Any val] is _Launch
   let _name: String
   let _input: _Path[A]
   let _output: TCPSinkConfig[A]
+  let _rest: Array[TCPSinkConfig[A]] val
 
-  new val create(name: String, input: _Path[A], output: TCPSinkConfig[A]) =>
+  new val create(
+    name: String,
+    input: _Path[A],
+    output: TCPSinkConfig[A],
+    rest: Array[TCPSinkConfig[A]] val = [])
+  =>
+    _rest = rest
     _name = name
     _input = input
     _output = output
@@ -72,23 +79,24 @@ class val _Direct[A: Any val] is _Launch
     else
       _input.after(
         cut,
-        _Write[A](_output._encode_with()),
+        _Outputs.bind[A](_output, _rest),
         slots,
         base_frame,
         expected_epoch)?
     end
 
   fun edges(codecs: _Registrations): (Array[_Edge] | String) =>
-    _RouteEdges[A](_input, codecs)
+    _RouteEdges[A](_input, codecs, _rest.size() == 0)
 
   fun endpoints(): (_Endpoints | String) =>
     if not _Address(_input.address()) then
       return "expected numeric source IP address"
     end
-    if not _Address(_output._address()) then
-      return "expected numeric sink IP address"
-    end
-    if _output._service() == 0 then return "sink port must be nonzero" end
+    let extra =
+      match \exhaustive\ _Outputs.validate[A](_output, _rest)
+      | let reason: String => return reason
+      | let sinks: _ExtraSinks => sinks
+      end
     try
       _Endpoints(
         _name,
@@ -96,7 +104,8 @@ class val _Direct[A: Any val] is _Launch
         _input.service(),
         _input.framing()?,
         _output._address(),
-        _output._service())
+        _output._service(),
+        extra)
     else
       "header size must be 1 to " + _Limits.bytes().string()
     end
@@ -117,7 +126,7 @@ class val _Direct[A: Any val] is _Launch
     _input.bind(_Write[A](_output._encode_with()) where slots = slots)
 
   fun val bind_plain(): _Driver =>
-    _Driver(_input.bind(_Write[A](_output._encode_with())))
+    _Driver(_input.bind(_Outputs.bind[A](_output, _rest)))
 
   fun val apply(env: Env, name: String) =>
     let prefix = label(name)
@@ -202,6 +211,7 @@ class val _Endpoints
   let framing: _Framing
   let destination: String
   let service: U16
+  let extra: _ExtraSinks
 
   new val create(
     source': String,
@@ -209,7 +219,8 @@ class val _Endpoints
     port': U16,
     framing': _Framing,
     destination': String,
-    service': U16)
+    service': U16,
+    extra': _ExtraSinks = [])
   =>
     source = source'
     host = host'
@@ -217,6 +228,10 @@ class val _Endpoints
     framing = framing'
     destination = destination'
     service = service'
+    extra = extra'
+
+  fun with_sinks(sinks: _ExtraSinks): _Endpoints =>
+    _Endpoints(source, host, port, framing, destination, service, sinks)
 
 primitive _Address
   fun apply(host: String): Bool =>

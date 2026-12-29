@@ -1445,6 +1445,7 @@ primitive \nodoc\ _CollectOutputs
       turns = turns + 1
       if turns > 64 then error end
       match \exhaustive\ action
+      | let _: _Batch => error
       | let output: Array[ByteSeq] val =>
         results.push(String.from_array(_Join(output)))
         h.assert_true(driver.written())

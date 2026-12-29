@@ -4,10 +4,10 @@ actor _Suffix
   let _peer: _Receive
   let _head: _Inbound
   embed _driver: _Driver
-  let _sink: _Sink
+  let _sink: _LocalSink
   var _stopped: Bool = false
 
-  new create(peer: _Receive, head: _Inbound iso, sink: _Sink) =>
+  new create(peer: _Receive, head: _Inbound iso, sink: _LocalSink) =>
     _peer = peer
     _head = consume head
     _driver = _Driver(_head)
@@ -24,7 +24,8 @@ actor _Suffix
 
   fun ref _dispatch(action: _Action) =>
     match \exhaustive\ action
-    | let output: Array[ByteSeq] val => _sink.write(output, this)
+    | let output: (_SinkBuffers | _Batch) =>
+      _DispatchOutput(_sink, output, this)
     | let reason: String =>
       _stopped = true
       _peer.failed(reason)

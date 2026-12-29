@@ -23,3 +23,14 @@ class val MergedPipeline[A: Any val, R: SourceMode = Plain]
     Send the results from both inputs to the same TCP sink.
     """
     MergedApplication[R]._create(_MergedDirect[A](_path, output))
+
+  fun to_sinks(first: TCPSinkConfig[A], rest: Array[TCPSinkConfig[A]] val)
+    : MergedApplication[R]
+  =>
+    """
+    Send each result from the merged stream to every TCP sink.
+    Pass an empty array for one sink. A failure stops both inputs
+    and can leave some receivers with more data than others.
+    """
+    if rest.size() == 0 then return to_sink(first) end
+    MergedApplication[R]._create(_MergedDirect[A](_path, first, rest))
