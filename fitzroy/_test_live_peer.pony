@@ -56,7 +56,10 @@ actor \nodoc\ _LiveCompute
         if (first != pos) or (last <= pos) or ((last - pos) > 4096) then
           error
         end
-        w.u64_be(last)
+        if (_count == 1) and (_mode == "wrong-start") then
+          w.u64_be(last - 1)
+        else w.u64_be(last)
+        end
         _busy = true
         _count = _count + 1
       end

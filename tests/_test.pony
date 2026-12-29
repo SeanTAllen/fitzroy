@@ -27,17 +27,15 @@ actor \nodoc\ Main is pt.TestList
         end
         return
       end
+      if (env.args(1)? == "--live-handover") or
+        (env.args(1)? == "--handover")
+      then
+        f.Main(env)
+        return
+      end
       if (env.args.size() == 8) and (env.args(2)? == "checkpoint") then
         let dir = files.FilePath(files.FileAuth(env.root), env.args(3)?)
         w.Main(f.Main.make().observe_locks(env, dir))
-        return
-      end
-      if env.args(1)? == "--live-handover" then
-        f.Main(env)
-        return
-      end
-      if env.args(1)? == "--handover" then
-        f.Main(env)
         return
       end
       if (env.args(1)? == "--fitzroy-storage-helper") or

@@ -7,7 +7,7 @@ use proc = "process"
 primitive \nodoc\ _LiveCommand
   fun apply(env: Env) =>
     try
-      if env.args(2)? == "peer" then
+      if (env.args.size() == 4) and (env.args(2)? == "peer") then
         _LiveCompute(env, env.args(3)?)
       else
         let cuts =
@@ -34,13 +34,13 @@ primitive \nodoc\ _LiveCommand
     else error
     end
 
-primitive _LiveReading
-primitive _LiveLoading
-primitive _LiveStarting
-primitive _LiveComputing
-primitive _LiveExiting
-primitive _LiveEnding
-primitive _LiveDone
+primitive \nodoc\ _LiveReading
+primitive \nodoc\ _LiveLoading
+primitive \nodoc\ _LiveStarting
+primitive \nodoc\ _LiveComputing
+primitive \nodoc\ _LiveExiting
+primitive \nodoc\ _LiveEnding
+primitive \nodoc\ _LiveDone
 
 type _HandoverPhase is
   ( _LiveReading | _LiveLoading | _LiveStarting | _LiveComputing

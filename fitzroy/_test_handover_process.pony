@@ -7,7 +7,7 @@ use proc = "process"
 primitive \nodoc\ _Handover
   fun apply(env: Env) =>
     try
-      if env.args(2)? == "peer" then
+      if (env.args.size() == 4) and (env.args(2)? == "peer") then
         env.input(_ComputePeer(env, env.args(3)?))
       else
         _SourceOwner(env)
