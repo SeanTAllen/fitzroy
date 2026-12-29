@@ -1,40 +1,87 @@
 use files = "files"
 
-primitive _ArchiveInventory
-  fun latest(dir: files.Directory box, fd: _OwnedFD box, io: _LedgerIO)
-    : (_Generation | None) ?
-  =>
-    let history = _ArchiveHistory
-    let handle = _DirectoryScan.open(fd, io)?
-    var marked = false
-    try
-      while true do
-        let leaf =
-          match _DirectoryScan.next(handle, io)?
-          | let entry: String => entry
-          else break
+class _ArchiveScan
+  let _dir: files.Directory
+  let _handle: Pointer[None]
+  let _io: _LedgerIO
+  embed _history: _ArchiveHistory = _ArchiveHistory
+  var _marked: Bool = false
+  var _closed: Bool = false
+
+  new create(dir: files.Directory, handle: Pointer[None], io: _LedgerIO) =>
+    _dir = dir
+    _handle = handle
+    _io = io
+
+  fun ref step(): (_StepProgress | _Generation | None | String) =>
+    var left: USize = 64
+    while left > 0 do
+      let entry =
+        try _DirectoryScan.next(_handle, _io)?
+        else return _finish("archive / scan failed")
+        end
+      match \exhaustive\ entry
+      | None =>
+        if not _marked then return _finish("archive / invalid inventory") end
+        return _finish(_history.latest())
+      | let leaf: String =>
+        match _StorageUtil.stat_at(_dir, leaf)
+        | let info: files.FileInfo =>
+          try _add(leaf, info)?
+          else return _finish("archive / invalid inventory")
           end
-        let info = _StorageUtil.stat_at(dir, leaf) as files.FileInfo
-        if leaf == "archive.id" then
-          if marked or (not _StorageUtil.is_regular(info)) or (info.size != 0)
-          then
-            error
-          end
-          marked = true
-        else
-          if info.symlink or (not info.directory) then error end
-          if not _ArchiveLeaf.valid(leaf) then
-            history.add(_Generation.parse(leaf)?)?
-          end
+        else return _finish("archive / stat failed")
         end
       end
-    else
-      _DirectoryScan.close(handle, io)
-      error
+      left = left - 1
     end
-    if (not _DirectoryScan.close(handle, io)) or (not marked) then error end
-    history.latest()
+    _StepProgress
 
+  fun ref _add(leaf: String, info: files.FileInfo box) ? =>
+    if leaf == "archive.id" then
+      if _marked or (not _StorageUtil.is_regular(info)) or (info.size != 0)
+      then
+        error
+      end
+      _marked = true
+    else
+      if info.symlink or (not info.directory) then error end
+      if not _ArchiveLeaf.valid(leaf) then
+        _history.add(_Generation.parse(leaf)?)?
+      end
+    end
+
+  fun ref _finish(result: (_Generation | None | String))
+    : (_Generation | None | String)
+  =>
+    _closed = true
+    _dir.dispose()
+    if not _DirectoryScan.close(_handle, _io) then
+      return "archive / scan close failed"
+    end
+    result
+
+  fun _final() =>
+    ifdef posix then
+      if not _closed then @closedir(_handle) end
+    end
+
+primitive _ArchiveSync
+  fun apply(
+    fd: _OwnedFD box,
+    caps: files.FileCaps box,
+    io: _LedgerIO,
+    point: String)
+    : Bool
+  =>
+    if io.fail(point) then return false end
+    if _StorageUtil.sync_fd(fd, caps, "archive / sync failed") isnt None then
+      return false
+    end
+    io.after(point)
+    true
+
+primitive _ArchiveInventory
   fun prepare(path: files.FilePath, io: _LedgerIO): (String | None) =>
     (let dir, let fd) =
       match \exhaustive\ _StorageUtil.open_directory(path)
@@ -51,8 +98,8 @@ primitive _ArchiveInventory
   fun _prepare(dir: files.Directory box, fd: _OwnedFD box, io: _LedgerIO)
     : (String | None)
   =>
-    if not _layout(dir, fd, io) then
-      return "archive / invalid image directory"
+    match _layout(dir, fd, io)
+    | let err: String => return err
     end
     for name in ["lock"; "current"].values() do
       let file =
@@ -60,38 +107,53 @@ primitive _ArchiveInventory
         | let opened: _OwnedFD => opened
         | let reason: String => return reason
         end
-      let sync =
-        _StorageUtil.sync_fd(file, dir.path.caps, "archive / sync failed")
+      let sync = _ArchiveSync(file, dir.path.caps, io, name + "-sync")
       if (not file.close_checked()) or io.fail(name + "-close") then
         return "archive / file close failed"
       end
-      if (sync isnt None) or io.fail(name + "-sync") then
+      if not sync then
         return "archive / file sync failed"
       end
     end
-    if io.fail("dir-sync") then return "archive / directory sync failed" end
-    _StorageUtil.sync_directory(fd, dir.path.caps)
+    if not _ArchiveSync(fd, dir.path.caps, io, "dir-sync") then
+      return "archive / directory sync failed"
+    end
 
   fun _layout(dir: files.Directory box, fd: _OwnedFD box, io: _LedgerIO)
-    : Bool
+    : (String | None)
   =>
-    let handle = try _DirectoryScan.open(fd, io)? else return false end
+    let handle =
+      try _DirectoryScan.open(fd, io)?
+      else return "archive / scan failed"
+      end
+    let result = _entries(dir, handle, io)
+    if not _DirectoryScan.close(handle, io) then
+      return "archive / scan close failed"
+    end
+    result
+
+  fun _entries(dir: files.Directory box, handle: Pointer[None], io: _LedgerIO)
+    : (String | None)
+  =>
+    let invalid = "archive / invalid image directory"
     var lock = false
     var current = false
-    try
-      while true do
-        match _DirectoryScan.next(handle, io)?
-        | None => break
-        | "lock" if not lock =>
-          let info = _StorageUtil.stat_at(dir, "lock") as files.FileInfo
-          if info.size != 0 then error end
-          lock = true
-        | "current" if not current => current = true
-        else error
+    while true do
+      let entry =
+        try _DirectoryScan.next(handle, io)?
+        else return "archive / scan failed"
         end
+      match entry
+      | None => break
+      | "lock" if not lock =>
+        match _StorageUtil.stat_at(dir, "lock")
+        | let info: files.FileInfo =>
+          if info.size != 0 then return invalid end
+        else return "archive / stat failed"
+        end
+        lock = true
+      | "current" if not current => current = true
+      else return invalid
       end
-    else
-      _DirectoryScan.close(handle, io)
-      return false
     end
-    _DirectoryScan.close(handle, io) and lock and current
+    if (not lock) or (not current) then invalid end

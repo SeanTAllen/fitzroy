@@ -38,25 +38,19 @@ class val _Generation
 primitive _ArchiveLeaf
   fun valid(leaf: String): Bool =>
     if (leaf.size() != 18) or (not leaf.at(".incoming.")) then return false end
-    var i: USize = 10
-    try
-      while i < leaf.size() do
-        let b = leaf(i)?
-        if not (((b >= 'a') and (b <= 'z')) or
-          ((b >= 'A') and (b <= 'Z')) or ((b >= '0') and (b <= '9')))
-        then
-          return false
-        end
-        i = i + 1
+    for b in leaf.trim(10).values() do
+      if not (((b >= 'a') and (b <= 'z')) or
+        ((b >= 'A') and (b <= 'Z')) or ((b >= '0') and (b <= '9')))
+      then
+        return false
       end
-      true
-    else false
     end
+    true
 
 // Directory order is arbitrary. A finalized checkpoint must be last even
 // when the scan visits it before an earlier image at the same position.
 class _ArchiveHistory
-  let _positions: c.Set[U64] = c.Set[U64]
+  embed _positions: c.Set[U64] = c.Set[U64]
   var _latest: (_Generation | None) = None
 
   fun latest(): (_Generation | None) => _latest

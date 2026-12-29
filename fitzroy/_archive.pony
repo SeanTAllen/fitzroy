@@ -24,15 +24,14 @@ primitive _OpenArchive
       | let err: String => return err
       end
     let io = _LedgerIO(ops)
-    let latest =
-      try _ArchiveInventory.latest(dir, fd, io)?
+    let handle =
+      try _DirectoryScan.open(fd, io)?
       else
         dir.dispose()
         fd.dispose()
-        return "archive / invalid inventory"
+        return "archive / scan failed"
       end
-    dir.dispose()
-    _Archive(root, fd, incoming, spec, latest, io)
+    _Archive(root, fd, incoming, spec, _ArchiveScan(dir, handle, io), io)
 
 // The archive lock covers the complete scan, both restores and publication.
 // Each restore takes its own worker lock within the selected directory.
@@ -41,9 +40,10 @@ class _Archive
   let _fd: _OwnedFD
   let _incoming: String
   let _spec: _CheckpointSpec
-  let _latest: (_Generation | None)
+  var _scan: (_ArchiveScan | None)
+  var _latest: (_Generation | None) = None
   let _io: _LedgerIO
-  var _checking: (_Generation | None)
+  var _checking: (_Generation | None) = None
   var _work: (_Verification | None) = None
 
   new create(
@@ -51,16 +51,15 @@ class _Archive
     fd: _OwnedFD,
     incoming: String,
     spec: _CheckpointSpec,
-    latest: (_Generation | None),
+    scan: _ArchiveScan,
     io: _LedgerIO)
   =>
     _root = root
     _fd = fd
     _incoming = incoming
     _spec = spec
-    _latest = latest
+    _scan = scan
     _io = io
-    _checking = latest
 
   fun ref step(): (_StepProgress | _Archived | String) =>
     if _fd.fd() < 0 then return "archive / closed" end
@@ -72,6 +71,18 @@ class _Archive
     result
 
   fun ref _advance(): (_StepProgress | _Archived | String) =>
+    match _scan
+    | let scan: _ArchiveScan =>
+      match \exhaustive\ scan.step()
+      | _StepProgress => return _StepProgress
+      | let err: String => return err
+      | let prior: (_Generation | None) =>
+        _latest = prior
+        _checking = prior
+        _scan = None
+        return _StepProgress
+      end
+    end
     let work =
       match _work
       | let active: _Verification => active
@@ -83,13 +94,13 @@ class _Archive
           end
         let path =
           try files.FilePath.from(_root, leaf, _root.caps)?
-          else return "archive / invalid path"
+          else return _problem("invalid path")
           end
         match _ArchiveInventory.prepare(path, _io.scoped(scope))
-        | let err: String => return err
+        | let err: String => return _problem(err)
         end
         match \exhaustive\ _OpenVerification(path, _spec)
-        | let err: String => return err
+        | let err: String => return _problem(err)
         | let active: _Verification =>
           _work = active
           active
@@ -97,7 +108,7 @@ class _Archive
       end
     match \exhaustive\ work.step()
     | _StepProgress => _StepProgress
-    | let err: String => err
+    | let err: String => _problem(err)
     | let image: _VerifiedCheckpoint =>
       _work = None
       let generation = _Generation(image)
@@ -112,6 +123,10 @@ class _Archive
         _publish(generation, image)
       end
     end
+
+  fun _problem(err: String): String =>
+    let phase = if _checking is None then "incoming" else "latest" end
+    phase + " / " + err
 
   fun ref _publish(generation: _Generation, image: _VerifiedCheckpoint)
     : (_Archived | String)
@@ -129,10 +144,9 @@ class _Archive
       match _StorageUtil.rename_at(_fd, _root.caps, _incoming, generation.name)
       | let err: String => return err
       end
+      _io.after("rename")
     end
-    if _io.fail("parent-sync") or
-      (_StorageUtil.sync_directory(_fd, _root.caps) isnt None)
-    then
+    if not _ArchiveSync(_fd, _root.caps, _io, "parent-sync") then
       return "archive / directory sync failed, check publication"
     end
     _Archived(image, save)

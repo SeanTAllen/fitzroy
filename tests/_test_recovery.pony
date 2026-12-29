@@ -1405,13 +1405,14 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
   var _sink_port: U16 = 0
   var _worker: (proc.ProcessMonitor | None) = None
   var _sender: (proc.ProcessMonitor | None) = None
+  var _foreign: (files.FilePath | None) = None
   var _round: USize = 0
   var _worker_ok: Bool = false
   var _sender_ok: Bool = false
   var _sink_done: Bool = false
   embed _sink1: String ref = String
-  embed _sink2: String ref = String
   embed _sink3: String ref = String
+  embed _sink4: String ref = String
   var _stopping: Bool = false
   var _completed: Bool = false
   var _cleaned: Bool = false
@@ -1442,8 +1443,14 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
     _worker_ok = false
     _sender_ok = false
     _sink_done = false
+    let dir =
+      match _foreign
+      | let other: files.FilePath => other
+      else _ckpt
+      end
+    let stream = if round == 2 then "other" else "s-ex" end
     let args: Array[String] val =
-      [_sink_port.string(); "checkpoint"; _ckpt.path; "1"; "s-ex"]
+      [_sink_port.string(); "checkpoint"; dir.path; "1"; stream]
     match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, round * 10)
     | let p: proc.ProcessMonitor => _worker = p
     | let err: proc.ProcessError => _fail("spawn worker: " + err.string())
@@ -1453,11 +1460,16 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
     if _stopping or _completed or (run_id != (_round * 10)) then return end
     let file_path =
       match _round
-      | 1 => _input2.path
-      | 2 | 3 | 5 => _input3.path
+      | 1 | 2 => _input2.path
+      | 3 | 4 | 6 => _input3.path
       else _input1.path
       end
-    let stream_id = if _round == 5 then "s-wrong" else "s-ex" end
+    let stream_id =
+      match _round
+      | 6 => "s-wrong"
+      | 2 => "other"
+      else "s-ex"
+      end
     let args: Array[String] val =
       ["127.0.0.1"; port.string(); file_path; stream_id]
     match \exhaustive\
@@ -1470,8 +1482,8 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
     if _stopping or _completed then return end
     match conn_id
     | 1 => _sink1.append(text)
-    | 2 => _sink2.append(text)
     | 3 => _sink3.append(text)
+    | 4 => _sink4.append(text)
     end
 
   be sink_closed(conn_id: USize) =>
@@ -1494,28 +1506,22 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
       _finish_stopping()
       return
     end
-    if (run_id == 60) or (run_id == 70) or (run_id == 80) then
+    if run_id >= 70 then
       try
         if overflow then error end
         let code = (status as proc.Exited).exit_code()
-        if run_id == 60 then
+        if run_id == 70 then
           let expected: String = "checkpoint 2 no-marker " + _digest()? + "\n"
           if (code != 0) or (out != expected) or (err != "") then error end
-          _verify(70, "s-wrong")
-        elseif run_id == 70 then
+          _verify(80, "s-wrong")
+        elseif run_id == 80 then
           let expected =
             "Word Count / Input / checkpoint / read / " +
             "incompatible checkpoint description\n"
           if (code != 1) or (out != "") or (err != expected) then error end
-          _archive()?
+          _archive(90, _FixtureFile.read(_ckpt, "current")?)?
         else
-          let digest = _digest()?
-          let expected: String = "saved 2 no-marker " + digest + "\n"
-          if (code != 0) or (out != expected) or (err != "") then error end
-          let path: String = "backup/checkpoint-2-n-" + digest + "/current"
-          let saved = _FixtureFile.read(_root, path)?
-          if saved != _FixtureFile.read(_ckpt, "current")? then error end
-          _start_round(2)
+          _archive_result(run_id, code, out, err)?
         end
       else
         _fail("verification " + run_id.string() + " " + status.string() +
@@ -1523,7 +1529,7 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
       end
       return
     end
-    if (_round == 4) or (_round == 5) then
+    if (_round == 5) or (_round == 6) then
       match status
       | let ex: proc.Exited if ex.exit_code() == 1 => None
       else
@@ -1533,16 +1539,16 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
         return
       end
       if (run_id % 10) == 0 then
-        if (_round == 4) and
+        if (_round == 5) and
           (not err.contains("sender cannot resume from 3 (earliest 1)"))
         then
-          _fail("round 4 worker expected unavailable error, got " + err)
+          _fail("round 5 worker expected unavailable error, got " + err)
           return
         end
         _worker_ok = true
       else
         let want =
-          if _round == 4 then "resume position beyond end of stream"
+          if _round == 5 then "resume position beyond end of stream"
           else "stream id mismatch"
           end
         if not err.contains(want) then
@@ -1564,7 +1570,10 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
       return
     end
     if (run_id % 10) == 0 then
-      let want_rec = if _round == 1 then "records 2\n" else "records 3\n" end
+      let want_rec =
+        if (_round == 1) or (_round == 2) then "records 2\n"
+        else "records 3\n"
+        end
       if not out.contains(want_rec) then
         _fail("round " + _round.string() + " missing " + want_rec + ": " + out)
         return
@@ -1582,7 +1591,49 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
     | let err: proc.ProcessError => _fail("spawn verifier: " + err.string())
     end
 
-  fun ref _archive() ? =>
+  fun ref _archive_result(id: USize, code: I32, out: String, err: String) ? =>
+    let digest = _digest()?
+    let path: String = "backup/checkpoint-2-n-" + digest + "/current"
+    let image = _FixtureFile.read(_ckpt, "current")?
+    if _FixtureFile.read(_root, path)? != image then error end
+    let staged = "backup/.incoming.abCD9876/current"
+    if (id == 90) or (id == 100) then
+      let action = if id == 90 then "saved" else "unchanged" end
+      let expected: String = action + " 2 no-marker " + digest + "\n"
+      if (code != 0) or (out != expected) or (err != "") then error end
+      if id == 90 then
+        _archive(100, image)?
+      else
+        if _FixtureFile.read(_root, staged)? != image then error end
+        _archive(110, "damaged")?
+      end
+    else
+      let reason =
+        if id == 110 then "invalid checkpoint image"
+        else "incompatible checkpoint description"
+        end
+      let expected: String =
+        "Word Count / Input / incoming / checkpoint / read / " + reason + "\n"
+      if (code != 1) or (out != "") or (err != expected) then error end
+      if id == 110 then
+        if _FixtureFile.read(_root, staged)? != "damaged" then error end
+        let other = files.FilePath.from(_root, "other", _root.caps)?
+        if not other.mkdir() then error end
+        _foreign = other
+        _start_round(2)
+      else
+        let other = _foreign as files.FilePath
+        if _FixtureFile.read(_root, staged)? !=
+          _FixtureFile.read(other, "current")?
+        then
+          error
+        end
+        _foreign = None
+        _start_round(3)
+      end
+    end
+
+  fun ref _archive(id: USize, image: String) ? =>
     let root = files.FilePath.from(_root, "backup", _root.caps)?
     let leaf = ".incoming.abCD9876"
     let stage = files.FilePath.from(root, leaf, root.caps)?
@@ -1592,10 +1643,9 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
       let marker = files.CreateFile(path) as files.File
       marker.dispose()
     end
-    let image = _FixtureFile.read(_ckpt, "current")?
     _FixtureFile.replace(stage, "current", image)?
     let args: Array[String] val = ["archive"; root.path; leaf; "s-ex"]
-    match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, 80, false)
+    match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, id, false)
     | let p: proc.ProcessMonitor => _worker = p
     | let err: proc.ProcessError => _fail("spawn archive: " + err.string())
     end
@@ -1631,21 +1681,27 @@ actor \nodoc\ _ReplaySenderExampleRunner is (_RecSinkOwner & _RecProcOwner)
         _fail("round 1 unexpected sink output: " + _sink1.clone())
         return
       end
-      _verify(60, "s-ex")
+      _verify(70, "s-ex")
     | 2 =>
-      if _sink2.clone() != "red, 2\n" then
-        _fail("round 2 unexpected mid-resume output: " + _sink2.clone())
-        return
+      try
+        let other = _foreign as files.FilePath
+        _archive(120, _FixtureFile.read(other, "current")?)?
+      else _fail("cannot stage other stream")
       end
-      _start_round(3)
     | 3 =>
-      if _sink3.size() != 0 then
-        _fail("round 3 unexpected sink output: " + _sink3.clone())
+      if _sink3.clone() != "red, 2\n" then
+        _fail("round 3 unexpected mid-resume output: " + _sink3.clone())
         return
       end
       _start_round(4)
-    | 4 => _start_round(5)
-    | 5 => _succeed()
+    | 4 =>
+      if _sink4.size() != 0 then
+        _fail("round 4 unexpected sink output: " + _sink4.clone())
+        return
+      end
+      _start_round(5)
+    | 5 => _start_round(6)
+    | 6 => _succeed()
     end
 
   fun ref _fail(reason: String) =>

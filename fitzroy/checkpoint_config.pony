@@ -92,8 +92,8 @@ primitive MakeCheckpointConfig
   Fitzroy.build_recoverable_application verifies that the directory exists, is
   not a symlink, and grants the required file capabilities.
   Fitzroy locks the directory and checks for the files that CheckpointConfig
-  lists as reserved for the receiver or committed output. If Fitzroy finds
-  any of these files, it stops before it acquires the worker's file lock.
+  lists as reserved for the receiver, committed output or the archive root.
+  If it finds any of these files, it stops before it locks the worker file.
   Otherwise it acquires that lock before it releases the directory lock.
 
   For a committed sink, use the directory and revision from initialization.

@@ -229,7 +229,12 @@ primitive Fitzroy
     before calling this command. Include only current and an empty lock.
     Keep all other writers out of the archive during publication.
 
-    Use a separate process. Check its exit status and read stdout to EOF.
+    Use the worker's application, name, revision and stream ID. Grant
+    the file capabilities that CheckpointConfig lists. The lock files
+    must be writable. Follow the callback and process requirements of
+    verify_checkpoint. Verification can run callbacks before the digest
+    check. Keep redirected output outside the archive. Run this command
+    alone and drain stdout and stderr through EOF. Check the exit status.
     Success prints saved or unchanged followed by the position, window
     marker and digest. An unchanged image leaves the staging directory
     in place. A failure can occur after rename. Check the archive before
