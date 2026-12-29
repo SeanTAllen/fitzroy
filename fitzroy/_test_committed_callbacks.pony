@@ -68,7 +68,7 @@ class \nodoc\ val _CountBinds is _Path[String]
   fun val bind(
     dest: _Step[String],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None,
+    slots: _SlotBinding = None,
     clock: (_FrameTime | None) = None)
     : _Head
   =>

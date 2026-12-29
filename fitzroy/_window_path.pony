@@ -48,7 +48,7 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun val bind(
     dest: _Step[B],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None,
+    slots: _SlotBinding = None,
     clock: (_FrameTime | None) = None)
     : _Head
   =>

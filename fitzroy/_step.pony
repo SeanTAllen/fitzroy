@@ -276,7 +276,9 @@ primitive _Measure
     (size, empty, failure)
 
 class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
-  let _stage: _Split[A, B]
+  let _computation: StatelessComputation[A, B]
+  let _limit: USize
+  let _position: USize
   let _label: (String | None)
   let _dest: _Step[B]
   var _values: (Iterator[B] | None) = None
@@ -285,7 +287,21 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
 
   new create(stage: _Split[A, B], dest: _Step[B], cut: (_Cut | None) = None) =>
     _label = _BoundLabel(stage.position(), cut)
-    _stage = stage
+    _computation = stage.computation()
+    _limit = stage.limit()
+    _position = stage.position()
+    _dest = dest
+
+  new merged(
+    computation: StatelessComputation[A, B],
+    limit: USize,
+    position: USize,
+    dest: _Step[B])
+  =>
+    _label = "shared / " + _StageLabel(position, computation.name())
+    _computation = computation
+    _limit = limit
+    _position = position
     _dest = dest
 
   fun ref apply(input: A, frame: U64): _Result =>
@@ -295,7 +311,7 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
       _emitted = 0
     end
     try
-      _values = _stage.computation()(input)?
+      _values = _computation(input)?
       this
     else
       _prefix() + "computation failed"
@@ -304,7 +320,7 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
   fun _prefix(): String =>
     match _label
     | let label: String => label
-    else _stage.label()
+    else _StageLabel(_position, _computation.name())
     end
 
   fun ref pull(): (_Result | None) =>
@@ -314,8 +330,8 @@ class _Expand[A: Any val, B: Any val] is (_Step[A] & _Pending)
         _values = None
         return None
       end
-      if _emitted >= _stage.limit() then
-        return _prefix() + "output limit " + _stage.limit().string()
+      if _emitted >= _limit then
+        return _prefix() + "output limit " + _limit.string()
       end
       _emitted = _emitted + 1
       try _dest(values.next()?, _frame)

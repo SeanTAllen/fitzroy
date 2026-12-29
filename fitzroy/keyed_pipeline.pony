@@ -49,3 +49,38 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     """
     Pipeline[B, R]._from(
       _name, _WindowPath[A, B, S](_path, _key, windows, max_keys))
+
+  fun val merge[B: Any val](other: KeyedPipeline[B, R])
+    : MergedKeyedPipeline[A, B, R]
+  =>
+    """
+    Share the next state computation with another keyed input. Each
+    input selects its own key. Equal keys share state across inputs.
+    Use two plain TCP sources without window stages on one worker.
+    """
+    MergedKeyedPipeline[A, B, R]._create(this, other)
+
+  fun _endpoint(host: String, port: U16): (_Endpoints | String) =>
+    match _path.issue()
+    | let reason: String => return reason
+    end
+    if _path.windowed() then return "merge does not support windows" end
+    if not _Address(_path.address()) then
+      return "expected numeric source IP address"
+    end
+    try
+      _Endpoints(
+        _name,
+        _path.address(),
+        _path.service(),
+        _path.framing()?,
+        host,
+        port)
+    else
+      "header size must be 1 to " + _Limits.bytes().string()
+    end
+
+  fun _selector(): KeyExtractor[A] => _key
+
+  fun val _bind_branch(dest: _Step[A]): _Head =>
+    _path.bind(dest where slots = _BoundKeys)

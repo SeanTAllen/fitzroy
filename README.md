@@ -4,7 +4,7 @@ Fitzroy is a stream processing library in Pony. It reads framed TCP records and 
 
 ## Status
 
-Fitzroy is in development. Run a plain or replayable pipeline in one process or split it across two processes on the same host. A replayable pipeline saves durable checkpoints. Each run handles one input connection and one output connection.
+Fitzroy is in development. Run a plain or replayable pipeline in one process or split it across two processes on the same host. A replayable pipeline saves durable checkpoints. A run uses one output connection. It has one input connection unless you [merge two keyed inputs](#merge-two-keyed-inputs) on one worker.
 
 With one or two replay workers, use [committed output](#committed-output) to save results in a Fitzroy [receiver](examples/receiver/) ledger. Plain pipelines use raw TCP sinks. A raw TCP sink cannot confirm durable receipt.
 
@@ -49,7 +49,7 @@ primitive _Encode
     [data]
 ```
 
-The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. The [Word Count example](examples/word_count/README.md) updates each total as it extracts a word and supports plain and recoverable runs with one or two workers. The [replay sender example](examples/replay_sender/README.md) feeds newline-delimited frames to a recoverable worker over the replay wire protocol.
+The [passthrough example](examples/passthrough/README.md) takes the receiver port on the command line. The [short frames example](examples/short_frames/README.md) shows how to read a different header. The [Alphabet example](examples/alphabet/README.md) keeps a separate total for each letter. The [Word Count example](examples/word_count/README.md) updates each total as it extracts a word and supports plain and recoverable runs with one or two workers. The [Market Spread example](examples/market_spread/) merges orders and quotes by symbol. The [replay sender example](examples/replay_sender/README.md) feeds newline-delimited frames to a recoverable worker over the replay wire protocol.
 
 ## API Documentation
 
@@ -87,13 +87,13 @@ Use `local_key_by` with a plain TCP source to keep a keyed computation on the wo
 
 If a local stage expands one frame into several values, each retained value needs a separate transfer. The source worker waits for each transfer to finish before it sends the next value.
 
-The [worker-local Alerts example](examples/alerts_local_aggregations/) counts transactions in complete pairs. It sends one update for every two transactions from the same user. Fitzroy has one input connection, so only one worker receives source frames. Replayable pipelines reject `local_key_by` at startup.
+The [worker-local Alerts example](examples/alerts_local_aggregations/) counts transactions in complete pairs. It sends one update for every two transactions from the same user. This example has one input connection, so only one worker receives source frames. Replayable pipelines reject `local_key_by` at startup.
 
 `AddVotes` declares `is f.StateComputation[Votes, LetterTotal, LetterState]`. This lets Pony infer the output and state types. If you implement the methods without that declaration, use `.to[LetterTotal, LetterState](AddVotes where max_keys = 26)`.
 
 Fitzroy compares the bytes of the key strings. Each state computation calls `initial_state()` once for each new key it accepts. It processes inputs in stream order. A plain run starts with empty tables, even when you reuse an application. A recoverable run restores saved tables when a checkpoint exists. Fitzroy retries a blocked write with the same encoded buffers.
 
-Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries and does not limit the size of in-memory state. For `KeyedPipeline.to` in local runs without checkpoints, Fitzroy does not limit key size or clone newly stored keys, so a string slice can keep its entire backing buffer alive.
+Set a positive `max_keys` for each stage. At capacity, the stage can still update existing keys. A new key stops the run before the stage creates state for it. The limit counts entries and does not limit the size of in-memory state. For `KeyedPipeline.to` in local single-input runs without checkpoints, Fitzroy does not limit key size or clone newly stored keys, so a string slice can keep its entire backing buffer alive.
 
 A computation error also stops the run. Fitzroy reports the stage number and name. Stage numbers start at 1 after the source. Fitzroy does not roll back earlier updates.
 
@@ -107,6 +107,28 @@ let totals = words.key_by(_ByWord).to(
 Fitzroy calls `state_codec` in recoverable runs with raw or committed output. It does not call `state_codec` in local or two-worker runs without checkpoints. Give each state codec a stable, nonempty schema name and change the name when the format changes. When checkpointing is enabled, Fitzroy enforces a 1 MiB key limit and clones each newly stored key during live processing. It checks encoded state limits when writing a checkpoint. Each encoded state value must fit in 1 MiB across at most 64 buffers. Empty buffers count toward the 64-buffer limit. An empty encoding still represents one state value.
 
 If you declare a structural interface for `KeyedPipeline.to`, include the third parameter `state_codec: (f.StateCodec[S] | None) = None`.
+
+### Merge two keyed inputs
+
+[Market Spread](examples/market_spread/) checks orders against quotes for the same symbol. Both inputs select a symbol before they reach the same state computation.
+
+```pony
+let left = f.Fitzroy.source[Order]("Orders", orders).key_by(Orders)
+let right = f.Fitzroy.source[Quote]("Nbbo", quotes).key_by(Quotes)
+let app = left.merge[Quote](right)
+  .to[(Rejection | None), SymbolData](CheckMarketData, 4_096)
+  .to[Rejection](OnlyRejections, 1)
+  .to_sink(output)
+f.Fitzroy.build_merged_application(env, "Market Spread", app)
+```
+
+Call `merge[B]` with another keyed pipeline. Each branch can have its own computations and key extractor, even if both carry the same type. The shared computation accepts the union of the input types. Use distinct types to distinguish values from the two sources. Equal keys share one state and both inputs count toward the same `max_keys` limit. The worker copies each new key and limits keys to 1 MiB throughout a merged run.
+
+After the shared computation you can add stateless stages and one TCP sink. Stage numbers start at 1 on each branch and start again at 1 for the shared computation. Diagnostics mark shared stages with `shared /`. Each source frame has its own allowance at each stateless stage. Use two plain TCP inputs on one worker. A window on either branch prevents startup.
+
+Use distinct listening addresses or ports, or let the OS assign ports. The worker prints `listening left HOST PORT` and `listening right HOST PORT` after both listeners bind. The receiver and each sender use one connection. Each sender can start as soon as its connection is ready. The sink and both senders share a 30-second setup deadline. A ready sender can produce results before the other connects. A setup failure can therefore follow output.
+
+Fitzroy preserves frame order within each input. There is no ordering guarantee across sockets. When both have a frame ready, the worker processes the input it did not process last. It finishes all results and writes for a frame before it processes another. A clean end on one input leaves the other active. The worker drains the sink after both inputs end and reports the combined frame count. A failure on either input stops the run.
 
 <a id="tumbling-windows"></a>
 
@@ -416,13 +438,13 @@ For raw sinks, Fitzroy enforces 30-second deadlines on network setup, partial in
 
 ### TCP connections
 
-Both endpoints require numeric IP addresses. Port zero lets the OS choose a listening port. The sink requires a nonzero port. The addresses `0.0.0.0` and `::` select all interfaces on the source. Pony connects to loopback for these addresses on the sink.
+All endpoints require numeric IP addresses. Port zero lets the OS choose a listening port. The sink requires a nonzero port. The addresses `0.0.0.0` and `::` select all interfaces on the source. Pony connects to loopback for these addresses on the sink.
 
 Use `TCPSourceConfig[A].u32_be` for a four-byte big-endian length. For another format, pass a [FramedSourceHandler](fitzroy/framed_source_handler.pony) to `TCPSourceConfig[A].framed`. At launch, Fitzroy calls `header_length()` to get the fixed header size. It must be between 1 byte and 1 MiB inclusive. For each record, `payload_length` receives the complete header and returns the body size. A header error stops the run.
 
 The [decoder](fitzroy/source_handler.pony) receives one complete body, including an empty body for a zero length. A body can contain up to 1 MiB. The [encoder](fitzroy/tcp_sink_encoder.pony) receives a fresh writer and can return up to 64 buffers totaling at most 1 MiB. Empty buffers count toward the limit. A zero-byte result sends no bytes.
 
-For raw sinks, each network setup phase has a 30-second deadline. See [committed output](#committed-output) for receiver deadlines. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. Time spent waiting for a window sweep while reads are paused does not count toward the partial frame deadline. The worker pauses input until it finishes processing the current frame and completes all writes for that frame. It can wait indefinitely between frames.
+For raw sinks, each network setup phase has a 30-second deadline. See [committed output](#committed-output) for receiver deadlines. The worker allows 30 seconds to complete a partial frame, 30 seconds for a pending write and 30 seconds to close the output connection. Time spent waiting for a window sweep while reads are paused does not count toward the partial frame deadline. The worker pauses each input after it reads a complete frame. It resumes that input after it processes the frame and completes all writes for it. During a merge, the other input can still read one frame or time out on a partial frame. After setup, an input can wait indefinitely between frames.
 
 For plain TCP sources, close the sender's write side to end input. (Replay sources end input with `END(last_frame)`.) The receiver must read through the end of the stream and close its connection. The worker reports the number of decoded records on success. A TCP close cannot distinguish every network failure from normal end of input. The count cannot establish receipt at the peer.
 

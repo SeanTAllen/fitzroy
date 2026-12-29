@@ -1,6 +1,6 @@
 # Examples
 
-Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, keyed windows, a computation with multiple outputs and finally checkpointing with the replay sender.
+Each directory contains a Pony program. Start with passthrough, then try a custom header, filtering, keyed state, rekeying, local aggregation, keyed windows, two keyed inputs, a computation with multiple outputs and finally checkpointing with the replay sender.
 
 ## [passthrough](passthrough/)
 
@@ -29,6 +29,10 @@ Groups transactions into pairs per user with `local_key_by`. A filter on the sou
 ## [alerts_windowed](alerts_windowed/)
 
 Totals five seconds of transactions per user and drops late transactions by default. Pass `fire` to check late transactions separately or `oldest` to add them to the open window. In `sliding` mode, the example uses `with_slide` to start a window every two seconds and prints each window’s end time. Use `count` for groups of up to four transactions or `ephemeral` to release keys after a retention period.
+
+## [market_spread](market_spread/)
+
+Uses `KeyedPipeline.merge` to check orders against quotes for the same symbol. Two TCP senders share one table of prices. A stateless stage sends only rejected orders to the receiver.
 
 ## [word_count](word_count/)
 

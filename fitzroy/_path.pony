@@ -1,3 +1,6 @@
+primitive _BoundKeys
+type _SlotBinding is (Array[_StateSlot] | _BoundKeys | None)
+
 // Bind from the sink back to preserve the input type of each step.
 interface val _Path[A: Any val]
   fun address(): String
@@ -12,11 +15,12 @@ interface val _Path[A: Any val]
 
   // Passing slots to bind, before, or after appends keyed slots in
   // pipeline order, enforces the 1 MiB key limit, and clones each
-  // newly stored key.
+  // newly stored key. Use _BoundKeys to apply the same key rules
+  // without collecting slots.
   fun val bind(
     dest: _Step[A],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None,
+    slots: _SlotBinding = None,
     clock: (_FrameTime | None) = None)
     : _Head
 
@@ -97,7 +101,7 @@ class val _Start[A: Any val] is _Path[A]
   fun val bind(
     dest: _Step[A],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None,
+    slots: _SlotBinding = None,
     clock: (_FrameTime | None) = None)
     : _Head =>
     match clock
@@ -153,7 +157,7 @@ class val _ReplayStart[A: Any val] is _Path[A]
   fun val bind(
     dest: _Step[A],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None,
+    slots: _SlotBinding = None,
     clock: (_FrameTime | None) = None)
     : _Head
   =>
@@ -253,7 +257,7 @@ class val _Via[A: Any val, B: Any val, S: Any ref] is _Path[B]
   fun val bind(
     dest: _Step[B],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None,
+    slots: _SlotBinding = None,
     clock: (_FrameTime | None) = None)
     : _Head
   =>
@@ -361,7 +365,7 @@ class val _Split[A: Any val, B: Any val] is _Path[B]
   fun val bind(
     dest: _Step[B],
     cut: (_Cut | None) = None,
-    slots: (Array[_StateSlot] | None) = None,
+    slots: _SlotBinding = None,
     clock: (_FrameTime | None) = None)
     : _Head
   =>
