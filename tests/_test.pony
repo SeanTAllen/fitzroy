@@ -52,6 +52,7 @@ actor \nodoc\ Main is pt.TestList
     _windows(test)
     _keyed(test)
     _WordTests(test)
+    _ExternalTests(test)
     _LaunchUsage.tests(test)
     test(_TestCommittedLaunch)
     test(_TestPairLaunch)

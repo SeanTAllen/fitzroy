@@ -35,9 +35,10 @@ WORDS := examples/word_count
 COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
+EXTERNAL := examples/external_sender
 EXAMPLES := $(EXAMPLE) $(FORWARD) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
             $(PAIRS) $(TOTALS_PAIR) $(WINDOWS) $(MARKET) $(TWO_SINKS) \
-            $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
+            $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER) $(EXTERNAL)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
@@ -91,6 +92,9 @@ $(BUILD_DIR)/word_count: $(WORD_SOURCES) $(LIB)
 
 $(BUILD_DIR)/committed_word_count: $(COMMITTED) $(wildcard $(COMMITTED)/*.pony) $(WORD_SOURCES) $(LIB)
 	$(PONYC) $(COMMITTED)
+
+$(BUILD_DIR)/external_sender: $(EXTERNAL) $(wildcard $(EXTERNAL)/*.pony) $(COMMON)
+	$(PONYC) $(EXTERNAL)
 
 $(BUILD_DIR)/receiver: $(RECEIVER) $(wildcard $(RECEIVER)/*.pony) $(LIB)
 	$(PONYC) $(RECEIVER)
