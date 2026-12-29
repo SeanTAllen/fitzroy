@@ -25,6 +25,7 @@ SHORT := examples/short_frames
 ALERTS := examples/alerts_stateless
 PAIRS := examples/alerts_local_aggregations
 WINDOWS := examples/alerts_windowed
+MARKET := examples/market_spread
 TOTALS := examples/alerts_stateful
 ALPHABET := examples/alphabet
 WORDS := examples/word_count
@@ -32,10 +33,11 @@ COMMITTED := examples/committed_word_count
 REPLAY_SENDER := examples/replay_sender
 RECEIVER := examples/receiver
 EXAMPLES := $(EXAMPLE) $(SHORT) $(TOTALS) $(ALERTS) $(ALPHABET) \
-            $(PAIRS) $(WINDOWS) $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
+            $(PAIRS) $(WINDOWS) $(MARKET) $(WORDS) $(COMMITTED) $(REPLAY_SENDER) $(RECEIVER)
 EXAMPLE_BINS := $(addprefix $(BUILD_DIR)/,$(notdir $(EXAMPLES)))
 WORD_SOURCES := $(WORDS) $(wildcard $(WORDS)/*.pony)
 ALPHABET_SOURCES := $(ALPHABET) $(wildcard $(ALPHABET)/*.pony)
+MARKET_SOURCES := $(MARKET) $(wildcard $(MARKET)/*.pony)
 EXAMPLE_SOURCES := $(EXAMPLE) $(wildcard $(EXAMPLE)/*.pony)
 REPLAY_SENDER_SOURCES := $(REPLAY_SENDER) $(wildcard $(REPLAY_SENDER)/*.pony)
 COMMON := Makefile lock.json corral.json
@@ -65,6 +67,9 @@ $(BUILD_DIR)/alerts_local_aggregations: $(PAIRS) $(wildcard $(PAIRS)/*.pony) $(L
 $(BUILD_DIR)/alerts_windowed: $(WINDOWS) $(wildcard $(WINDOWS)/*.pony) $(LIB)
 	$(PONYC) $(WINDOWS)
 
+$(BUILD_DIR)/market_spread: $(MARKET_SOURCES) $(LIB)
+	$(PONYC) $(MARKET)
+
 $(BUILD_DIR)/alphabet: $(ALPHABET_SOURCES) $(LIB)
 	$(PONYC) $(ALPHABET)
 
@@ -80,7 +85,7 @@ $(BUILD_DIR)/receiver: $(RECEIVER) $(wildcard $(RECEIVER)/*.pony) $(LIB)
 $(BUILD_DIR)/replay_sender: $(REPLAY_SENDER_SOURCES) $(COMMON)
 	$(PONYC) $(REPLAY_SENDER)
 
-$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(WORD_SOURCES) $(LIB)
+$(BUILD_DIR)/tests: tests $(wildcard tests/*.pony) $(ALPHABET_SOURCES) $(MARKET_SOURCES) $(WORD_SOURCES) $(LIB)
 	$(PONYC) tests
 
 $(BUILD_DIR)/fixture: tests/fixture $(wildcard tests/fixture/*.pony) $(COMMON)

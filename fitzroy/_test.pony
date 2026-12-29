@@ -37,6 +37,12 @@ actor \nodoc\ Main is pt.TestList
 
   fun tag tests(test: pt.PonyTest) =>
     test(_TestFrames)
+    test(_TestMergeKeys)
+    test(_TestMergePrefix)
+    test(_TestMergeTurns)
+    test(_TestMergeBudget)
+    test(_TestMergeGate)
+    test(_TestMergeConfig)
     test(_TestTumbling)
     test(_TestSlideConfig)
     test(_TestSlideDriver)

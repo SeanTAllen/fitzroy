@@ -1,15 +1,22 @@
 use net = "net"
 
 actor \nodoc\ _Receiver is net.TCPListenerActor
-  let _probe: _Probe
+  let _probe: _ReceiverOwner
   let _auth: net.TCPListenAuth
   let _stall: Bool
+  let _keep_bound: Bool
   var _socket: net.TCPListener = net.TCPListener.none()
   var _collector: (_Collector | None) = None
   var _stopped: Bool = false
   var _released: Bool = false
 
-  new create(probe: _Probe, auth: net.TCPListenAuth, stall: Bool) =>
+  new create(
+    probe: _ReceiverOwner,
+    auth: net.TCPListenAuth,
+    stall: Bool,
+    keep_bound: Bool = false)
+  =>
+    _keep_bound = keep_bound
     _probe = probe
     _auth = auth
     _stall = stall
@@ -29,7 +36,7 @@ actor \nodoc\ _Receiver is net.TCPListenerActor
     let collector =
       _Collector(_probe, net.TCPServerAuth(_auth), fd, _stall and not _released)
     _collector = collector
-    dispose()
+    if not _keep_bound then dispose() end
     collector
 
   be release() =>
@@ -55,11 +62,16 @@ actor \nodoc\ _Receiver is net.TCPListenerActor
 
 actor \nodoc\ _Collector is
   (net.TCPConnectionActor & net.ServerLifecycleEventReceiver)
-  let _probe: _Probe
+  let _probe: _ReceiverOwner
   var _stall: Bool
   var _socket: net.TCPConnection = net.TCPConnection.none()
 
-  new create(probe: _Probe, auth: net.TCPServerAuth, fd: U32, stall: Bool) =>
+  new create(
+    probe: _ReceiverOwner,
+    auth: net.TCPServerAuth,
+    fd: U32,
+    stall: Bool)
+  =>
     _probe = probe
     _stall = stall
     _socket = net.TCPConnection.server(auth, fd, this, this)

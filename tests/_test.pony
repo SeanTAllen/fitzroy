@@ -8,6 +8,10 @@ use w = "../examples/word_count"
 actor \nodoc\ Main is pt.TestList
   new create(env: Env) =>
     try
+      if env.args(1)? == "--fitzroy-merge" then
+        _SharedCount(env, env.args(2)?.u16()?, env.args(3)?)
+        return
+      end
       if (env.args(1)? == "--fitzroy-publication-sender") or
         (env.args(1)? == "--fitzroy-end-sender")
       then
@@ -77,6 +81,17 @@ actor \nodoc\ Main is pt.TestList
     test(_TestAlphabetOverflow)
     test(_TestWire)
     test(_TestWireFailures)
+    test(_TestMarket)
+    test(_TestMergeSockets("bind"))
+    test(_TestMergeSockets("sink"))
+    test(_TestMergeSockets("filter"))
+    test(_TestMergeSockets("left"))
+    test(_TestMergeSockets("right"))
+    test(_TestMergeSockets("overlap"))
+    test(_TestMergeSockets("decode"))
+    test(_TestMergeSockets("truncated"))
+    test(_TestMergeSockets("partial"))
+    test(_TestMergeSockets("missing"))
     let stream = "\x00\x00\x00\x02ab\x00\x00\x00\x00\x00\x00\x00\x01c"
     test(_TestPassthrough("deadline/listening", "", "", _AwaitClient))
     // Completing the header must not restart the partial-frame timer.
@@ -137,7 +152,7 @@ actor \nodoc\ Main is pt.TestList
     let examples =
       [ "passthrough"; "alphabet"; "short_frames"; "word_count"
         "alerts_stateless"; "alerts_stateful"; "alerts_local_aggregations"
-        "alerts_windowed" ]
+        "alerts_windowed"; "market_spread" ]
     for program in examples.values() do
       let usage: String val =
         if program == "word_count" then words

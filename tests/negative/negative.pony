@@ -65,6 +65,18 @@ actor Main
       let bad_state_codec: (f.StateCodec[U32] | None) = None
       let replay_input = f.ReplaySourceConfig[U32](_Size, "127.0.0.1", 0, "s1")
       let replay_pipe = f.Fitzroy.replay_source[U32]("Input", replay_input)
+      let replay_keys = replay_pipe.key_by(_Key)
+      keyed.merge[U32](replay_keys)
+      let joined = keyed.merge[String](words.key_by(_BadKey))
+      joined.to[String, _State](_Convert, 1)
+      let merged = keyed.merge[U32](keyed).to[String, _State](_Convert, 1)
+      f.Fitzroy.build_merged_application(env, "Typed", merged)
+      let ready = merged.to_sink(sink)
+      f.Fitzroy.build_application(env, "Typed", ready)
+      f.Fitzroy.build_merged_application(env, "Typed", ready, None)
+      let replay_merge = replay_keys.merge[U32](replay_keys)
+        .to[String, _State](_Convert, 1).to_sink(sink)
+      f.Fitzroy.build_merged_application(env, "Typed", replay_merge)
       let replay_app =
         replay_pipe.to[U32](_Echo, 1)
           .key_by(_Key)
