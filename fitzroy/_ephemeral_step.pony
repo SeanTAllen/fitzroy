@@ -12,7 +12,7 @@ class _Ephemeral[S: Any ref]
   // After the trigger, keep only the key and its timing information.
   var acc: (S | _Triggered)
 
-  new create(key': String, first: U64, initial: S) =>
+  new create(key': String, first: U64, initial: (S | _Triggered)) =>
     key = key'
     start = first
     acc = initial
@@ -74,9 +74,11 @@ class _EphemeralStep[A: Any val, B: Any val, S: Any ref]
     accept(input, frame, time.Time.nanos())
 
   fun ref accept(input: A, frame: U64, now: U64): _Result =>
+    keyed(input, frame, now, _key(input))
+
+  fun ref keyed(input: A, frame: U64, now: U64, key: String): _Result =>
     _heard = now
     _watermark = _clock.watermark
-    let key = _key(input)
     let state =
       try _states(key)?
       else
@@ -84,16 +86,7 @@ class _EphemeralStep[A: Any val, B: Any val, S: Any ref]
           return _label + "key limit " + _limit.string()
         end
         let stored: String val = key.clone()
-        let fresh =
-          _Ephemeral[S](stored, _watermark, _agg.initial_accumulator())
-        fresh.prev = _last
-        match _last
-        | let tail: _Ephemeral[S] => tail.next = fresh
-        else _first = fresh
-        end
-        _last = fresh
-        if _unchecked is None then _unchecked = fresh end
-        _states.insert(stored, fresh)
+        append(stored, _watermark, _agg.initial_accumulator())
       end
 
     let late =
@@ -108,6 +101,26 @@ class _EphemeralStep[A: Any val, B: Any val, S: Any ref]
       end
     let closed = _check(state, false)
     _output.input(frame, if late is None then closed else late end)
+
+  fun size(): USize => _states.size()
+  fun first(): (_Ephemeral[S] box | None) => _first
+  fun contains(key: String): Bool => _states.contains(key)
+
+  fun ref triggered(key: String, start: U64) =>
+    append(key, start, _done)
+
+  fun ref append(key: String, start: U64, initial: (S | _Triggered))
+    : _Ephemeral[S]
+  =>
+    let fresh = _Ephemeral[S](key, start, initial)
+    fresh.prev = _last
+    match _last
+    | let tail: _Ephemeral[S] => tail.next = fresh
+    else _first = fresh
+    end
+    _last = fresh
+    if _unchecked is None then _unchecked = fresh end
+    _states.insert(key, fresh)
 
   fun ref sweep(now: U64, ending: Bool) =>
     _flush = ending or ((now - _heard) >= (_interval * 2))

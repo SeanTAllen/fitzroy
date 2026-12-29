@@ -111,9 +111,7 @@ class \nodoc\ iso _TestWindowConfig is pt.UnitTest
     let sessions = Fitzroy.ephemeral_windows(10, 5).over(_WindowCount)
     let transient = Fitzroy.replay_source[String]("Input", replay)
       .key_by(_Word).to_window(sessions, 1, _CounterCodec).to_sink(sink)
-    h.assert_eq[String](
-      prefix + "replay requires count or aligned range windows",
-      transient._checkpoint_spec("A", "1") as String)
+    let _ = transient._checkpoint_spec("A", "1") as _CheckpointSpec
 
 class \nodoc\ iso _TestWindowTime is pt.UnitTest
   fun name(): String => "windows/idle"

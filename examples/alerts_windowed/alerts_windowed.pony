@@ -31,6 +31,7 @@ actor Main
             range.aligned().over(_Sum.with_end())
           elseif env.args(5)? == "count" then
             f.Fitzroy.count_windows(4).over(_Sum)
+          elseif env.args(5)? == "ephemeral" then _EphemeralAlerts()
           else error
           end
         let app =
@@ -46,10 +47,7 @@ actor Main
           match env.args(2)?
           | "count" => f.Fitzroy.count_windows(4).over(_Sum)
           | "sliding" => _SlidingAlerts()
-          | "ephemeral" =>
-            let policy = f.LateDataPolicy.fire_per_message()
-            f.Fitzroy.ephemeral_windows(5_000_000_000, 2_000_000_000)
-              .with_late_data_policy(policy).over(_Sum)
+          | "ephemeral" => _EphemeralAlerts()
           | "fire" =>
             range.with_late_data_policy(f.LateDataPolicy.fire_per_message())
               .over(_Sum)
@@ -65,7 +63,7 @@ actor Main
       env.err.print(
         "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|" +
-            "checkpoint DIR STREAM_ID [count|tumbling]]")
+            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]")
       env.exitcode(1)
     end
 
@@ -131,6 +129,11 @@ class val _Sum is f.Aggregation[_Transaction, String, _Total]
 primitive _Encode
   fun apply(line: String, writer: buffered.Writer): Array[ByteSeq] val =>
     [line]
+
+primitive _EphemeralAlerts
+  fun apply(): f.EphemeralWindows[_Transaction, String, _Total] =>
+    f.Fitzroy.ephemeral_windows(5_000_000_000, 2_000_000_000)
+      .with_late_data_policy(f.LateDataPolicy.fire_per_message()).over(_Sum)
 
 primitive _SlidingAlerts
   fun apply(): f.RangeWindows[_Transaction, String, _Total] =>

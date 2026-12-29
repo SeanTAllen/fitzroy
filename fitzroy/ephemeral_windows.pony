@@ -4,7 +4,8 @@ class val EphemeralWindows[A: Any val, B: Any val, S: Any ref]
   A reusable definition for short-lived keys. The update that passes
   the trigger contributes to the total. Further updates follow the
   late policy until the worker removes the key. The next update for
-  that key starts a new window.
+  that key starts a new window. Replay checks each key only on
+  updates to that key and at END. An idle key still uses a slot.
   """
   let _trigger: U64
   let _post: U64
@@ -34,6 +35,20 @@ class val EphemeralWindows[A: Any val, B: Any val, S: Any ref]
     elseif _delay > (limit - _trigger) then
       "invalid window delay"
     end
+
+  fun _stage(position: USize, limit: USize, schema: String, collect: Bool)
+    : _EphemeralStage
+  =>
+    _EphemeralStage(
+      position,
+      _agg.name(),
+      limit,
+      schema,
+      _trigger,
+      _post,
+      _delay,
+      _policy,
+      collect)
 
   fun val _step(
     key: KeyExtractor[A],

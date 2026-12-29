@@ -32,7 +32,7 @@ class val _KeyedStage
     schema = schema'
 
 type _CheckpointStage is
-  (_StatelessStage | _KeyedStage | _PaneStage | _GroupStage)
+  (_StatelessStage | _KeyedStage | _PaneStage | _GroupStage | _EphemeralStage)
 
 primitive _PlainU32
 
@@ -106,6 +106,7 @@ primitive _CheckpointDescribe
         m.MessagePackEncoder.uint(out, s.limit.u64())
       | let w: _PaneStage => w.describe(out)?
       | let g: _GroupStage => g.describe(out)?
+      | let e: _EphemeralStage => e.describe(out)?
       | let k: _KeyedStage =>
         m.MessagePackEncoder.array(out, 5)
         m.MessagePackEncoder.uint(out, if k.collect then 4 else 2 end)
@@ -138,6 +139,7 @@ class val _CheckpointSpec
       | let keyed: _KeyedStage => built.push(keyed.limit)
       | let w: _PaneStage => built.push(w.limit())
       | let g: _GroupStage => built.push(g.limit())
+      | let e: _EphemeralStage => built.push(e.limit())
       | let _: _StatelessStage => None
       end
     end

@@ -27,8 +27,11 @@ primitive Fitzroy
     """
     Start a window at the first watermark for each key. Trigger when
     the elapsed time exceeds trigger_range. Release a triggered key
-    when the elapsed time reaches the sum of both ranges. An idle
-    or end-of-input flush closes all windows and releases all keys.
+    when a check finds that the elapsed time has reached the sum of
+    both ranges. Plain TCP checks keys on a timer and flushes on idle.
+    Replay checks a key only on updates to that key and at END. Supply
+    an EventTime decoder and a StateCodec for replay. Both modes close
+    all windows and release all keys at the end of input.
 
     Supply both ranges in nanoseconds. The trigger range must be
     positive. The trigger range plus any delay cannot exceed

@@ -65,9 +65,9 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
       if not w._align() then
         return _label() + "replay requires aligned windows"
       end
-    | let _: CountWindows[A, B, S] => None
+    | let _: (CountWindows[A, B, S] | EphemeralWindows[A, B, S]) => None
     else
-      return _label() + "replay requires count or aligned range windows"
+      return _label() + "unsupported replay window"
     end
     try
       let replay = _path.source_desc()? as _ReplaySourceDesc
@@ -83,6 +83,9 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
       match _windows
       | let w: RangeWindows[A, B, S] => stages.push(_stage(w, schema))
       | let w: CountWindows[A, B, S] => stages.push(_groups(w, schema))
+      | let w: EphemeralWindows[A, B, S] =>
+        stages.push(
+          w._stage(position(), _limit, schema, _key is _CollectKey[A]))
       else _Unreachable()
       end
       None
@@ -117,6 +120,15 @@ class val _WindowPath[A: Any val, B: Any val, S: Any ref] is _Path[B]
   =>
     let stamp: _FrameTime = _FrameTime
     match (slots, _windows, _codec)
+    | (let list: Array[_StateSlot], let w: EphemeralWindows[A, B, S],
+      let codec: StateCodec[S]) =>
+      let stage =
+        w._stage(position(), _limit, codec.schema(), _key is _CollectKey[A])
+      let session = w._step(_key, _limit, _label(), stamp, dest)
+      let live = _ReplayEphemeral[A, B, S](_key, session, stage, stamp, codec)
+      let head = _path.bind(live, cut, slots, stamp)
+      list.push(live)
+      return _WindowHead(head, live)
     | (let list: Array[_StateSlot], let w: CountWindows[A, B, S],
       let codec: StateCodec[S]) =>
       let live =

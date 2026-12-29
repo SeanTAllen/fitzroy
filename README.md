@@ -179,7 +179,7 @@ The connector reports the left input count. The listener reports the combined in
 
 ### Keyed windows
 
-Use one window stage on one worker. Plain TCP inputs support all window types. Replay supports [aligned range windows](#replayable-range-windows) and [count windows](#count-windows). [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
+Use one window stage on one worker. Plain TCP inputs support all window types. Replay supports [aligned range windows](#replayable-range-windows), [ephemeral windows](#ephemeral-windows) and [count windows](#count-windows). [Windowed Alerts](examples/alerts_windowed/) totals each user's transactions by time, by count or in one window per short-lived key.
 
 ```pony
 let windows = f.Fitzroy.range_windows(5_000_000_000)
@@ -292,13 +292,19 @@ The second argument sets how long to keep the key past the trigger, in nanosecon
 
 The worker checks for removal after processing the update. It removes a triggered key once the time since the start reaches the sum of both ranges. With zero retention, the worker removes the key as soon as the window triggers. A watermark equal to the trigger time leaves the window open. After removal, the next update for the key starts a new window.
 
-The worker also checks keys on a timer. Each ordinary sweep uses the last watermark that reached the window stage. The sweep interval equals the trigger range plus the optional `with_delay` value. The delay changes the sweep interval and the idle timeout. It leaves the trigger and retention ranges unchanged. Supply a positive trigger range and an interval of at most `U64.max_value() / 2` nanoseconds. At a sweep after two intervals without an update to any key in the stage, or when input closes between frames, Fitzroy reports open windows with timestamp `U64.max_value()` and removes all keys. The live watermark stays unchanged.
+With plain TCP, the worker also checks keys on a timer. Each ordinary sweep uses the last watermark that reached the window stage. The sweep interval equals the trigger range plus the optional `with_delay` value. The delay changes the sweep interval and the idle timeout. It leaves the trigger and retention ranges unchanged. Supply a positive trigger range and an interval of at most `U64.max_value() / 2` nanoseconds. At a sweep after two intervals without an update to any key in the stage, or when input closes between frames, Fitzroy reports open windows with timestamp `U64.max_value()` and removes all keys. The live watermark stays unchanged.
 
 Sweep timing can affect totals. Suppose the ranges are 10 and 5. Key A arrives at 0 and key B at 20. A sweep at that watermark reports A and removes it. A new update for A at 21 then starts another window. Without that sweep the update at 21 contributes to A's original total.
 
 If timestamps stop advancing while updates continue, keys can stay open indefinitely. A single event at `U64.max_value()` keeps the source watermark there for the rest of the run. Keys that start at that watermark can trigger only on idle or input close.
 
 Allow room in `max_keys` for keys that await a sweep, including keys that have already triggered. At capacity, a new key stops the run even if its timestamp would let a sweep remove older keys.
+
+For replay, supply an event time decoder and pass a state codec as the third argument to `to_window`. Use one worker and one raw TCP sink. Each checkpoint saves the source watermark and the retained keys in creation order. For each key, Fitzroy saves the start time and either the open accumulator or a marker that the key has triggered.
+
+Replay checks a key only when it receives an update for that key or the sender sends `END`. It uses no timer sweeps. The delay must still give a valid interval. In the example above, the update at 21 always contributes to A's original total. An idle key can occupy a slot until `END`, even after other keys advance the watermark past its removal time.
+
+At `END` the worker visits the remaining keys in creation order. It reports open windows at `U64.max_value()` and removes all keys. As with [range windows](#replayable-range-windows), repeat `END` after a failure. A crash before the final save can repeat raw output. After the save, another `END` produces no results. Use a new stream ID and directory for new input.
 
 #### Count windows
 
@@ -459,7 +465,7 @@ Fitzroy writes checkpoints as unencrypted mode `0600` files with an unkeyed SHA-
 
 Each checkpoint records the application name, revision, source name, replay protocol version, `stream_id`, stage names, stage limits, selector kinds, state codec schemas and the completed input frame position. The entire encoded checkpoint description must fit within 1 MiB. On restart, Fitzroy verifies that description before restoring keyed state and refuses to load a mismatched checkpoint.
 
-Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. For a nonempty stream, the final checkpoint for [range windows](#replayable-range-windows) and [count windows](#count-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
+Fitzroy saves a checkpoint after every `every_frames` completed input frames and sends `CHECKPOINTED` only after the checkpoint is durable on disk. Fitzroy pauses input to save keyed state and sync both the checkpoint file and directory. For a nonempty stream, the final checkpoint for [all replayable windows](#keyed-windows) replaces window state with a completion marker even if Fitzroy already acknowledged the last frame. Pick an `every_frames` interval that matches your state size. On a clean `END`, Fitzroy saves a final checkpoint and sends `CHECKPOINTED` when completed frames remain unsaved. When no unsaved frames remain, Fitzroy closes without sending another `CHECKPOINTED`. If the sink fails to drain after Fitzroy sends the final `CHECKPOINTED`, the worker exits nonzero while the final checkpoint remains on disk. On success, the worker prints the cumulative `records COUNT` after releasing the checkpoint lock.
 
 #### Verify a single-worker checkpoint
 

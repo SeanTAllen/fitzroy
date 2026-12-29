@@ -46,7 +46,7 @@ primitive _CutPartition
         then
           built.push(keyed.limit)
         end
-      | let _: (_PaneStage | _GroupStage) => _Unreachable()
+      | let _: (_PaneStage | _GroupStage | _EphemeralStage) => _Unreachable()
       | let _: _StatelessStage => None
       end
     end

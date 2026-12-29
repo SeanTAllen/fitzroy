@@ -23,7 +23,8 @@ class val EphemeralWindowsBuilder
     """
     Replace the delay in nanoseconds. The sweep interval equals the
     trigger range plus this delay and cannot exceed U64.max_value() / 2.
-    The worker flushes after two idle intervals.
+    Plain TCP flushes after two idle intervals. Replay skips sweeps
+    until END.
     """
     EphemeralWindowsBuilder._create(_trigger, _post, delay, _policy)
 
