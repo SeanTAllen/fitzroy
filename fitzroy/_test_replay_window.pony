@@ -104,6 +104,7 @@ class \nodoc\ iso _TestReplayWindowEnd is pt.UnitTest
   fun apply(h: pt.TestHelper) ? =>
     let root = files.FilePath.mkdtemp(files.FileAuth(h.env.root), "fitz-win-")?
     h.dispose_when_done(_RemoveDir(root))
+    _groups(h, _SubDir(h, root, "groups")?)?
     _silent(h, _SubDir(h, root, "filtered")?, "100")?
     _silent(h, _SubDir(h, root, "suppressed")?, "1")?
     for mode in ["close"; "trailing"; "encode"].values() do
@@ -167,6 +168,45 @@ class \nodoc\ iso _TestReplayWindowEnd is pt.UnitTest
       h.assert_eq[String](
         "input / stream already ended", append.failed_reason as String)
     end
+
+  fun _groups(h: pt.TestHelper, dir: files.FilePath) ? =>
+    let app = _GroupFixture.app()
+    let ctx = _open(dir, 2 where app = app)?
+    ctx.feed(_ReplayTestMsg.framed_data(1, "5".array())?)
+    _advance(ctx)?
+    ctx.feed(_ReplayTestMsg.framed_data(2, "12".array())?)
+    _advance(ctx)?
+    h.assert_eq[USize](2, ctx.sent_frames.size())
+    h.assert_eq[USize](0, ctx.sink_writes.size())
+    ctx.phase.dispose(ctx)
+
+    for interrupt in [true; false].values() do
+      let fresh = _open(dir, 2 where app = app)?
+      h.assert_eq[U64](2, fresh.completed())
+      fresh.feed(_ReplayTestMsg.framed_end(2))
+      _advance(fresh)?
+      h.assert_true(fresh.phase is _ReplayFlushing)
+      h.assert_eq[USize](1, fresh.sink_writes.size())
+      h.assert_eq[String](
+        "a/12/3", String.from_array(_Join(fresh.sink_writes(0)?)))
+      if not interrupt then
+        fresh.phase.written(fresh)
+        _advance(fresh)?
+        h.assert_true(fresh.phase is _ReplayEnded)
+      end
+      h.assert_eq[USize](1, fresh.sent_frames.size())
+      fresh.phase.dispose(fresh)
+    end
+    let ended = _open(dir, 2 where app = app)?
+    ended.feed(_ReplayTestMsg.framed_end(2))
+    _advance(ended)?
+    h.assert_true(ended.phase is _ReplayEnded)
+    h.assert_eq[USize](0, ended.sink_writes.size())
+    ended.phase.dispose(ended)
+    let append = _open(dir, 2 where app = app)?
+    append.feed(_ReplayTestMsg.framed_data(3, "9".array())?)
+    h.assert_eq[String](
+      "input / stream already ended", append.failed_reason as String)
 
   fun _interrupt(h: pt.TestHelper, dir: files.FilePath, mode: String) ? =>
     let sink: TCPSinkEncoder[String] =

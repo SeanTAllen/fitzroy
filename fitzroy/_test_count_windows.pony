@@ -126,7 +126,7 @@ class \nodoc\ iso _TestCountPath is pt.UnitTest
     let job = Fitzroy.replay_source[String]("Input", replay)
       .key_by(_Word).to_window(counts, 1).to_sink(sink)
     h.assert_eq[String](
-      "stage 1 / Count / replay requires overlapping range windows",
+      "stage 1 / Count / missing state codec",
       job._checkpoint_spec("A", "1") as String)
 
     let four = keys.to_window(Fitzroy.count_windows(4).over(_WindowCount), 1)

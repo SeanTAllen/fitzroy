@@ -17,7 +17,7 @@ actor Main
       let output = f.TCPSinkConfig[String](_Encode, "127.0.0.1", port)
       let transactions = f.Fitzroy.source[_Transaction]("Transactions", input)
       let range = f.Fitzroy.range_windows(5_000_000_000)
-      if env.args.size() == 5 then
+      if (env.args.size() == 5) or (env.args.size() == 6) then
         if env.args(2)? != "checkpoint" then error end
         let dir = files.FilePath(files.FileAuth(env.root), env.args(3)?)
         let config = f.MakeCheckpointConfig(dir, "v1", 2) as f.CheckpointConfig
@@ -25,8 +25,14 @@ actor Main
         let replay =
           f.ReplaySourceConfig[_Transaction](_Decode, "127.0.0.1", 0, id)
         let src = f.Fitzroy.replay_source[_Transaction]("Transactions", replay)
-        let app = src.key_by(_User).to_window(_SlidingAlerts(), 26, _Totals)
-          .to_sink(output)
+        let groups: f.Windows[_Transaction, String, _Total] =
+          if env.args.size() == 5 then _SlidingAlerts()
+          elseif env.args(5)? == "count" then
+            f.Fitzroy.count_windows(4).over(_Sum)
+          else error
+          end
+        let app =
+          src.key_by(_User).to_window(groups, 26, _Totals).to_sink(output)
         f.Fitzroy.build_recoverable_application(env, "Alerts", app, config)
         return
       end
@@ -56,7 +62,8 @@ actor Main
     else
       env.err.print(
         "usage: alerts_windowed SINK_PORT " +
-            "[count|fire|oldest|ephemeral|sliding|checkpoint DIR STREAM_ID]")
+            "[count|fire|oldest|ephemeral|sliding|" +
+            "checkpoint DIR STREAM_ID [count]]")
       env.exitcode(1)
     end
 

@@ -7,10 +7,20 @@ class _Counting[A: Any val, B: Any val, S: Any ref]
   var _size: USize = 0
   var queued: Bool = false
 
-  new create(key: String, agg: Aggregation[A, B, S]) =>
-    _key = key
+  new create(key': String, agg: Aggregation[A, B, S]) =>
+    _key = key'
     _agg = agg
     _acc = agg.initial_accumulator()
+
+  new restored(key': String, agg: Aggregation[A, B, S], acc: S, n: USize) =>
+    _key = key'
+    _agg = agg
+    _acc = acc
+    _size = n
+
+  fun key(): String => _key
+  fun size(): USize => _size
+  fun accumulator(): box->S => _acc
 
   fun ref apply(input: A, count: USize, event: U64): (B | None) =>
     _agg.update(input, _acc)

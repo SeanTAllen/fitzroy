@@ -255,7 +255,8 @@ actor \nodoc\ Main is pt.TestList
         if program == "word_count" then words
         elseif program == "alerts_windowed" then
           "usage: alerts_windowed SINK_PORT " +
-            "[count|fire|oldest|ephemeral|sliding|checkpoint DIR STREAM_ID]\n"
+            "[count|fire|oldest|ephemeral|sliding|" +
+            "checkpoint DIR STREAM_ID [count]]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [all] " +
             "[listen|connect PORT]\n"
@@ -268,6 +269,12 @@ actor \nodoc\ Main is pt.TestList
         test(
           _TestStartup.with_args(
             program, "long", ["9001"; "fire"; "extra"], usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "checkpoint-mode",
+            ["9001"; "checkpoint"; "."; "demo"; "fire"],
+            usage))
       end
       test(_TestStartup.with_args(program, "missing", [], usage))
       test(_TestStartup.with_args(program, "extra", ["9001"; "x"], usage))
