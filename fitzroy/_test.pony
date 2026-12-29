@@ -105,6 +105,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestTransfer)
     test(_TestBadTransfer)
     test(_TestRoutes)
+    test(_TestTopologies)
     test(_TestLocal)
     test(_TestCollect)
     test(_TestCollectMerge)
