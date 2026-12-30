@@ -13,6 +13,10 @@ primitive \nodoc\ _TestCommittedHelper
       _TestPairRun(env, root, ledger, parts, action.substring(7).usize()?)?
       return
     end
+    if (action == "window-crash") or (action == "window-live") then
+      _TestWindowProcess(env, root, worker, ledger, parts)?
+      return
+    end
     if (action == "crash") or (action == "replies") then
       _TestPublicationRun(env, root, worker, ledger, parts)?
       return
