@@ -1,3 +1,5 @@
+type _PairSetup is (_CommittedCoordSpec, ((U16, _Partitions) | None))
+
 interface val _CommittedDefinition
   fun source(): String
   fun partitions(): _Partitions
@@ -29,8 +31,9 @@ interface val _CommittedDefinition
     every_frames: U64,
     receiver_port: U16,
     codecs: _Registrations,
-    cut: (USize | None))
-    : (_CommittedCoordSpec | String)
+    cut: (USize | None),
+    status: (U16 | None))
+    : (_PairSetup | String)
 
 class val _CommittedTerminal[A: Any val] is
   (_CommittedDefinition & _CheckpointBinder)
@@ -111,15 +114,24 @@ class val _CommittedTerminal[A: Any val] is
     every_frames: U64,
     receiver_port: U16,
     codecs: _Registrations,
-    cut: (USize | None))
-    : (_CommittedCoordSpec | String)
+    cut: (USize | None),
+    status: (U16 | None))
+    : (_PairSetup | String)
   =>
     if every_frames == 0 then return "checkpoint interval must be positive" end
     match \exhaustive\
       _declare(name, revision, role, codecs, cut, receiver_port)
     | let d: _PairDeclaration =>
       try
-        _CommittedCoordSpec._create(d, every_frames, _endpoints(receiver_port))?
+        let job =
+          _CommittedCoordSpec._create(
+            d, every_frames, _endpoints(receiver_port))?
+        match status
+        | let port: U16 =>
+          let connector = role is _CoordConnectorRole
+          (job, (port, _Partitions.pair(d.routes.edges, connector, d.index)))
+        else (job, None)
+        end
       else "cannot construct coordinated committed output description"
       end
     | let reason: String => reason

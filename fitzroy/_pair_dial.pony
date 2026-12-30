@@ -30,6 +30,9 @@ actor _PairDial is
     else _Unreachable()
     end
 
+  be query(client: _StatusClient, request: _PairQuery) =>
+    _PairReply(client, request, _worker)
+
   fun ref _connection(): net.TCPConnection => _port.conn
 
   fun ref _on_connected() =>
@@ -62,10 +65,10 @@ actor _PairDial is
   be advance(task: _ConnectorTask) => _worker.advance(task)
 
   be input_listening(source: _ReplaySource, port: U16) =>
-    if _worker.input_active(source) then _port.parent.bound(this, port) end
+    if _worker.input_listening(source) then _port.parent.bound(this, port) end
 
   be input_ready(source: _ReplaySource) =>
-    if _worker.input_active(source) then _port.parent.ready(this) end
+    if _worker.input_ready(source) then _port.parent.ready(this) end
 
   be input_record(source: _ReplaySource, turn: _InputTurn, body: _Bytes) =>
     _worker.record(source, turn, body)

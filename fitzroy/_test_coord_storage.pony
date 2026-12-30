@@ -666,8 +666,8 @@ class \nodoc\ iso _TestCoordSpec is pt.UnitTest
       let lspec =
         app._coordinated_spec("App", "rev/1", _CoordListenerRole, cut)
           as _CoordinatedSpec
-      let connector = _Partitions.pair(routes, true, cut)
-      let listener = _Partitions.pair(routes, false, cut)
+      let connector = _Partitions.pair(routes.edges, true, cut)
+      let listener = _Partitions.pair(routes.edges, false, cut)
       let left: Array[USize] val =
         if cut < 3 then [] elseif cut < 6 then [1] else [1; 3] end
       let right: Array[USize] val =

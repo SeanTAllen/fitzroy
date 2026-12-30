@@ -250,12 +250,14 @@ class \nodoc\ _TestBoot is _PairLaunchHost
     result(reason)?
 
   fun ref result(reason: String) ? =>
+    _h.assert_true(state.worker() is _Finished)
     _h.assert_eq[USize](1, results.size())
     _h.assert_eq[String](reason, results(0)? as String)
 
   fun ref finish(started: Bool) ? =>
     let listener = _disk.spec.role is _CoordListenerRole
     _h.assert_eq[USize](if listener then 2 else 0 end, alarms.size())
+    _h.assert_true(state.worker() is None)
     let timed = listener and not started
     if started then
       state.started(this, child)
@@ -267,6 +269,7 @@ class \nodoc\ _TestBoot is _PairLaunchHost
     stop()
     state.started(this, child)
     _h.assert_false(state.live(child))
+    _h.assert_true(state.worker() is _Finished)
     _h.assert_eq[USize](1, cancels)
     let detail =
       "peer / cancelled / checkpoint / storage / close pending failed"
@@ -276,6 +279,7 @@ class \nodoc\ _TestBoot is _PairLaunchHost
     _h.assert_true(_disk.open() is _StoreLocked)
     (_store as _VerifiedPairStore).dispose()
     state.settled(this, child, done)
+    _h.assert_true(state.worker() is _Finished)
     state.settled(this, child, done)
     if started then result("peer / cancelled")?
     elseif timed then result("setup / deadline exceeded / " + detail)?

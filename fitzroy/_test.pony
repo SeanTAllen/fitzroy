@@ -260,6 +260,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestSenderBind)
     test(_TestPairCommand)
     test(_TestPairStatus)
+    test(_TestPairQueries)
     test(_TestPairStartup)
     test(_TestPairSetup("occupied"))
     test(_TestPairSetup("refused"))

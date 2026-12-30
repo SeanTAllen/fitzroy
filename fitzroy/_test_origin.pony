@@ -14,7 +14,8 @@ class \nodoc\ _TestOrigin
     h': pt.TestHelper,
     index: USize = 0,
     prior: (_TestPairRoots | None) = None,
-    fault: String = "")
+    fault: String = "",
+    app: CommittedApplication = _CutExample())
     ?
   =>
     h = h'
@@ -22,7 +23,7 @@ class \nodoc\ _TestOrigin
     roots =
       match prior
       | let old: _TestPairRoots => _TestPairRoots.reopen(h, old, None, None)
-      else _TestPairRoots(h, index, epoch, fault)?
+      else _TestPairRoots(h, index, epoch, fault, app)?
       end
     d = _TestDestination(h where old = roots, epoch = epoch)?
     s = _TestConnectorHost(h)

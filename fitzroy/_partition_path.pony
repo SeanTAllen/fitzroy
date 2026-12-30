@@ -13,11 +13,11 @@ class val _Partitions
         (keyed, plain)
       end
 
-  new val pair(routes: _Routes, connector': Bool, cut: USize) =>
+  new val pair(edges: Array[_Edge] val, connector': Bool, cut: USize) =>
     connector = connector'
     let keyed = recover trn Array[USize] end
     let plain = recover trn Array[USize] end
-    for (i, edge) in routes.edges.pairs() do
+    for (i, edge) in edges.pairs() do
       // A cut on a computation carries its result to the listener.
       if (i <= cut) == connector then
         match edge.kind

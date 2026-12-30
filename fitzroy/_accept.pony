@@ -37,10 +37,12 @@ actor _Accept is net.TCPListenerActor
       (let endpoints, let parts) =
         match \exhaustive\ job
         | let plain: _Job =>
-          (plain.endpoints,
-            _Partitions.pair(plain.routes, false, plain.routes.preferred()))
+          let routes = plain.routes
+          let parts = _Partitions.pair(routes.edges, false, routes.preferred())
+          (plain.endpoints, parts)
         | let pair: _CoordinatedJob =>
-          (pair.endpoints, _Partitions.pair(pair.routes, false, pair.cut_index))
+          let parts = _Partitions.pair(pair.routes.edges, false, pair.cut_index)
+          (pair.endpoints, parts)
         end
       _pending_peer = (endpoints, port)
       _status = _StatusListener(_env.root, this, requested, parts)

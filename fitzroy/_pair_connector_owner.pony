@@ -3,6 +3,8 @@ use time = "time"
 
 class _PairConnectorOwner
   let _host: _PairConnectorHost
+  let _name: String
+  var _input: (_Uninitialized | _Listening | _Running) = _Uninitialized
   embed _pulse: _PairPulse
   embed turns: _PairTurns[_ToListener, _ToConnector]
   let _entries: USize
@@ -24,6 +26,7 @@ class _PairConnectorOwner
     bytes: USize = 262_144)
   =>
     _host = host
+    _name = store.spec.endpoints.source
     _pulse = _PairPulse(host)
     turns =
       _PairTurns[_ToListener, _ToConnector](
@@ -31,6 +34,20 @@ class _PairConnectorOwner
     _resource = store
     _entries = entries
     _bytes = bytes
+
+  fun status(): _StatusPhase =>
+    if _finished or (_failure isnt None) then return _Finished end
+    match _resource
+    | let worker: _PairConnector box => worker.status(_input is _Running)
+    else _Uninitialized
+    end
+
+  fun key_counts(): (Array[USize] val | _CountsUnavailable) =>
+    if status() is _Finished then return _CountsUnavailable end
+    match _resource
+    | let worker: _PairConnector box => worker.key_counts()
+    else _CountsUnavailable
+    end
 
   fun ref start() =>
     if _finished then return end
@@ -197,6 +214,21 @@ class _PairConnectorOwner
       else target.completed(_grant(n))
       end
     else _Unreachable()
+    end
+
+  fun ref input_listening(source: Any tag): Bool =>
+    if not input_active(source) then return false end
+    _input = _Listening
+    true
+
+  fun ref input_ready(source: Any tag): Bool =>
+    if not input_active(source) then return false end
+    _input = _Running
+    true
+
+  fun source_id(): ((String, Bool) | None) =>
+    if (_input isnt _Uninitialized) and (status() isnt _Finished) then
+      (_name, true)
     end
 
   fun input_active(source: Any tag): Bool =>
