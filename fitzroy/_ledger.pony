@@ -68,8 +68,15 @@ class val _LedgerReceipt
       _DigestBytes.equal(digest, other.digest) and
       binding.matches(other.binding)
 
+  // END follows the last DATA checkpoint without consuming an input frame.
+  fun terminal(): Bool => position == base
+
+  fun exhausted(): Bool =>
+    terminal() or (cp_id == U64.max_value()) or (position == U64.max_value())
+
   fun valid(): Bool =>
-    if (epoch == 0) or (cp_id == 0) or (position <= base) or
+    if (epoch == 0) or (cp_id == 0) or (position == 0) or
+      (position < base) or (base == U64.max_value()) or
       (previous.size() != 32) or (digest.size() != 32) or
       (count > (U64.max_value() / _LedgerRecord.header_size()))
     then
@@ -86,8 +93,8 @@ class val _LedgerReceipt
     | None => cp_id == 1
     | let prior: _LedgerReceipt =>
       try
-        (cp_id == (prior.cp_id +? 1)) and (epoch >= prior.epoch) and
-          (base == prior.position) and
+        (not prior.exhausted()) and (cp_id == (prior.cp_id +? 1)) and
+          (epoch >= prior.epoch) and (base == prior.position) and
           _DigestBytes.equal(previous, prior.digest)
       else false
       end

@@ -45,7 +45,9 @@ class \nodoc\ iso _TestLiveWireGrammar is pt.UnitTest
       while i < fields do
         let desc: String = "kind " + kind.string() + " field " + i.string()
         _bad(h, wire, _replace(body, i, [0xd0; body(i)?]), desc)
-        if i >= 4 then _bad(h, wire, _replace(body, i, [0]), desc) end
+        if (i >= 4) and not ((kind == 38) and (i == 6)) then
+          _bad(h, wire, _replace(body, i, [0]), desc)
+        end
         i = i + 1
       end
     end
@@ -57,6 +59,7 @@ class \nodoc\ iso _TestLiveWireGrammar is pt.UnitTest
     _bad(h, wire, f.rejected(8).trim(4))
     _bad(h, wire, [0x94; 1; 37; 3; 0xcd; 1; 1])
     let data = f.data().trim(4)
+    _bad(h, wire, _replace(_replace(data, 4, [1]), 6, [0]))
     _bad(h, wire, _replace(data, 8, [0xdb]))
     _bad(h, wire, _replace(data, 12, [2]))
     _bad(h, wire, _replace(data, 12, [4]))

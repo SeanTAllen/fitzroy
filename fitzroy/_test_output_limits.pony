@@ -69,6 +69,13 @@ class \nodoc\ iso _TestOutputLimits is pt.UnitTest
   fun _order(h: pt.TestHelper) ? =>
     let b = _SegmentFixture.binding()?
     let prior = _LedgerFixture.first(b)
+    let empty = _TestOutputFixture(h)?
+    empty.start(prior, 0)?
+    let seal = _Segment.sealer(b, empty.epoch, prior, 0) as _SegmentSealer
+    let final = seal.finish(prior.position) as _LedgerReceipt
+    empty.prepare(final)?
+    h.assert_false(empty.commit(final)?.can_advance())
+    empty.drain(final)?
     let fresh = _TestOutputFixture(h)?
     fresh.start()?
     let mismatch = fresh.failed(fresh.worker.finish(1), "end")?
@@ -89,7 +96,7 @@ class \nodoc\ iso _TestOutputLimits is pt.UnitTest
           let e = c.failed(w.record(pos, []), op)?
           h.assert_true(e.cause is _LedgerOrder)
         | "prepare" =>
-          let pos: U64 = if written then 11 else 10 end
+          let pos: U64 = if written then 11 else 9 end
           let e = c.failed(w.prepare(2, pos), op)?
           h.assert_true(e.cause is _LedgerOrder)
         | "wrong" =>

@@ -163,9 +163,7 @@ primitive _Segment
     | let h: _LedgerReceipt =>
       if not binding.matches(h.binding) then return _LedgerMismatch end
       if not h.valid() then return _LedgerInvalid end
-      if (h.cp_id == U64.max_value()) or (h.position == U64.max_value()) then
-        return _LedgerExhausted
-      end
+      if h.exhausted() then return _LedgerExhausted end
     end
     None
 

@@ -69,7 +69,8 @@ class \nodoc\ iso _TestLiveWireLimits is pt.UnitTest
     let key = _LedgerRequest(b, 3, 2)
     h.assert_error({()? => wire.credit(key, 0)? })
     h.assert_error({()? => wire.data(key, 0, 1, 1, [])? })
-    h.assert_error({()? => wire.data(key, 1, 0, 1, [])? })
+    let first = _LedgerRequest(b, 3, 1)
+    h.assert_error({()? => wire.data(first, 1, 0, 1, [])? })
     h.assert_error({()? => wire.data(key, 1, 1, 0, [])? })
     let header: _Bytes = [0xdc; 0; 8; 1; 38; 3; 2; 4; 6; 7]
     for n in [as U8: 0; 3].values() do

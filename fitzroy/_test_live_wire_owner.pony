@@ -21,7 +21,7 @@ class \nodoc\ iso _TestLiveWireOwner is pt.UnitTest
     let high: U64 = 0x8000_0000_0000_0002
     _proof(h, wire, _LedgerRequest(b, 5, high), r)
     _invalid(h, wire, 5, high, r)
-    let invalid = f.second(b, 5 where pos = 10)
+    let invalid = f.second(b, 5 where pos = 9)
     _proof(h, wire, key, invalid)
     _invalid(h, wire, 5, 2, invalid)
 

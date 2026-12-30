@@ -4,6 +4,7 @@ class val _SnapshotHeader
   let receiver: _Bytes
   let binding: (_LedgerBinding | None)
   let position: U64
+  let terminal: Bool
 
   new val _create(manifest: _LedgerManifest) =>
     match \exhaustive\ manifest
@@ -11,14 +12,18 @@ class val _SnapshotHeader
       receiver = fresh.receiver
       binding = None
       position = 0
+      terminal = false
     | let state: _LedgerState =>
       receiver = state.binding.receiver
       binding = state.binding
-      position =
-        match state.head
-        | let head: _LedgerReceipt => head.position
-        else 0
-        end
+      match state.head
+      | let head: _LedgerReceipt =>
+        position = head.position
+        terminal = head.terminal()
+      else
+        position = 0
+        terminal = false
+      end
     end
 
 primitive _SnapshotEnd

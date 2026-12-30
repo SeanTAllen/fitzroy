@@ -80,7 +80,7 @@ primitive _CommittedImage
       _SameHead(prior.head, confirmed.receipt) and (prior.next is None) and
       prepared.prior.can_advance() and vote.binding.matches(binding) and
       (vote.epoch == confirmed.session) and (vote.position == position) and
-      vote.valid() and vote.follows(confirmed.receipt)
+      (not vote.terminal()) and vote.valid() and vote.follows(confirmed.receipt)
 
   // Check the image against the reservation from before this restart.
   // Advancing first could make a future decision look valid on retry.

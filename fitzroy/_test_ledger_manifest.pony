@@ -224,13 +224,16 @@ class \nodoc\ iso _TestManifestInvalid is pt.UnitTest
         ("checkpoint gap", 182, [4])
         ("base position", 190, [1])
         ("previous digest", 191, [0])
-        ("no progress", 230, [2]) ].values()
+        ("decreasing position", 230, [1]) ].values()
     do
       (let field, let offset, let replacement) = edit
       let changed = _seal(_replace(body, offset, replacement))?
       _invalid(h, changed, field)
     end
 
+    let same = _seal(_replace(body, 230, [2]))?
+    let state = _LedgerManifestFile.decode(same) as _LedgerState
+    h.assert_true((state.next as _LedgerPrepared).receipt.terminal())
     let b = _LedgerFixture.owner()?
     let other = _LedgerBinding(b.receiver, b.lineage, "different", b.schema)?
     let bad = _LedgerFixture.first(other)

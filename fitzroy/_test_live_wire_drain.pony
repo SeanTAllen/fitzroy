@@ -23,7 +23,7 @@ class \nodoc\ iso _TestLiveWireDrain is pt.UnitTest
     _reject(h, wire, _LedgerState._create(other, 5, None, None))
     _reject(h, wire, _LedgerState._create(b, 4, None, None))
     _reject(h, wire, _LedgerState._create(b, 5, f.first(other), None))
-    for bad in [f.second(b, 6); f.second(b, 5 where pos = 10)].values() do
+    for bad in [f.second(b, 6); f.second(b, 5 where pos = 9)].values() do
       _reject(h, wire, _LedgerState._create(b, 5, bad, None))
       for kind in [as U8: 44; 45; 46].values() do
         let raw = _WideRecovery.receipt(bad)

@@ -14,7 +14,11 @@ class val _LiveWire
     chunks: Array[ByteSeq] val)
     : Array[ByteSeq] val ?
   =>
-    if (sequence == 0) or (frame == 0) or (ordinal == 0) then error end
+    if (sequence == 0) or (ordinal == 0) or
+      ((frame == 0) and (key.cp_id == 1))
+    then
+      error
+    end
     (let size, let empty, let failure) = _Measure.check(chunks)
     if failure isnt None then error end
     let out = _start(8, 38, key)?
@@ -58,7 +62,8 @@ class val _LiveWire
       | (38, 8) =>
         let k = _key(input)?
         let sequence = input.positive()?
-        let frame = input.positive()?
+        let frame = input.uint()?
+        if (frame == 0) and (k.cp_id == 1) then error end
         let ordinal = input.positive()?
         _ReceiverData(k, sequence, frame, ordinal, input.payload()?)
       | (40, 5) =>
