@@ -257,11 +257,13 @@ primitive Fitzroy
   =>
     """
     Finish a replayable pipeline with committed output for one or two
-    workers. In a pair, the listener connects to the receiver. Supply
-    the ID from receiver init. Fitzroy saves that ID and the output codec
-    schema in the saved job description. Each result produces one record,
-    even when the codec returns no bytes. Each encoding must fit in 1 MiB
-    across at most 64 buffers, including empty buffers.
+    workers. Use one worker for windows. On a nonempty stream, END
+    commits final window results in a separate interval at the last
+    input position. In a pair, the listener connects to the receiver.
+    Supply the ID from receiver init. Fitzroy saves that ID and the
+    output codec schema in the saved job description. Each result produces
+    one record even when the codec returns no bytes. Each encoding must
+    fit in 1 MiB across at most 64 buffers, including empty buffers.
     """
     pipeline._committed(codec, receiver_id)
 
@@ -313,8 +315,11 @@ primitive Fitzroy
     and resolves any outstanding decision before it opens the source.
     Connect the replay sender when the worker prints listening.
 
-    Fitzroy acknowledges each checkpoint after the receiver confirms
-    the commit. Recovery covers process crashes on a trusted host. The
+    Fitzroy acknowledges input checkpoints after the receiver
+    confirms the commit. A final window commit can still fail after
+    the last acknowledgment. Fitzroy sends no extra acknowledgment.
+
+    Recovery covers process crashes on a trusted host. The
     guarantee ends at the receiver ledger. Check the exit status of all
     three processes. The worker reports failures on stderr and sets a
     nonzero exit code.

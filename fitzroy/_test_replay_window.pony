@@ -353,8 +353,12 @@ class \nodoc\ iso _TestReplayWindowConfig is pt.UnitTest
     let committed =
       Fitzroy.to_committed_sink[String](
         valid, _Sample[String]("text", ""), _TestDeclaration.id())
+    let job = committed._spec("A", "1") as _CommittedSpec
+    h.assert_true(job.replay.windowed)
     h.assert_eq[String](
-      "windows require a raw TCP sink", committed._spec("A", "1") as String)
+      "windows require one worker",
+      committed._pair_identity(
+        "A", "1", _CoordConnectorRole, committed._registrations()) as String)
     h.assert_eq[String](
       prefix + "windows require one worker",
       valid.to_sink(sink)._coordinated_spec(

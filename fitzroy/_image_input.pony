@@ -84,7 +84,8 @@ class _ImageReader
       then
         _cursor.reject(_ImageInvalid)?
       end
-      _read_receipt(spec.binding(lineage)?, pos, cp_id, epoch)?
+      _read_receipt(
+        spec.binding(lineage)?, pos, cp_id, epoch, spec.replay.windowed)?
     else _cursor.failure()
     end
 
@@ -92,7 +93,8 @@ class _ImageReader
     binding: _LedgerBinding,
     pos: U64,
     cp_id: U64,
-    epoch: U64)
+    epoch: U64,
+    windowed: Bool = false)
     : _LedgerReceipt ?
   =>
     let r: buffered.Reader = buffered.Reader
@@ -103,7 +105,8 @@ class _ImageReader
         _cursor.reject(_ImageInvalid)?
         error
       end
-    if (not receipt.valid()) or receipt.terminal() or
+    if (not receipt.valid()) or (receipt.terminal() and not windowed) or
+      (windowed and (pos == U64.max_value())) or
       (receipt.position != pos) or (receipt.cp_id != cp_id) or
       (receipt.epoch != epoch)
     then

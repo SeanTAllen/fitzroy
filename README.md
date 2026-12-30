@@ -237,7 +237,7 @@ Choose a slide that keeps the number of results practical. Divide the range plus
 
 #### Replayable range windows
 
-Use one replay source, one worker and one raw TCP sink. Supply an event time decoder and a codec for the accumulator. Call `aligned()`. Keep the default slide for tumbling windows or set a shorter slide for overlapping windows. The [Windowed Alerts example](examples/alerts_windowed/) shows how to save and restore a running total.
+Use one replay source, one worker and either a raw TCP sink or a [committed sink](#committed-output). Supply an event time decoder and a codec for the accumulator. Call `aligned()`. Keep the default slide for tumbling windows or set a shorter slide for overlapping windows. The [Windowed Alerts example](examples/alerts_windowed/) shows how to save and restore a running total.
 
 ```pony
 let windows = f.Fitzroy.range_windows(10).with_slide(3).aligned()
@@ -300,7 +300,7 @@ If timestamps stop advancing while updates continue, keys can stay open indefini
 
 Allow room in `max_keys` for keys that await a sweep, including keys that have already triggered. At capacity, a new key stops the run even if its timestamp would let a sweep remove older keys.
 
-For replay, supply an event time decoder and pass a state codec as the third argument to `to_window`. Use one worker and one raw TCP sink. Each checkpoint saves the source watermark and the retained keys in creation order. For each key, Fitzroy saves the start time and either the open accumulator or a marker that the key has triggered.
+For replay, supply an event time decoder and pass a state codec as the third argument to `to_window`. Use one worker and either a raw TCP sink or a [committed sink](#committed-output). Each checkpoint saves the source watermark and the retained keys in creation order. For each key, Fitzroy saves the start time and either the open accumulator or a marker that the key has triggered.
 
 Replay checks a key only when it receives an update for that key or the sender sends `END`. It uses no timer sweeps. The delay must still give a valid interval. In the example above, the update at 21 always contributes to A's original total. An idle key can occupy a slot until `END`, even after other keys advance the watermark past its removal time.
 
@@ -321,7 +321,7 @@ With plain TCP, the worker schedules a sweep five seconds after it starts readin
 
 The worker resets the group even when `output` returns `None`. Timestamps can repeat or decrease. Count updates in your accumulator if you need to distinguish full and partial groups.
 
-For replay, supply an event time decoder and pass a state codec as the third argument to `to_window`. Use one worker and one raw TCP sink. Before `END`, each checkpoint saves the count and accumulator for every key, including keys that just completed a group. A filter can advance the source watermark without passing a value to the stage. The worker saves both watermarks.
+For replay, supply an event time decoder and pass a state codec as the third argument to `to_window`. Use one worker and either a raw TCP sink or a [committed sink](#committed-output). Before `END`, each checkpoint saves the count and accumulator for every key, including keys that just completed a group. A filter can advance the source watermark without passing a value to the stage. The worker saves both watermarks.
 
 Replay closes partial groups only on `END`. A timer could close a group at a different point after a restart. The worker visits keys in reverse order of first use and skips empty groups. As with [range windows](#replayable-range-windows), repeat `END` after a failure. A crash before the final save can repeat raw output. Once the worker saves the completion marker, another `END` produces no results. Use a new stream ID and directory for new input.
 
@@ -506,7 +506,11 @@ Raw and committed jobs cannot load each other's checkpoints. A new committed job
 
 Fitzroy includes the receiver ID and output schema in the saved job description. The combined description must fit in 1 MiB. The worker uses `output.epoch` for reservations, `output.current` for the checkpoint and `output.lock` for exclusive access. Use the same job, IDs and directories on restart. You can change the ports and checkpoint interval. Keep all earlier input frames byte-identical.
 
-For each interval the receiver saves the proposed output. The worker saves the corresponding input position, state and commit decision before it sends `COMMIT`. It sends `CHECKPOINTED` to the replay sender after the receiver confirms the commit. On restart the worker and receiver resolve the previous decision before the worker accepts input. A failed run can leave committed output.
+For each interval the receiver saves the proposed output. The worker saves the corresponding input position, state and commit decision before it sends `COMMIT`. For an input interval, it sends `CHECKPOINTED` to the replay sender after the receiver confirms the commit. On restart the worker and receiver resolve the previous decision before the worker accepts input. A failed run can leave committed output.
+
+For [windowed jobs](examples/alerts_windowed/#commit-window-results), use one worker. Upgrade the receiver and snapshot reader before you start the worker. A committed window job accepts at most 2^64 − 2 input frames. This leaves room for the final checkpoint even when the worker saves every frame. When the sender sends `END`, the worker first commits and acknowledges any unsaved input. For a nonempty stream it then closes the windows and commits one final interval. This interval advances the checkpoint number and keeps the input position. Frame zero identifies its records. A window that produces no result adds no record. The interval can be empty. All final records must fit in the receiver quota together.
+
+The last input acknowledgment can arrive before the final interval commits. The worker sends no second acknowledgment for that position. Repeat `END` on restart. After the final commit the worker rejects further input and the receiver prints snapshot version 2. An empty stream has no final interval. Snapshots without a final interval keep version 1.
 
 The worker allows 30 seconds to connect to the receiver and 300 seconds for each receiver reply. After the receiver votes YES it allows 300 seconds for COMMIT. The worker must serialize all keyed state and publish the checkpoint during that wait. Increasing `every_frames` reduces checkpoint frequency. Each checkpoint still saves the full state. After reconciliation the worker starts a separate 30-second source setup timer before it prints `listening`.
 

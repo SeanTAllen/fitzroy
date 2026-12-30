@@ -256,7 +256,10 @@ actor \nodoc\ Main is pt.TestList
         elseif program == "alerts_windowed" then
           "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|" +
-            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]\n"
+            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]\n" +
+            "       alerts_windowed init DIR STREAM_ID MODE RECEIVER_ID\n" +
+            "       alerts_windowed run DIR STREAM_ID MODE RECEIVER_ID " +
+            "LINEAGE RECEIVER_PORT\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [all] " +
             "[listen|connect PORT]\n"
@@ -269,6 +272,30 @@ actor \nodoc\ Main is pt.TestList
         test(
           _TestStartup.with_args(
             program, "long", ["9001"; "fire"; "extra"], usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "committed-mode",
+            ["init"; "."; "demo"; "fire"; "id"],
+            usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "committed-path",
+            ["init"; "tmp/../dir"; "demo"; "count"; "id"],
+            usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "committed-port",
+            ["run"; "."; "demo"; "count"; "id"; "lineage"; "080"],
+            usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "checkpoint-explicit-sliding",
+            ["9001"; "checkpoint"; "."; "demo"; "sliding"],
+            usage))
         test(
           _TestStartup.with_args(
             program,

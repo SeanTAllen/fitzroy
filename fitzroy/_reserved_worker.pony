@@ -4,6 +4,7 @@ class _ReservedWorker
   let _dir: _OutputDirectory
   let _spec: _CommittedSpec
   let _driver: _Driver
+  var _flushing: Bool = false
   var _confirmed: _WorkerDecision
   var _phase: _WorkerPhase = _WorkerAwaitReady
 
@@ -30,12 +31,39 @@ class _ReservedWorker
   fun ref start(payload: _Bytes): _WorkerAdvance =>
     match _phase
     | let a: _WorkerAvailable if idle() =>
+      if _spec.replay.windowed then
+        if _driver.finalized() then
+          return _fail("input / stream already ended")
+        end
+        // Leave room for a separate END checkpoint even at interval one.
+        if _driver.records() >= (U64.max_value() - 1) then
+          return _fail("output / worker exhausted")
+        end
+      end
       if (not a.ready.can_advance()) or (_driver.records() == U64.max_value())
       then
         return _fail("output / worker exhausted")
       end
       _advance(a, _driver.start(payload))
     else _unexpected("start")
+    end
+
+  fun ref flush_windows(): (Bool | String) =>
+    if (not _spec.replay.windowed) or (completed() == 0) or
+      _driver.finalized()
+    then
+      return false
+    end
+    match _phase
+    | let a: _WorkerAvailable if idle() =>
+      // Commit and acknowledge all input before flushing the windows.
+      if completed() > a.ready.position() then return false end
+      if not a.ready.can_advance() then
+        return _fail("output / worker exhausted")
+      end
+      _flushing = _driver.flush_windows()
+      _flushing
+    else _unexpected("flush")
     end
 
   fun ref resume(): _WorkerAdvance =>
@@ -50,7 +78,8 @@ class _ReservedWorker
     | let _: _Batch => _fail("output / unexpected sink group")
     | let chunks: Array[ByteSeq] val =>
       _phase = _WorkerAwaitCredit(a)
-      _WorkerRecord(a.turn, _driver.output_frame(), chunks)
+      let frame = if _flushing then U64(0) else _driver.output_frame() end
+      _WorkerRecord(a.turn, frame, chunks)
     | let err: String => _fail(err)
     | None => _progress()
     end
@@ -60,8 +89,11 @@ class _ReservedWorker
 
   fun ref prepare(): (_WorkerPrepare | String) =>
     match _phase
-    | let a: _WorkerAvailable if idle() and (completed() > a.ready.position())
-    =>
+    | let a: _WorkerAvailable if idle() and
+      ((completed() > a.ready.position()) or
+        (_flushing and _driver.finalized() and
+          (completed() == a.ready.position()))) =>
+
       match (_LedgerSuccessor(_confirmed.receipt), _driver.pause())
       | (let cp: U64, let pause: _DriverPause) =>
         _phase = _WorkerAwaitVote(a.ready, pause)
@@ -74,6 +106,11 @@ class _ReservedWorker
     match _phase
     | let a: _WorkerAvailable if idle() and (completed() == a.ready.position())
     =>
+      if _spec.replay.windowed and (completed() > 0) and
+        (_flushing or not _driver.finalized())
+      then
+        return _unexpected("finish")
+      end
       _phase = _WorkerFinishing
       _WorkerFinish(a.turn, completed())
     else _unexpected("finish")
@@ -106,6 +143,7 @@ class _ReservedWorker
         _confirmed =
           _WorkerDecision.checkpoint(_confirmed.binding, _confirmed.session, r)
         _phase = _WorkerAvailable(ack.ready, turn)
+        _flushing = false
         _dir.io.after("worker-confirmed")
         return _WorkerConfirmed(r)
       end
@@ -124,7 +162,8 @@ class _ReservedWorker
       return _fail("checkpoint / write / invalid budget")
     end
     if (w.ready isnt vote.prior) or
-      (not _CommittedImage._agrees(_spec, _confirmed, vote, w.pause.position))
+      (not _CommittedImage._agrees(
+        _spec, _confirmed, vote, _driver, w.pause.position))
     then
       return _fail("checkpoint / write / inconsistent output decision")
     end

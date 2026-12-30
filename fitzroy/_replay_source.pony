@@ -266,9 +266,9 @@ actor _ReplaySource is
   fun has_unsaved_work(): Bool => _view().has_unsaved_work()
   fun driver_pending(): Bool => _view().driver_pending()
 
-  fun ref flush_windows(): Bool =>
+  fun ref flush_windows(): (Bool | String) =>
     match _session()
-    | let local: _ReplaySession => local.flush_windows()
+    | let local: (_ReplaySession | _CommittedReplay) => local.flush_windows()
     else false
     end
 

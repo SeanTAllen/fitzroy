@@ -91,6 +91,12 @@ class _CommittedReplay
     else false
     end
 
+  fun ref flush_windows(): (Bool | String) =>
+    match _state
+    | let a: _ActiveOutput if a.phase is _Running => a.worker.flush_windows()
+    else "output / inactive worker"
+    end
+
   fun ref driver_start(payload: _Bytes): _ReplayAction =>
     match _state
     | let a: _ActiveOutput if a.phase is _Running =>

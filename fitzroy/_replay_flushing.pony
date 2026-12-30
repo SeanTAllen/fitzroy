@@ -23,7 +23,8 @@ primitive _ReplayFlushing is _ReplayPhase
       if ctx.driver_pending() then ctx.schedule_resume()
       else _ReplayOps.start_checkpoint(ctx, true, ctx.has_unsaved_work())
       end
-    | let _: _Batch | let _: _WorkerRecord | _ReplayWaitRecord => _Unreachable()
+    | let r: _WorkerRecord => ctx.write_record(r)
+    | let _: _Batch | _ReplayWaitRecord => _Unreachable()
     end
 
   fun written(ctx: _ReplayContext) =>
