@@ -1,4 +1,15 @@
 use net = "net"
+use proc = "process"
+
+primitive \nodoc\ _StatusConflict
+  // Another process can take the port between release and child startup.
+  fun retry(status: _Status, out: String, err: String, retries: USize): Bool =>
+    match status
+    | let exit: proc.Exited =>
+      (retries < 2) and (exit.exit_code() == 1) and (out == "") and
+        (err == "Word Count / Input / status / listen failed\n")
+    else false
+    end
 
 primitive \nodoc\ _StatusAddress
   fun apply(prefix: String): (String, String) ? =>

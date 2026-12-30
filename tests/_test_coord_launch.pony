@@ -235,8 +235,6 @@ class \nodoc\ val _Round
       else lost
       end
     | "status-listen" | "status-connect" => "status / listen failed"
-    | "status-conflict-listen" | "status-conflict-connect" =>
-      "status / port conflict"
     | "bind" => "peer / listen failed"
     | "peer-refused" => "peer / connection failed"
     | "mismatch" => "peer / job mismatch"
@@ -296,6 +294,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
   var _index: USize = 0
   var _round: _Round
   var _receiver: _MultiReceiver
+  var _retries: USize = 0
   var _port: U16 = 0
   var _peer_port: U16 = 0
   var _input: U16 = 0
@@ -638,6 +637,14 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       _finish(false)
       return
     end
+    if (not overflow) and _round.fault.at("status-conflict-") and
+      _StatusConflict.retry(status, out, err, _retries)
+    then
+      _retries = _retries + 1
+      _sink_done = false
+      _receiver = _MultiReceiver(this, net.TCPListenAuth(_h.env.root))
+      return
+    end
     if overflow or (not _expected(id, status, out, err)) then
       _fail(
         "child " + id.string() + " " + status.string() + " stdout " + out +
@@ -669,6 +676,10 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     if id > 2 then
       return (code == 1) and (out == "") and
         err.contains("checkpoint / storage / store locked")
+    end
+    if _round.fault.at("status-conflict-") then
+      return (code == 1) and (out == "") and
+        (err == "Word Count / Input / status / port conflict\n")
     end
     if _round.clean() then
       let count = _round.base + _round.frames.size().u64()
@@ -736,6 +747,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
         return
       end
       _round = _rounds(_index)?
+      _retries = 0
       _peer_port = 0
       _input = 0
       _listener_status = ""
