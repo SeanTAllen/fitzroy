@@ -17,8 +17,13 @@ class \nodoc\ iso _TestTopologies is pt.UnitTest
       return
     end
     let sample = _TopologyModel("dlg")
+    h.assert_array_eq[USize]([2; 3], sample.keyed)
+    h.assert_array_eq[USize]([1], sample.plain)
+    h.assert_array_eq[USize]([0; 0], sample.keys()?)
     h.assert_eq[String]("a0xl1g1;a0yl1g2;", sample.frame("a0")?)
+    h.assert_array_eq[USize]([2; 1], sample.keys()?)
     h.assert_eq[String]("b0xl2g1;b0yl2g2;", sample.frame("b0")?)
+    h.assert_array_eq[USize]([2; 2], sample.keys()?)
     let shapes = c.Set[String]
     _visit(h, "", shapes)?
     h.assert_eq[USize](399, shapes.size())
@@ -70,7 +75,12 @@ class \nodoc\ iso _TestTopologies is pt.UnitTest
       ["a0"; "a1"; "-0"; "b0"; "a0"; "a0"; "c2"; "a3"; "z9"]
     let model = _TopologyModel(shape)
     let expected = Array[String]
-    for input in inputs.values() do expected.push(model.frame(input)?) end
+    let snapshots = Array[Array[USize] val]
+    snapshots.push(model.keys()?)
+    for input in inputs.values() do
+      expected.push(model.frame(input)?)
+      snapshots.push(model.keys()?)
+    end
 
     let pipe = _pipeline(shape)?
     let out = TCPSinkConfig[String](_TopologyText, "::1", 1)
@@ -78,13 +88,29 @@ class \nodoc\ iso _TestTopologies is pt.UnitTest
     h.assert_eq[USize](model.counts.size(), plan.edges.size(), shape)
     h.assert_eq[USize](model.preferred, plan.preferred(), shape)
     let direct = _Driver(pipe._bind(_Write[String](_TopologyText), []))
-    _run(h, shape + " direct", inputs, expected, direct)?
+    let local = _Partitions.local(pipe.collect()._prefix())
+    h.assert_false(local.connector, shape)
+    h.assert_array_eq[USize](model.keyed, local.state, shape)
+    h.assert_array_eq[USize](model.plain, local.stateless, shape)
+    _run(h, shape + " direct", inputs, expected, snapshots, direct)?
     for i in plan.edges.keys() do
       let context: String val = shape + " edge " + i.string()
       try
         let before = plan.sender(i)?
         let after = _Driver(plan.receiver(i)?)
-        _run(h, context, inputs, expected, before, after)?
+        (let keyed, let plain) = model.stages(i)?
+        let source = _Partitions.pair(plan.edges, true, i)
+        let sink = _Partitions.pair(plan.edges, false, i)
+        h.assert_true(source.connector, context)
+        h.assert_false(sink.connector, context)
+        h.assert_array_eq[USize](
+          model.keyed.slice(0, keyed), source.state, context)
+        h.assert_array_eq[USize](
+          model.plain.slice(0, plain), source.stateless, context)
+        h.assert_array_eq[USize](model.keyed.slice(keyed), sink.state, context)
+        h.assert_array_eq[USize](
+          model.plain.slice(plain), sink.stateless, context)
+        _run(h, context, inputs, expected, snapshots, before, after, keyed)?
         h.assert_eq[U64](model.counts(i)?, after.records(), context)
         h.assert_eq[U64](model.counts(i)?, after.completed(), context)
         h.assert_true(after.idle(), context)
@@ -99,24 +125,46 @@ class \nodoc\ iso _TestTopologies is pt.UnitTest
     context: String,
     inputs: Array[String] val,
     expected: Array[String] box,
+    snapshots: Array[Array[USize] val] box,
     before: _Driver,
-    after: (_Driver | None) = None)
+    after: (_Driver | None) = None,
+    keyed: USize = 0)
     ?
   =>
     // One start plus up to eight values and eight exhausted iterators
     // per stage. Three doubles followed by five maps take 102 turns.
     let limit: USize = if _seeded then 129 else 100 end
+    _keys(h, context, snapshots(0)?, before, after, keyed)
     for (i, input) in inputs.pairs() do
       let at: String val = context + " input " + i.string()
       try
         let result = _RunFrame(before, input.array(), after, limit)?
         h.assert_eq[String](expected(i)?, result, at)
+        _keys(h, at, snapshots(i + 1)?, before, after, keyed)
         h.assert_true(before.idle(), at)
         h.assert_eq[U64](i.u64() + 1, before.completed(), at)
       else
         h.fail("cannot process " + at)
         error
       end
+    end
+
+  fun _keys(
+    h: pt.TestHelper,
+    context: String,
+    expected: Array[USize] val,
+    before: _Driver,
+    after: (_Driver | None),
+    keyed: USize)
+  =>
+    match after
+    | let sink: _Driver =>
+      h.assert_array_eq[USize](
+        expected.slice(0, keyed), before.key_counts(), context)
+      h.assert_array_eq[USize](
+        expected.slice(keyed), sink.key_counts(), context)
+    else
+      h.assert_array_eq[USize](expected, before.key_counts(), context)
     end
 
   fun _pipeline(shape: String): Pipeline[String] ? =>
@@ -218,6 +266,11 @@ class \nodoc\ _TopologyModel
   let _shape: String
   embed _tables: Array[Array[USize]] = Array[Array[USize]]
   let counts: Array[U64] = [0; 0]
+  let keyed: Array[USize] = Array[USize]
+  let plain: Array[USize] = Array[USize]
+  // Source and decode precede the first computation. A cut on a key
+  // selection leaves its computation on the receiving worker.
+  let stages: Array[(USize, USize)] = [(0, 0); (0, 0)]
   var preferred: USize = 1
 
   new create(shape: String) =>
@@ -229,18 +282,37 @@ class \nodoc\ _TopologyModel
       match op
       | 'l' | 'L' =>
         local = true
-        counts.push(0)
+        _edge()
+        keyed.push(i + 1)
       | 'g' | 'C' =>
         if not global then
           if local or (i == 0) then preferred = counts.size() end
           global = true
         end
-        counts.push(0)
+        _edge()
+        keyed.push(i + 1)
+      else
+        plain.push(i + 1)
       end
-      counts.push(0)
+      _edge()
     end
     if local and (not global) then preferred = counts.size() end
+    _edge()
+
+  fun ref _edge() =>
     counts.push(0)
+    stages.push((keyed.size(), plain.size()))
+
+  fun keys(): Array[USize] val ? =>
+    let snapshot = recover trn Array[USize] end
+    for position in keyed.values() do
+      var n: USize = 0
+      for count in _tables(position - 1)?.values() do
+        if count != 0 then n = n + 1 end
+      end
+      snapshot.push(n)
+    end
+    consume snapshot
 
   fun ref frame(input: String): String ? =>
     var values: Array[String] = [input]
