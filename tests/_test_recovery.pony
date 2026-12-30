@@ -93,6 +93,8 @@ actor \nodoc\ _MultiReceiver is net.TCPListenerActor
   let _auth: net.TCPListenAuth
   var _socket: net.TCPListener = net.TCPListener.none()
   embed _collectors: Array[_MultiCollector] = Array[_MultiCollector]
+  var _check: (_UnusedProbe | None) = None
+  var _marker: (_Collector | None) = None
   var _next_id: USize = 0
   var _stopped: Bool = false
 
@@ -111,14 +113,36 @@ actor \nodoc\ _MultiReceiver is net.TCPListenerActor
   fun ref _on_listen_failure() =>
     _owner.sink_failed("multi-receiver listen failed")
 
-  fun ref _on_accept(fd: U32): _MultiCollector ? =>
+  fun ref _on_accept(fd: U32): (_MultiCollector | _Collector) ? =>
     if _stopped then error end
+    match _check
+    | let probe: _UnusedProbe =>
+      _stopped = true
+      let marker = _Collector(probe, net.TCPServerAuth(_auth), fd, false)
+      _marker = marker
+      dispose()
+      return marker
+    end
     _next_id = _next_id + 1
     let c = _MultiCollector(_owner, net.TCPServerAuth(_auth), fd, _next_id)
     _collectors.push(c)
     c
 
-  be verify_unused() =>
+  be verify_unused(root: AmbientAuth) =>
+    if _stopped or (_check isnt None) then return end
+    let owner = _owner
+    if _collectors.size() > 0 then
+      owner.sink_failed("unexpected sink connection")
+    else
+      _check =
+        _UnusedProbe(
+          root,
+          _socket.local_address().port(),
+          {() => owner.sink_unused_ok() },
+          {(reason: String) => owner.sink_failed(reason) })
+    end
+
+  be close_unused() =>
     if _collectors.size() > 0 then
       _owner.sink_failed("unexpected sink connection")
     else
@@ -130,6 +154,9 @@ actor \nodoc\ _MultiReceiver is net.TCPListenerActor
   be shutdown() =>
     _stopped = true
     _socket.close()
+    match _marker
+    | let marker: _Collector => marker.dispose()
+    end
     for c in _collectors.values() do c.dispose() end
     _collectors.clear()
 
@@ -1233,8 +1260,6 @@ actor \nodoc\ _RecoveryStartupRunner is
   var _proc: (proc.ProcessMonitor | None) = None
   var _client: (_TestReplayClient | None) = None
   var _stage: USize = 0
-  var _marker_seen: Bool = false
-  var _probe_done: Bool = false
   var _stopping: Bool = false
   var _completed: Bool = false
   var _cleaned: Bool = false
@@ -1293,25 +1318,12 @@ actor \nodoc\ _RecoveryStartupRunner is
   be client_failed(run_id: USize, reason: String) =>
     _fail("client " + run_id.string() + ": " + reason)
 
-  be sink_received(conn_id: USize, text: String) =>
-    // Only the probe sends a zero byte. Output from run 1 can arrive late.
-    if _stopping or _completed or (text != "\x00") then return end
-    if conn_id != 1 then
-      _fail("worker connected to the sink before the probe")
-      return
-    end
-    _marker_seen = true
-    if _probe_done then _succeed() end
-
-  be status_received() =>
-    if _stopping or _completed then return end
-    _probe_done = true
-    if _marker_seen then _succeed() end
-
-  be failed(reason: String) => _fail(reason)
+  be sink_received(conn_id: USize, text: String) => None
   be sink_closed(conn_id: USize) => None
   be sink_failed(reason: String) => _fail(reason)
-  be sink_unused_ok() => None
+
+  be sink_unused_ok() =>
+    if not (_stopping or _completed) then _succeed() end
 
   be proc_done(
     run_id: USize,
@@ -1350,10 +1362,7 @@ actor \nodoc\ _RecoveryStartupRunner is
       | let ex: proc.Exited if (ex.exit_code() == 1) and
           err.contains(want) and (out.size() == 0)
       =>
-        // A worker connection can still await acceptance after process exit.
-        // The new listener must accept the probe as its first connection.
-        _StatusQuery(
-          this, _h.env.root, _sink_port.string(), "" where request = "\x00")
+        _receiver.verify_unused(_h.env.root)
       else _fail("run 2 expected " + want + ", got " + status.string() +
         " out=" + out + " err=" + err)
       end
@@ -2014,7 +2023,7 @@ actor \nodoc\ _NoCodecRunner is (_RecSinkOwner & _RecProcOwner)
         return
       end
       if run_id == 1 then _run(2, "verify-no-codec")
-      else _receiver.verify_unused()
+      else _receiver.verify_unused(_h.env.root)
       end
     else
       _fail("expected missing state codec failure, got " + status.string() +
@@ -2096,7 +2105,7 @@ actor \nodoc\ _SinkRefusedRunner is
     if _stage == 0 then
       _closed_port = port
       _stage = 1
-      _receiver.verify_unused()
+      _receiver.close_unused()
     elseif _stage == 2 then
       _live_port = port
       let args: Array[String] val =
