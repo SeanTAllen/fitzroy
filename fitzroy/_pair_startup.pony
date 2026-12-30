@@ -117,6 +117,14 @@ class _PairStartup
   fun live(child: net.TCPConnectionActor): Bool =>
     (_child is child) and _started and (_failure is None)
 
+  fun worker(): (_PairDial | _PairAccepted | _Finished | None) =>
+    if _done or (_failure isnt None) then return _Finished end
+    if _started then
+      match _child
+      | let child: (_PairDial | _PairAccepted) => child
+      end
+    end
+
   fun ref settled(
     h: _PairLaunchHost,
     child: net.TCPConnectionActor,

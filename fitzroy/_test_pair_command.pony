@@ -68,6 +68,17 @@ class \nodoc\ iso _TestPairStatus is pt.UnitTest
       then cap.dispose()
       end
     end
+    let start = _CommandCapture(root, [4; -1] where role = "worker")?
+    try
+      let status = _PairStatus(start.out)
+      let err = status.announce(1234) as String
+      h.assert_eq[String](failed, err)
+      h.assert_eq[String](failed, status.finish(err) as String)
+      h.assert_eq[String]("stat", start.text()?)
+      h.assert_eq[I32](-1, start.fd.fd())
+    else error
+    then start.dispose()
+    end
     let success = _CommandCapture(root, [1; 2] where role = "worker")?
     try
       let status = _PairStatus(success.out)

@@ -17,7 +17,7 @@ actor Main
           "       committed_word_count init-listener DIR RECEIVER_ID " +
           "CLUSTER\n" +
           "       committed_word_count (listen|connect) DIR RECEIVER_ID " +
-          "CLUSTER RECEIVER_PORT EVERY_FRAMES PEER_PORT")
+          "CLUSTER RECEIVER_PORT EVERY_FRAMES PEER_PORT [status PORT]")
       env.exitcode(1)
     end
 
@@ -26,7 +26,8 @@ actor Main
     let verb = args(1)?
     match (verb, args.size())
     | ("init", 4) | ("run", 7) | ("run", 9) | ("init-connector", 4)
-    | ("init-listener", 5) | ("listen", 8) | ("connect", 8) => None
+    | ("init-listener", 5) | ("listen", 8) | ("connect", 8)
+    | ("listen", 10) | ("connect", 10) => None
     else error
     end
     let path = args(2)?
@@ -58,15 +59,23 @@ actor Main
         | let config: f.CheckpointConfig => config
         | let _: f.CheckpointConfigError => error
         end
-      if (verb == "run") and (args.size() == 9) then
-        if args(7)? != "status" then error end
-        let status = args(8)?.u16(10)?
-        if status.string() != args(8)? then error end
-        f.Fitzroy.build_committed_application_with_status(
-          env, name, app, checkpoint, args(4)?, port, status)
-      elseif verb == "run" then
-        f.Fitzroy.build_committed_application(
-          env, name, app, checkpoint, args(4)?, port)
+      let status =
+        if args.size() >= 9 then
+          let i = args.size() - 1
+          if args(i - 1)? != "status" then error end
+          let n = args(i)?.u16(10)?
+          if n.string() != args(i)? then error end
+          n
+        end
+      if verb == "run" then
+        match \exhaustive\ status
+        | let n: U16 =>
+          f.Fitzroy.build_committed_application_with_status(
+            env, name, app, checkpoint, args(4)?, port, n)
+        | None =>
+          f.Fitzroy.build_committed_application(
+            env, name, app, checkpoint, args(4)?, port)
+        end
       else
         let service = args(7)?.u16(10)?
         if service.string() != args(7)? then error end
@@ -74,8 +83,14 @@ actor Main
           if verb == "listen" then f.MakePeerConfig.listen(service)
           else f.MakePeerConfig.connect(service) as f.PeerConfig
           end
-        f.Fitzroy.build_committed_pair(
-          env, name, app, checkpoint, args(4)?, port, peer)
+        match \exhaustive\ status
+        | let n: U16 =>
+          f.Fitzroy.build_committed_pair_with_status(
+            env, name, app, checkpoint, args(4)?, port, peer, n)
+        | None =>
+          f.Fitzroy.build_committed_pair(
+            env, name, app, checkpoint, args(4)?, port, peer)
+        end
       end
     end
 

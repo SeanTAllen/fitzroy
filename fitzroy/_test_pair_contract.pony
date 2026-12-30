@@ -13,8 +13,20 @@ primitive \nodoc\ _PairContract
     codecs: _Registrations = _Registrations)
     : _CommittedCoordSpec ?
   =>
-    app._coordinated(name, revision, role, every, port, codecs, cut)
-      as _CommittedCoordSpec
+    let pair =
+      app._coordinated(name, revision, role, every, port, codecs, cut)
+        as _PairSetup
+    pair._1
+
+  fun setup(
+    app: CommittedApplication,
+    role: _CoordRole,
+    cut: (USize | None),
+    status: (U16 | None))
+    : _PairSetup ?
+  =>
+    app._coordinated("Job", "1", role, 4, 999, _Registrations, cut, status)
+      as _PairSetup
 
   fun identity(
     app: CommittedApplication,

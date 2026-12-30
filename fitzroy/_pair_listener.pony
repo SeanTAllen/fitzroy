@@ -17,6 +17,15 @@ class _PairListener
     _dir = d
     _driver = consume driver
 
+  fun status(): _StatusPhase =>
+    match _phase
+    | let _: String | _LedgerClosed => _Finished
+    | _WorkerFinishing | let _: _CoordDrained | _StepDone => _Draining
+    else _Running
+    end
+
+  fun key_counts(): Array[USize] val => _driver.key_counts()
+
   fun ref transfer(body: _Bytes): _ListenerAdvance =>
     match _phase
     | let a: _WorkerAvailable if _driver.idle() =>

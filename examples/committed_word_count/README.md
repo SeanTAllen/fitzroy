@@ -149,15 +149,15 @@ id=$(cat paired/receiver.id) || exit 1
 build/release/receiver serve paired/output "$id" --port 0 --quota 4096
 ```
 
-In terminal two, replace `RECEIVER_PORT` with the port the receiver prints. The listener requests an available peer port with the last argument.
+In terminal two, replace `RECEIVER_PORT` with the port the receiver prints. Use zero for an available peer port. Add `status 0` to open a separate port for queries. You can enable queries on either worker or both.
 
 ```sh
 id=$(cat paired/receiver.id) || exit 1
 cluster=$(cat paired/cluster.id) || exit 1
-build/release/committed_word_count listen paired/right "$id" "$cluster" RECEIVER_PORT 2 0
+build/release/committed_word_count listen paired/right "$id" "$cluster" RECEIVER_PORT 2 0 status 0
 ```
 
-Prepare the sender command in terminal four before you start the connector. The connector starts a 30-second input setup timer before it prints `listening`. Start the sender promptly when you see that line.
+Prepare the query and sender commands in terminal four before you start the connector. The connector starts a 30-second input setup timer before it prints `listening`. When you see that line, run the query first. Then start the sender before the timer expires.
 
 In terminal three, use the same receiver port. Replace `PEER_PORT` with the port from the listener's `peer` line.
 
@@ -167,7 +167,15 @@ cluster=$(cat paired/cluster.id) || exit 1
 build/release/committed_word_count connect paired/left "$id" "$cluster" RECEIVER_PORT 2 PEER_PORT
 ```
 
-In terminal four, replace `INPUT_PORT` with the port from the connector's `listening` line.
+In terminal four, wait for the connector to print `listening`. Replace `STATUS_PORT` with the port from the listener's `status` line. Check the number of distinct words on the listener.
+
+```sh
+build/release/external_sender --json --external 127.0.0.1:STATUS_PORT --type state-entity-count-query
+```
+
+Expect `{"2":0}` on the first run. The listener owns the word counts at stage 2. If you add `status 0` after `PEER_PORT` on the connector, the same query there returns `{}`.
+
+Replace `INPUT_PORT` with the port from the connector's `listening` line.
 
 ```sh
 build/release/replay_sender 127.0.0.1 INPUT_PORT paired/input lines
@@ -180,7 +188,7 @@ build/release/receiver read paired/output "$id" || exit 1
 printf 'a b\n!\n' >>paired/input || exit 1
 ```
 
-Repeat the four launch commands with the new ports. Change the interval from 2 to 1 on both workers. Both print `records 4`. Read the snapshot again. Its binding contains the cluster ID. Check the four results against the single-worker example. Frame 3 adds `a` with count 3 and `b` with count 1. Frame 4 produces no rows. Repeat without appending any input. Both workers still report 4 and the snapshot stays the same.
+Repeat the four launch commands with the new ports. Change the interval from 2 to 1 on both workers. Before you start the sender, check that the listener reports `{"2":1}` for the restored word `a`. Both workers print `records 4`. Read the snapshot again. Its binding contains the cluster ID. Check the four results against the single-worker example. Frame 3 adds `a` with count 3 and `b` with count 1. Frame 4 produces no rows. Repeat without appending any input. Both workers still report 4 and the snapshot stays the same.
 
 If launch fails before the connector dials, the listener can wait indefinitely. Stop and reap all remaining processes. Keep the receiver ID, cluster ID, original input and all three directories. Retry initialization only before the first launch attempt. After that, restart with `serve`, `listen`, `connect` and the sender.
 

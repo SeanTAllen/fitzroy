@@ -57,7 +57,8 @@ primitive _PairCommand
     checkpoint: CheckpointConfig,
     cluster_id: String,
     receiver_port: U16,
-    peer: PeerConfig)
+    peer: PeerConfig,
+    status: (U16 | None) = None)
   =>
     let label = app._label(name)
     let cluster =
@@ -70,7 +71,7 @@ primitive _PairCommand
       if peer._is_listener() then _CoordListenerRole
       else _CoordConnectorRole
       end
-    let spec =
+    (let spec, let queries) =
       match \exhaustive\
         app._coordinated(
           name,
@@ -78,8 +79,9 @@ primitive _PairCommand
           role,
           checkpoint._every_frames(),
           receiver_port,
-          app._registrations())
-      | let job: _CommittedCoordSpec => job
+          app._registrations()
+          where status = status)
+      | let setup: _PairSetup => setup
       | let problem: String =>
         report(env, label, "config / " + problem)
         return
@@ -97,7 +99,8 @@ primitive _PairCommand
       spec,
       cluster,
       peer._peer_port(),
-      consume out)
+      consume out,
+      queries)
 
   fun report(env: Env, label: String, failure: (String | None)) =>
     match failure

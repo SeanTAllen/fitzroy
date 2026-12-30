@@ -90,7 +90,8 @@ actor \nodoc\ _LaunchExample is
       "mismatch"; "unbound"; "used"; "first"; "snapshot"; "restart"; "final" ]
   let _pair: Array[String] val =
     [ "receiver"; "verify"; "cancel"; "closed"; "no-codec"; "no-stdout"
-      "locked"; "connect-init"; "connect-again"
+      "announce"; "status-occupied"; "status-conflict"; "peer-conflict"
+      "status-store"; "locked"; "connect-init"; "connect-again"
       "invalid-cluster"
       "listen-init"; "listen-again"; "zero-peer"; "preflight"
       "first"; "snapshot"
@@ -100,6 +101,7 @@ actor \nodoc\ _LaunchExample is
   var _retries: USize = 0
   var _held: String = ""
   var _status: String = ""
+  var _peer_status: String = ""
   var _checks: (_StatusChecks | None) = None
   var _peer: U16 = 0
   var _index: USize = 0
@@ -231,20 +233,35 @@ actor \nodoc\ _LaunchExample is
       return
     end
     _held = _occupied.local_address().port().string()
-    if _retries > 0 then
+    if _step != "status-occupied" then
       _occupied.close()
       return
     end
-    _example(["run"; _path("worker"); _id; _other; "1"; "1"; "status"; _held])
+    if _paired then
+      _example(
+        ["listen"; _path("worker"); _id; _id; "1"; "1"; "0"; "status"; _held])
+    else
+      _example(["run"; _path("worker"); _id; _other; "1"; "1"; "status"; _held])
+    end
 
   fun ref _on_listen_failure() => _fail("cannot reserve status port")
 
   fun ref _on_accept(fd: U32): net.TCPConnectionActor ? => error
 
   fun ref _on_closed() =>
-    if (_step == "status-conflict") and (not _done) and (_problem is None) then
+    if _done or (_problem isnt None) then return end
+    if _step == "peer-conflict" then
       _example(
-        ["run"; _path("worker"); _id; _lineage; _held; "1"; "status"; _held])
+        ["listen"; _path("worker"); _id; _id; "1"; "1"; _held; "status"; _held])
+    elseif _step == "status-conflict" then
+      if _paired then
+        _example(
+          [ "connect"; _path("worker"); _id; _id; _held; "1"; "1"; "status"
+            _held ])
+      else
+        _example(
+          ["run"; _path("worker"); _id; _lineage; _held; "1"; "status"; _held])
+      end
     end
 
   fun ref _start() ? =>
@@ -281,6 +298,8 @@ actor \nodoc\ _LaunchExample is
       _peer = 0
       _receiver_port = 0
       _input_port = 0
+      _status = ""
+      _peer_status = ""
       let wrong = _step == "mismatch"
       match (_load, _step)
       | (let batch: _CommittedLoad, "first") => _append(batch.input)?
@@ -302,7 +321,7 @@ actor \nodoc\ _LaunchExample is
         true)
     | "parent" => _example(["init"; d + "/../worker"; _id])
     | "bad-id" => _example(["init"; d; "invalid"])
-    | "locked" | "cancel" | "closed" | "no-codec" | "no-stdout" =>
+    | "locked" | "cancel" | "announce" | "closed" | "no-codec" | "no-stdout" =>
       let mode =
         if _paired then "committed-pair:" + _step
         else "committed-init:closed"
@@ -316,6 +335,9 @@ actor \nodoc\ _LaunchExample is
     | "init" | "repeat" | "used" => _example(["init"; d; _id])
     | "status-occupied" => _reserve_port()
     | "status-conflict" => _occupied.close()
+    | "peer-conflict" => _reserve_port()
+    | "status-store" =>
+      _example(["connect"; d; _id; _id; "1"; "1"; "1"; "status"; "0"])
     | "status-lineage" =>
       _example(["run"; d; _id; _other; "1"; "1"; "status"; "0"])
     | "port" => _example(["run"; d; _id; _lineage; "01"; "1"])
@@ -359,6 +381,9 @@ actor \nodoc\ _LaunchExample is
     | let _: proc.ProcessError => _fail("cannot spawn " + binary)
     end
 
+  fun _query_pair(): Bool =>
+    _paired and (_load is None) and ((_step == "restart") or (_step == "empty"))
+
   be proc_listening(run_id: USize, port: U16) =>
     if _done or (_problem isnt None) then return end
     let every = if _step == "restart" then "1" else "2" end
@@ -372,6 +397,13 @@ actor \nodoc\ _LaunchExample is
           2,
           "alerts_windowed",
           windows.run(_path("worker"), _id, _lineage, port.string()),
+          true)
+      | None if _query_pair() =>
+        _spawn(
+          4,
+          "committed_word_count",
+          [ "listen"; _path("listener"); _id; _lineage; port.string(); every
+            "0"; "status"; "0" ],
           true)
       | None if _paired =>
         _spawn(
@@ -390,6 +422,10 @@ actor \nodoc\ _LaunchExample is
           ["run"; _path("worker"); _id; _lineage; port.string(); every], true)
       end
     elseif (run_id == 4) and (_peer == 0) and (_receiver_port != 0) then
+      if _query_pair() and (_peer_status == "") then
+        _fail("missing peer status address")
+        return
+      end
       _peer = port
       let id = if _step == "preflight" then "invalid" else _lineage end
       _example(
@@ -407,8 +443,10 @@ actor \nodoc\ _LaunchExample is
           3,
           "replay_sender",
           ["127.0.0.1"; port.string(); _path("input"); "demo"; "u32-be"])
-      elseif (_step == "empty") and (_load is None) then
-        _spawn(3, "tests", ["--fitzroy-end-sender"; port.string()])
+      elseif _query_pair() and (_step == "empty") then
+        _check(_StatusChecks.committed_pair("", _peer_status, 2))
+      elseif (_step == "restart") and (_load is None) then
+        _fail("missing worker status address")
       else _send_lines()
       end
     else _fail("unexpected listener")
@@ -416,15 +454,25 @@ actor \nodoc\ _LaunchExample is
 
   be proc_status(run_id: USize, status: String, port: U16) =>
     if _done or (_problem isnt None) then return end
-    if (run_id != 2) or (_step != "restart") or _paired or (_status != "") or
-      (port == 0)
+    if (port == 0) or (_checks isnt None) then
+      _fail("invalid status announcement")
+    elseif (run_id == 4) and _query_pair() and (_peer_status == "") then
+      _peer_status = status
+      _peer = port
+      _check(_StatusChecks.peer_waiting(status, false))
+    elseif (run_id == 2) and (_step == "restart") and (_status == "") and
+      (_load is None)
     then
-      _fail("unexpected status address")
-      return
+      _status = status
+      _input_port = port
+      if _paired then
+        _check(_StatusChecks.committed_pair(status, _peer_status, 1))
+      else _check(_StatusChecks.replay(status, 1))
+      end
+    else _fail("unexpected status address")
     end
-    _status = status
-    _input_port = port
-    let checks = _StatusChecks.replay(status, 1)
+
+  fun ref _check(checks: _StatusChecks) =>
     _checks = checks
     if not checks.start_next(this, _h.env.root) then _fail("no queries") end
 
@@ -440,7 +488,22 @@ actor \nodoc\ _LaunchExample is
       return
     end
     _checks = None
-    _send_lines()
+    if _input_port == 0 then
+      if _step == "restart" then
+        _example(
+          [ "connect"; _path("worker"); _id; _lineage; _receiver_port.string()
+            "1"; _peer.string(); "status"; "0" ],
+          true)
+      else
+        _example(
+          [ "connect"; _path("worker"); _id; _lineage; _receiver_port.string()
+            "2"; _peer.string() ],
+          true)
+      end
+    elseif _step == "empty" then
+      _spawn(3, "tests", ["--fitzroy-end-sender"; _input_port.string()])
+    else _send_lines()
+    end
 
   fun ref _send_lines() =>
     _spawn(
@@ -476,7 +539,7 @@ actor \nodoc\ _LaunchExample is
           _next()
           return
         end
-        if (_step == "status-conflict") and
+        if ((_step == "status-conflict") or (_step == "peer-conflict")) and
           _StatusConflict.retry(status, out, err, _retries)
         then
           _retries = _retries + 1
@@ -553,7 +616,8 @@ actor \nodoc\ _LaunchExample is
       return ("", _LaunchUsage())
     | "locked" =>
       return ("", "Job / Input / checkpoint / storage / store locked\n")
-    | "cancel" => return ("", "Job / worker / stdout / write failed\n")
+    | "cancel" | "announce" =>
+      return ("", "Job / worker / stdout / write failed\n")
     | "closed" | "no-codec" | "no-stdout" =>
       let path = files.FilePath.from(_root, "worker", _root.caps)?
       let d = files.Directory(path)?
@@ -571,7 +635,13 @@ actor \nodoc\ _LaunchExample is
     | "wrong-id" =>
       return ("", storage + "incompatible output description\n")
     | "status-occupied" => return ("", prefix + "status / listen failed\n")
-    | "status-conflict" => return ("", prefix + "status / port conflict\n")
+    | "status-conflict" | "peer-conflict" =>
+      return ("", prefix + "status / port conflict\n")
+    | "status-store" =>
+      (let number, _) = _StatusAddress(out)?
+      return
+        ( "status 127.0.0.1 " + number + "\n"
+        , storage + "missing lock\n" )
     | "status-lineage" =>
       (let number, _) = _StatusAddress(out)?
       return
@@ -599,7 +669,7 @@ actor \nodoc\ _LaunchExample is
       | 1 => return (_listening(_receiver_port) + "confirmed\n", "")
       | 2 =>
         let line =
-          if (_step == "restart") and (not _paired) then
+          if (_step == "restart") and (_load is None) then
             if (_status == "") or (_checks isnt None) then error end
             "status 127.0.0.1 " + _status + "\n"
           else ""
@@ -610,8 +680,14 @@ actor \nodoc\ _LaunchExample is
         return ("resume 4 lines\nend 4\nclosed\n", "")
       | 3 => return ("", "")
       | 4 =>
-        let line = "peer 127.0.0.1 " + _peer.string() + "\n"
-        return (line + "records " + n + "\n", "")
+        let line: String = "peer 127.0.0.1 " + _peer.string() + "\n"
+        let address =
+          if _query_pair() then
+            if _peer_status == "" then error end
+            "status 127.0.0.1 " + _peer_status + "\n" + line
+          else line
+          end
+        return (address + "records " + n + "\n", "")
       else error
       end
     else error
@@ -689,7 +765,7 @@ primitive \nodoc\ _LaunchUsage
       "       committed_word_count init-connector DIR RECEIVER_ID\n" +
       "       committed_word_count init-listener DIR RECEIVER_ID CLUSTER\n" +
       "       committed_word_count (listen|connect) DIR RECEIVER_ID " +
-      "CLUSTER RECEIVER_PORT EVERY_FRAMES PEER_PORT\n"
+      "CLUSTER RECEIVER_PORT EVERY_FRAMES PEER_PORT [status PORT]\n"
 
   fun tests(test: pt.PonyTest) =>
     let program = "committed_word_count"
@@ -714,7 +790,14 @@ primitive \nodoc\ _LaunchUsage
         ("status-leading-zero", ["run"; "."; id; id; "1"; "1"; "status"; "01"])
         ("status-large", ["run"; "."; id; id; "1"; "1"; "status"; "65536"])
         ("status-extra", ["run"; "."; id; id; "1"; "1"; "status"; "0"; "x"])
-        ("status-pair", ["listen"; "."; id; id; "1"; "1"; "0"; "status"; "0"])
+        ("listen-short", ["listen"; "."; id; id; "1"; "1"; "0"; "status"])
+        ("connect-label", ["connect"; "."; id; id; "1"; "1"; "1"; "s"; "0"])
+        ( "listen-leading-zero"
+        , ["listen"; "."; id; id; "1"; "1"; "0"; "status"; "01"] )
+        ( "connect-overflow"
+        , ["connect"; "."; id; id; "1"; "1"; "1"; "status"; "65536"] )
+        ( "listen-extra"
+        , ["listen"; "."; id; id; "1"; "1"; "0"; "status"; "0"; "x"] )
       ].values()
     do
       test(_TestStartup.with_args(program, label, args, apply()))

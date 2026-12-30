@@ -154,6 +154,16 @@ class \nodoc\ _StatusChecks
     else _partitions(port, true, true, None)
     end
 
+  new committed_pair(source: String, listener: String, count: USize) =>
+    if source != "" then
+      _cases.push((source, 9, "\x00\x00\x00\x02\x00\x0b", 0))
+      _cases.push((source, 14, _StatusExpected.sources(true, false), 0))
+      _partitions(source, false, true)
+    end
+    _cases.push((listener, 9, _StatusExpected.running(true), 0))
+    _cases.push((listener, 14, _StatusExpected.sources(true, true), 0))
+    _partitions(listener, true, true, count)
+
   new coordinated(
     source: String,
     listener: String,

@@ -395,6 +395,15 @@ f.Fitzroy.build_committed_application_with_status(
 
 The worker binds status before it opens the store or contacts the receiver. It closes key count queries without a reply until it resolves recovery with the receiver. Counts include changes since the last commit. Use `receiver read` to check committed output.
 
+For two workers with a Fitzroy receiver, pass the status port after the peer configuration. Either worker can enable status.
+
+```pony
+f.Fitzroy.build_committed_pair_with_status(
+  env, "Word Count", app, checkpoint, cluster_id, receiver_port, peer, 0)
+```
+
+Each worker opens its status listener before it opens its store. Wait for the connector to print its input address before you query the restored counts on both workers. The listener reports `processing_messages` as true once it can accept transfers after recovery. The connector reports startup until the sender connects. Use the receiver ledger to check which results have committed.
+
 The worker prints `status 127.0.0.1 PORT` before its peer or source address. Keep track of which process printed each address. The status listener accepts up to eight simultaneous connections. Each connection has five seconds to complete one query. For cluster status, send the six bytes `00 00 00 02 00 09` in hexadecimal. The worker sends one reply and closes the connection. A malformed query stops only that connection.
 
 Each response starts with a four-byte big-endian length. It counts the two-byte big-endian message ID and the body. ID 11 has no body. It means that startup is incomplete. ID 10 carries a JSON object with these fields.

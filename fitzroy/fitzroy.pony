@@ -84,8 +84,8 @@ primitive Fitzroy
     diagnostics and in the saved checkpoint description. Changing name
     invalidates existing checkpoints. Launch the completed application with
     build_recoverable_application, build_recoverable_application_with_status,
-    build_committed_application, build_committed_application_with_status
-    or build_committed_pair.
+    build_committed_application, build_committed_application_with_status,
+    build_committed_pair or build_committed_pair_with_status.
     """
     Pipeline[A, Replayable]._create_replay(name, config)
 
@@ -481,6 +481,36 @@ primitive Fitzroy
     """
     _PairCommand.run(
       env, name, app, checkpoint, cluster_id, receiver_port, peer)
+
+  fun build_committed_pair_with_status(
+    env: Env,
+    name: String,
+    app: CommittedApplication,
+    checkpoint: CheckpointConfig,
+    cluster_id: String,
+    receiver_port: U16,
+    peer: PeerConfig,
+    status_port: U16)
+  =>
+    """
+    Run one side of a committed pair as in build_committed_pair. Either
+    worker can enable status. Use zero for an available loopback port or
+    choose a port distinct from the peer, receiver and source ports.
+    The worker binds status and prints its address before opening the
+    store. A port conflict stops startup.
+
+    Use the queries from build_application_with_status. Each worker
+    closes key count queries without a reply until it resolves recovery.
+    Wait for the connector to print its input address before you query
+    restored counts on both workers. Counts include changes since the
+    last commit.
+
+    The listener reports processing once it can accept transfers after
+    recovery. The connector reports processing when the sender is ready.
+    Each worker reports false when it starts to drain.
+    """
+    _PairCommand.run(
+      env, name, app, checkpoint, cluster_id, receiver_port, peer, status_port)
 
   fun run_receiver(env: Env) =>
     """

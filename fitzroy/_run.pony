@@ -106,7 +106,8 @@ actor _Run is net.TCPListenerActor
     match (status, job)
     | (let requested: U16, let plain: _Job) =>
       _pending = (plain, port)
-      let parts = _Partitions.pair(plain.routes, true, plain.routes.preferred())
+      let parts =
+        _Partitions.pair(plain.routes.edges, true, plain.routes.preferred())
       _status = _StatusListener(env.root, this, requested, parts)
     else _connect_peer(job, port)
     end
@@ -210,7 +211,7 @@ actor _Run is net.TCPListenerActor
     | let requested: U16 =>
       _session = consume session
       _pending = (job, port)
-      let parts = _Partitions.pair(job.routes, true, job.cut_index)
+      let parts = _Partitions.pair(job.routes.edges, true, job.cut_index)
       _status = _StatusListener(env.root, this, requested, parts)
     else _connect_coordinated(job, port, consume session)
     end

@@ -20,6 +20,15 @@ class _PairConnector
     _dir = d
     _driver = consume driver
 
+  fun status(ready: Bool): _StatusPhase =>
+    match _phase
+    | let _: String | _LedgerClosed => _Finished
+    | let _: _CoordEnd | _StepDone => _Draining
+    else if ready then _Running else _Uninitialized end
+    end
+
+  fun key_counts(): Array[USize] val => _driver.key_counts()
+
   fun saved(): U64 =>
     match _confirmed
     | let meta: _ImageMeta => meta.position

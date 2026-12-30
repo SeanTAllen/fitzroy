@@ -9,7 +9,8 @@ class val CommittedApplication
   Fitzroy.build_committed_application_with_status.
   For two workers, start with
   Fitzroy.init_committed_connector and Fitzroy.init_committed_listener.
-  Use the shared cluster ID for Fitzroy.build_committed_pair.
+  Use the shared cluster ID for Fitzroy.build_committed_pair or
+  Fitzroy.build_committed_pair_with_status.
   """
   let _terminal: _CommittedDefinition
   let _codecs: _Registrations
@@ -60,11 +61,12 @@ class val CommittedApplication
     every_frames: U64,
     receiver_port: U16,
     codecs: _Registrations,
-    cut: (USize | None) = None)
-    : (_CommittedCoordSpec | String)
+    cut: (USize | None) = None,
+    status: (U16 | None) = None)
+    : (_PairSetup | String)
   =>
     _terminal.coordinated(
-      name, revision, role, every_frames, receiver_port, codecs, cut)
+      name, revision, role, every_frames, receiver_port, codecs, cut, status)
 
   fun _provision(
     name: String,

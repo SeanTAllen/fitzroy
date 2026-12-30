@@ -31,6 +31,22 @@ class _PairListenerOwner
     _entries = entries
     _bytes = bytes
 
+  fun source_id(): None => None
+
+  fun status(): _StatusPhase =>
+    if _finished or (_failure isnt None) then return _Finished end
+    match _resource
+    | let worker: _PairListener box => worker.status()
+    else _Uninitialized
+    end
+
+  fun key_counts(): (Array[USize] val | _CountsUnavailable) =>
+    if status() is _Finished then return _CountsUnavailable end
+    match _resource
+    | let worker: _PairListener box => worker.key_counts()
+    else _CountsUnavailable
+    end
+
   fun ref start() =>
     if _finished then return end
     turns.begin_local()

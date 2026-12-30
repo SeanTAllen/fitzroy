@@ -23,16 +23,20 @@ primitive \nodoc\ _TestCommittedHelper
     end
     let job = _WorkerFrames.job()?
     match action
-    | "pair" if stage == "cancel" =>
-      let dir = f.path(root, "cancel")?
+    | "pair" if (stage == "cancel") or (stage == "announce") =>
+      let dir = f.path(root, stage)?
       if not dir.mkdir() then error end
-      let spec = _PairContract(_TestDeclaration(), _CoordListenerRole)?
-      _PairStorage.init_listener(dir, spec.identity, w.id()) as _Bytes
+      let port = if stage == "announce" then U16(0) end
+      (let spec, let status) =
+        _PairContract.setup(_TestDeclaration(), _CoordListenerRole, None, port)?
+      if stage == "cancel" then
+        _PairStorage.init_listener(dir, spec.identity, w.id()) as _Bytes
+      end
       let output =
         recover iso
           _ReceiverStdout(_OwnedFD._create(-1) where role = "worker")
         end
-      _RunPair(env, "Job", dir, spec, w.id(), 0, consume output)
+      _RunPair(env, "Job", dir, spec, w.id(), 0, consume output, status)
     | "pair" if (stage == "no-codec") or (stage == "no-stdout") =>
       let src = ReplaySourceConfig[U8](_CutByte, "127.0.0.1", 0, "s")
       let pipe = Fitzroy.replay_source[U8]("Input", src)

@@ -41,26 +41,30 @@ class \nodoc\ iso _TestPartitions is pt.UnitTest
     let state = keyed.to_sink(sink)._prepare() as _Routes
     _check(
       h,
-      _Partitions.pair(state, true, state.preferred()),
+      _Partitions.pair(state.edges, true, state.preferred()),
       "{}",
       "{}",
       "{\"1\":{\"worker1\":[\"1\"]}}",
       "{\"1\":{\"worker1\":1}}")?
-    _check(h, _Partitions.pair(state, false, state.preferred()), "{}", "{}")?
+    _check(
+      h,
+      _Partitions.pair(state.edges, false, state.preferred()),
+      "{}",
+      "{}")?
     let split = keyed.to[String](_Named("Repeat"), 5)
     let mix = split.collect().to[String, _Counter](_Count, 1)
       .to[String](_Named("Repeat"), 5).to_sink(sink)._prepare() as _Routes
     h.assert_true(mix.edges(mix.preferred())?.kind is _Selected)
     _check(
       h,
-      _Partitions.pair(mix, true, mix.preferred()),
+      _Partitions.pair(mix.edges, true, mix.preferred()),
       "{\"2\":{\"worker1\":[\"2\"]}}",
       "{\"2\":{\"worker1\":1}}",
       "{\"1\":{\"worker1\":[\"1\"]}}",
       "{\"1\":{\"worker1\":1}}")?
     _check(
       h,
-      _Partitions.pair(mix, false, mix.preferred()),
+      _Partitions.pair(mix.edges, false, mix.preferred()),
       "{\"4\":{\"initializer\":[\"4\"]}}",
       "{\"4\":{\"initializer\":1}}",
       "{\"3\":{\"initializer\":[\"3\"]}}",
@@ -75,12 +79,16 @@ class \nodoc\ iso _TestPartitions is pt.UnitTest
     routes.receiver(cut)?
     _check(
       h,
-      _Partitions.pair(routes, true, routes.preferred()),
+      _Partitions.pair(routes.edges, true, routes.preferred()),
       "{\"2\":{\"worker1\":[\"2\"]}}",
       "{\"2\":{\"worker1\":1}}",
       "{\"1\":{\"worker1\":[\"1\"]}}",
       "{\"1\":{\"worker1\":1}}")?
-    _check(h, _Partitions.pair(routes, false, routes.preferred()), "{}", "{}")?
+    _check(
+      h,
+      _Partitions.pair(routes.edges, false, routes.preferred()),
+      "{}",
+      "{}")?
 
   fun _check(
     h: pt.TestHelper,

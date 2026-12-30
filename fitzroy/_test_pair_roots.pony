@@ -12,10 +12,10 @@ class \nodoc\ _TestPairRoots
     h: pt.TestHelper,
     index: USize,
     epoch: U64 = 8,
-    fault: String = "")
+    fault: String = "",
+    app: CommittedApplication = _CutExample())
     ?
   =>
-    let app = _CutExample()
     let left = _PairContract(app, _CoordConnectorRole, index)?
     let right = _PairContract(app, _CoordListenerRole, index)?
     c = _TestPairDisk(h, left, epoch - 1)?
