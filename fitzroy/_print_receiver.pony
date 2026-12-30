@@ -61,8 +61,9 @@ class _SnapshotPrinter
     match \exhaustive\ h.binding
     | None => _out.write(["snapshot 1 "; id; " "; pos; "\nunbound\n"])
     | let b: _LedgerBinding =>
+      let prefix = if h.terminal then "snapshot 2 " else "snapshot 1 " end
       _out.write(
-        [ "snapshot 1 "; id; " "; pos; "\nbinding "; _ReceiverHex(b.lineage)
+        [ prefix; id; " "; pos; "\nbinding "; _ReceiverHex(b.lineage)
           " "; _ReceiverHex(b.stream.array()); " "
           _ReceiverHex(b.schema.array())
           "\n" ])

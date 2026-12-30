@@ -7,6 +7,10 @@ class \nodoc\ iso _TestSessionLimits is pt.UnitTest
     h.assert_eq[String](
       "ledger handle closed", _ReceiverProblem.description(_LedgerClosed))
     let b = _LedgerFixture.owner()?
+    let end_receipt = _LedgerFixture.second(b where pos = 10)
+    let done = _RestoreLedger(b, 1, end_receipt, None) as _LedgerState
+    h.assert_eq[String](
+      "ledger finalized", _ReceiverProblem.description(_LedgerExhausted, done))
     let max = U64.max_value()
     let r = _LedgerFixture.second(b, 1, max, max - 1 where pos = max)
     let state = _RestoreLedger(b, 1, r, None) as _LedgerState

@@ -61,6 +61,7 @@ primitive _ReceiverProblem
         if s.fence == max then return "session exhausted" end
         match s.head
         | let r: _LedgerReceipt =>
+          if r.terminal() then return "ledger finalized" end
           if r.cp_id == max then return "checkpoint exhausted" end
           if r.position == max then return "input position exhausted" end
         end

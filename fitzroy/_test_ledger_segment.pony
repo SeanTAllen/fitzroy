@@ -259,7 +259,7 @@ class \nodoc\ iso _TestSegmentChain is pt.UnitTest
       _LedgerReceipt(b, 2, max - 1, max - 2, prev, max - 1, 0, sum)
     let last = _filtered(h, _CaptureImage, b, max, penultimate, max)?
     h.assert_eq[U64](max, last.cp_id)
-    let bad = _LedgerFixture.second(b where pos = 10)
+    let bad = _LedgerFixture.second(b where pos = 9)
     let other = _LedgerFixture.first(_LedgerFixture.owner()?)
     let unused = _CaptureImage
     let input = _ReadImage([])
@@ -344,8 +344,10 @@ class \nodoc\ iso _TestSegmentChain is pt.UnitTest
       let s = _Segment.sealer(b, 1, first, 28) as _SegmentSealer
       let w = _Segment.writer(out, b, 1, first, 28) as _SegmentWriter
       if filtered then
-        h.assert_true(s.finish(first.position) is _LedgerOrder)
-        h.assert_true(w.finish(first) is _LedgerOrder)
+        let terminal = s.finish(first.position) as _LedgerReceipt
+        h.assert_true(terminal.terminal())
+        h.assert_eq[U64](2, terminal.cp_id)
+        h.assert_true(w.finish(first) is _LedgerMismatch)
       else
         h.assert_true(s.add(1, first.position, 1, []) is _LedgerOrder)
         h.assert_true(w.add(1, first.position, 1, []) is _LedgerOrder)

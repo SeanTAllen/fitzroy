@@ -74,6 +74,26 @@ The format uses ASCII, one space between fields and LF after every line. Positio
 
 Treat all records as provisional until the counts match, the final position matches the header, EOF follows the end line and the command exits with status zero. Compare the position with the expected input length in frames. A bound ledger can have position zero. If the receiver has prepared the next interval, the snapshot omits that interval until the receiver publishes its commit. `read` can open a new manifest before the directory sync finishes. Check the worker and server outcomes separately. A failed command does not imply rollback.
 
+### Recognize the final window results
+
+The receiver can store a separate interval for results that a worker emits on `END`. This interval repeats the preceding input position and advances the checkpoint number. It closes the ledger to new intervals. The receiver prints snapshot version 2 only when the committed history includes this interval. All earlier snapshots use version 1.
+
+For example, the worker has committed one result at frame 7. It commits one more result when it closes a partial window. Both results have the same payload. Frame zero identifies the result from `END`.
+
+```text
+snapshot 2 72656365697665722d31323334353637 7
+binding 6c696e656167652d4142434445464748 696e00 646f6e65
+interval 3 1 7 1
+record 1 7 1 61
+interval 3 2 7 1
+record 1 0 1 61
+end 7
+```
+
+If the job commits a separate interval on `END` and the stream is nonempty, check for that interval even after you see the expected input length. It can contain zero records. If you poll the ledger, track the checkpoint number. In this example, the position stays at 7 when the worker commits checkpoint 2. An empty stream has no final interval.
+
+Upgrade the receiver and snapshot reader before starting a job that sends final window results. An older receiver can accept the input checkpoints and fail when the worker sends the final interval. All results from `END` must fit in one interval. If they exceed the quota, increase `--quota` and repeat `END` on restart. Reducing the input checkpoint interval cannot split these results.
+
 ## Run from Pony
 
 `Main` calls `Fitzroy.run_receiver(env)` once. Pass the real process environment. For `read` and `serve`, `Fitzroy.run_receiver` starts actors and can return before they finish. The executable waits for them to finish. Reserve stdout and the exit code for the receiver. Send other diagnostics to stderr. The receiver writes directly to POSIX stdout. On failure, it reports the error through `env.err` and calls `env.exitcode(1)`. Use a blocking output stream. Drain a pipe while the command runs and check the producer's exit status separately. A blocked write can stall the process. Successful writes show that the OS accepted the bytes. The command does not sync a redirected file to disk.

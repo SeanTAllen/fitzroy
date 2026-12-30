@@ -64,7 +64,7 @@ Sends lines or length-prefixed frames from a file to a recoverable Fitzroy worke
 
 ## [receiver](receiver/)
 
-Uses `Fitzroy.run_receiver` to initialize an output ledger, serve one session or read a snapshot. The walkthrough saves the ledger ID and prints the initial snapshot. The server requires a worker that uses the commit protocol. Use it with committed_word_count.
+Uses `Fitzroy.run_receiver` to initialize an output ledger, serve one session or read a snapshot. The walkthrough saves the ledger ID and prints the initial snapshot. Use the server with `committed_word_count` or another worker that uses the commit protocol. The snapshot guide shows how to identify results from `END`.
 
 ## [committed_word_count](committed_word_count/)
 

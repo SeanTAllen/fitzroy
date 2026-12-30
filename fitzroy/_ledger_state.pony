@@ -33,9 +33,7 @@ class val _LedgerState
     | let _: _LedgerAborted | None => None
     end
     match head
-    | let h: _LedgerReceipt if
-      (h.cp_id == U64.max_value()) or (h.position == U64.max_value()) =>
-      return _LedgerExhausted
+    | let h: _LedgerReceipt if h.exhausted() => return _LedgerExhausted
     end
     if not r.follows(head) then return _LedgerConflict end
     _LedgerState._create(binding, fence, head, _LedgerPrepared(r))

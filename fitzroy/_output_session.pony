@@ -24,7 +24,8 @@ class _OutputSession
       // Validate the saved decision before HELLO can advance the fence.
       match decision.discard
       | let r: _LedgerReceipt =>
-        if (not r.valid()) or (not r.binding.matches(decision.binding)) or
+        if (not r.valid()) or r.terminal() or
+          (not r.binding.matches(decision.binding)) or
           (r.epoch >= decision.session) or (not r.follows(decision.receipt))
         then
           error

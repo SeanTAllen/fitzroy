@@ -103,8 +103,9 @@ class _ImageReader
         _cursor.reject(_ImageInvalid)?
         error
       end
-    if (not receipt.valid()) or (receipt.position != pos) or
-      (receipt.cp_id != cp_id) or (receipt.epoch != epoch)
+    if (not receipt.valid()) or receipt.terminal() or
+      (receipt.position != pos) or (receipt.cp_id != cp_id) or
+      (receipt.epoch != epoch)
     then
       _cursor.reject(_ImageInvalid)?
     end

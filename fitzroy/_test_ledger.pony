@@ -143,7 +143,7 @@ class \nodoc\ iso _TestLedgerRestore is pt.UnitTest
         _LedgerFixture.second(b where epoch = 4)
         _LedgerFixture.second(b where cp = 0)
         _LedgerFixture.second(b where cp = 1)
-        _LedgerFixture.second(b where pos = 10)
+        _LedgerReceipt(b, 1, 1, 0, zero, 0, 0, zero)
         _LedgerFixture.second(b where pos = 9)
         _LedgerFixture.second(b where count = count + 1)
         _LedgerReceipt(b, 1, 1, 1, zero, 2, 0, zero)
@@ -312,7 +312,7 @@ class \nodoc\ iso _TestLedgerRecovery is pt.UnitTest
     h.assert_true(_LedgerRecovery(waiting, b, 3, None) is _LedgerDiverged)
     h.assert_true(_LedgerRecovery(third, b, 3, changed) is _LedgerDiverged)
     h.assert_true(_LedgerRecovery(waiting, b, 3, changed) is _LedgerDiverged)
-    let invalid = _LedgerFixture.second(b where pos = 10)
+    let invalid = _LedgerFixture.second(b where pos = 9)
     h.assert_true(_LedgerRecovery(later, b, 2, invalid) is _LedgerInvalid)
     let early =
       _RestoreLedger(b, 3, None, _LedgerPrepared(first)) as _LedgerState
@@ -442,7 +442,7 @@ class \nodoc\ iso _TestLedgerOrder is pt.UnitTest
     _CheckInterval.added(h, last.add(1, max, 1, []), 0)
     _CheckInterval.sealed(h, last, max, 1)
     let empty = _LedgerInterval(4, 0)
-    h.assert_true(empty.finish(4) is _LedgerOrder)
+    h.assert_true(empty.finish(3) is _LedgerOrder)
     _CheckInterval.closed(h, empty)
     let early = _LedgerInterval(1, 100)
     _CheckInterval.added(h, early.add(1, 3, 1, []), 0)
