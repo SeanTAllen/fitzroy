@@ -121,7 +121,8 @@ actor Main
         f.Fitzroy.build_recoverable_application_with_status(
           env, "Typed", plain_full, checkpoint, 0)
         f.Fitzroy.build_recoverable_application_with_status(
-          env, "Typed", replay_app, checkpoint, 0, peer)
+          env, "Typed", replay_app, checkpoint, 0,
+          f.WorkerConfig.listen("v1", 0))
         f.Fitzroy.build_recoverable_application(
           env, "Typed", replay_app, checkpoint, f.WorkerConfig.listen("v1", 0))
         f.Fitzroy.build_recoverable_application(

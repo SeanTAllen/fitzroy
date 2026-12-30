@@ -2253,6 +2253,7 @@ class \nodoc\ _LockstepPair
         _apply_c(c_req.plan_ready(rmsg, c_link.output)?)?
       | let _: _ConnPlanRestoring =>
         while true do
+          _h.assert_true(c_sess.key_counts() is _CountsUnavailable)
           match \exhaustive\ c_sess.step_restore()
           | _StepProgress => None
           | _StepDone => break
@@ -2323,6 +2324,7 @@ class \nodoc\ _LockstepPair
       | let _: _ListRecoveryRestoring =>
         l_rep.start_recovery()?
         while true do
+          _h.assert_true(l_sess.key_counts() is _CountsUnavailable)
           match \exhaustive\ l_sess.step_restore()
           | _StepProgress => None
           | _StepDone => break
@@ -2752,7 +2754,11 @@ class \nodoc\ iso _TestCoordLockstep is pt.UnitTest
       _LockstepPair(
         h, cj, lj, _open_c(dc3, cspec, 2)?, _open_l(dl3, lspec)?, true, gen)
     try
+      h.assert_true(p3b.c_sess.key_counts() is _CountsUnavailable)
+      h.assert_true(p3b.l_sess.key_counts() is _CountsUnavailable)
       p3b.handshake()?
+      h.assert_array_eq[USize]([1], p3b.c_sess.key_counts() as Array[USize] val)
+      h.assert_array_eq[USize]([3], p3b.l_sess.key_counts() as Array[USize] val)
       h.assert_eq[U64](2, p3b.c_sess.active_epoch())
       h.assert_eq[U64](2, p3b.c_sess.last_saved())
       p3b.send_frame("x,a")?
@@ -2781,9 +2787,12 @@ class \nodoc\ iso _TestCoordLockstep is pt.UnitTest
       h.assert_false(files.FilePath.from(dl3, "prepared", dl3.caps)?.exists())
       p3c.send_frame("x,a")?
       h.assert_array_eq[String](["x=30a:3=10"], p3c.sink_out)
+      h.assert_array_eq[USize]([4], p3c.l_sess.key_counts() as Array[USize] val)
       h.assert_true(p3c.l_sess.begin_prepare(2, 3) is None)
       var d2: _Bytes = _DigestBytes.zero()
       while true do
+        h.assert_array_eq[USize](
+          [4], p3c.l_sess.key_counts() as Array[USize] val)
         match p3c.l_sess.step_prepare()
         | _StepProgress => None
         | (_, let d: _Bytes) =>
@@ -2793,20 +2802,27 @@ class \nodoc\ iso _TestCoordLockstep is pt.UnitTest
         end
       end
       (let c_cp, let c_pos) = p3c.c_sess.begin_prepare() as (U64, U64)
+      h.assert_array_eq[USize]([4], p3c.l_sess.key_counts() as Array[USize] val)
+      h.assert_array_eq[USize]([1], p3c.c_sess.key_counts() as Array[USize] val)
       h.assert_eq[U64](2, c_cp)
       h.assert_eq[U64](3, c_pos)
       h.assert_true(p3c.c_sess.begin_local_commit(2, d2) is None)
       while true do
+        h.assert_array_eq[USize](
+          [1], p3c.c_sess.key_counts() as Array[USize] val)
         match p3c.c_sess.step_local_commit()
         | _StepProgress => None
         | (_, _) => break
         else error
         end
       end
+      h.assert_array_eq[USize]([1], p3c.c_sess.key_counts() as Array[USize] val)
     else error
     then
       p3c.dispose()
     end
+    h.assert_true(p3c.c_sess.key_counts() is _CountsUnavailable)
+    h.assert_true(p3c.l_sess.key_counts() is _CountsUnavailable)
 
     let p3d =
       _LockstepPair(

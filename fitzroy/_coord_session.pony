@@ -334,6 +334,17 @@ class _ConnectorSession
     | _ConnDisposed => false
     end
 
+  fun key_counts(): (Array[USize] val | _CountsUnavailable) =>
+    match \exhaustive\ _state
+    | let s: _ConnReady box => s.driver.key_counts()
+    | let s: _ConnWaitingPrepared box => s.driver.key_counts()
+    | let s: _ConnCommittingLocal box => s.driver.key_counts()
+    | let s: _ConnWaitingCommitted box => s.driver.key_counts()
+    | _ConnOpened | let _: _ConnRestoring box
+    | let _: _ConnPreparedPlan box | let _: _ConnAwaitReady box
+    | _ConnDisposed => _CountsUnavailable
+    end
+
   fun driver_pending(): Bool =>
     match \exhaustive\ _state
     | let rd: _ConnReady box => rd.driver.pending()
@@ -911,6 +922,16 @@ class _ListenerSession
     | _ListOpened | let _: _ListRestoring box | _ListDisposed =>
       _Unreachable()
       0
+    end
+
+  fun key_counts(): (Array[USize] val | _CountsUnavailable) =>
+    match \exhaustive\ _state
+    | let s: _ListReady box => s.driver.key_counts()
+    | let s: _ListPreparing box => s.driver.key_counts()
+    | let s: _ListPrepared box => s.driver.key_counts()
+    | _ListOpened | let _: _ListRestoring box
+    | let _: _ListAwaitSink box
+    | _ListDisposed => _CountsUnavailable
     end
 
   fun driver_pending(): Bool =>

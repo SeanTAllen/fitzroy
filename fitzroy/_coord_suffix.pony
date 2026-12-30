@@ -12,6 +12,11 @@ actor _CoordSuffix
     _peer = peer
     _session = consume session
 
+  be entity_count_query(client: _StatusClient) =>
+    if _stopped then client.dispose()
+    else client.entities(_session.key_counts())
+    end
+
   be recover_state(msg: _RecoverMsg) =>
     if _stopped then return end
     match \exhaustive\ _session.begin_recovery(msg)

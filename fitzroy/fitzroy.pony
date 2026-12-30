@@ -195,20 +195,31 @@ primitive Fitzroy
     name: String,
     app: Application[Replayable],
     checkpoint: CheckpointConfig,
-    status_port: U16)
+    status_port: U16,
+    peer: (PeerConfig | None) = None)
   =>
     """
-    Run one recoverable worker with a loopback status listener. The worker
-    binds the listener after restore and before it connects to the sink.
-    It prints the status address before the source address. Use zero for
-    an available port or choose a port distinct from the source and sink
-    ports. A conflict stops startup.
+    Run a recoverable worker with a loopback status listener. Use zero for
+    an available port or choose a port distinct from the source, sink and
+    peer ports. A conflict stops startup.
 
-    Use the same queries as for build_application_with_status. You can
-    count restored keys before a sender connects. During processing the
-    count includes changes since the last checkpoint.
+    A local worker binds the listener after restore and before it connects
+    to the sink. For a pair, use a separate directory for each worker and
+    pass the same peer setting as for build_recoverable_application.
+    Either worker can enable status. It binds the listener before opening
+    the peer connection. The worker prints the status address first.
+
+    Use the same queries as for build_application_with_status. Until the
+    worker has a recovered session, it closes a key count query without
+    a reply. You can count restored keys before a sender connects. During
+    processing the count includes changes since the last checkpoint.
     """
-    app._launch_recoverable(env, name, checkpoint, status_port)
+    match \exhaustive\ peer
+    | None => app._launch_recoverable(env, name, checkpoint, status_port)
+    | let config: PeerConfig =>
+      _CoordinatedLaunch(
+        env, name, app, checkpoint, config where status = status_port)
+    end
 
   fun verify_checkpoint(
     env: Env,

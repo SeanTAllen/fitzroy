@@ -666,6 +666,18 @@ class \nodoc\ iso _TestCoordSpec is pt.UnitTest
       let lspec =
         app._coordinated_spec("App", "rev/1", _CoordListenerRole, cut)
           as _CoordinatedSpec
+      let connector = _Partitions.pair(routes, true, cut)
+      let listener = _Partitions.pair(routes, false, cut)
+      let left: Array[USize] val =
+        if cut < 3 then [] elseif cut < 6 then [1] else [1; 3] end
+      let right: Array[USize] val =
+        if cut < 3 then [1; 3] elseif cut < 6 then [3] else [] end
+      h.assert_array_eq[USize](left, connector.state)
+      h.assert_array_eq[USize](right, listener.state)
+      h.assert_array_eq[USize](
+        if cut < 4 then [] else [2] end, connector.stateless)
+      h.assert_array_eq[USize](
+        if cut < 4 then [2] else [] end, listener.stateless)
       h.assert_array_eq[USize](exp_c(cut)?, cspec.limits)
       h.assert_array_eq[USize](exp_l(cut)?, lspec.limits)
       h.assert_true(cspec.description != lspec.description)

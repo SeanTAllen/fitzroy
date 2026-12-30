@@ -11,7 +11,7 @@ actor _Accept is net.TCPListenerActor
   var _worker: (_Receive | _CoordReceive | None) = None
   embed _life: _Lifecycle = _Lifecycle(_Binding)
   var _status: (_StatusListener | None) = None
-  var _peer_port: U16 = 0
+  var _pending_peer: ((_Endpoints, U16) | None) = None
 
   new create(
     env: Env,
@@ -25,11 +25,25 @@ actor _Accept is net.TCPListenerActor
     _label = label
     _job = job
     _head = consume head
+    _start(job, port, status)
+
+  fun ref _start(
+    job: (_Job | _CoordinatedJob),
+    port: U16,
+    status: (U16 | None))
+  =>
     match status
     | let requested: U16 =>
-      _peer_port = port
-      let parts = _Partitions.pair(job.routes, false)
-      _status = _StatusListener(env.root, this, requested, parts)
+      (let endpoints, let parts) =
+        match \exhaustive\ job
+        | let plain: _Job =>
+          (plain.endpoints,
+            _Partitions.pair(plain.routes, false, plain.routes.preferred()))
+        | let pair: _CoordinatedJob =>
+          (pair.endpoints, _Partitions.pair(pair.routes, false, pair.cut_index))
+        end
+      _pending_peer = (endpoints, port)
+      _status = _StatusListener(_env.root, this, requested, parts)
     else _listen(port)
     end
 
@@ -38,19 +52,16 @@ actor _Accept is net.TCPListenerActor
 
   be status_bound(port: U16) =>
     if _status is None then return end
-    match _job
-    | let plain: _Job =>
-      if not _StatusPort.available(port, plain.endpoints, _peer_port) then
+    match _pending_peer = None
+    | (let endpoints: _Endpoints, let service: U16) =>
+      if not _StatusPort.available(port, endpoints, service) then
         _fail("status / port conflict")
         return
       end
-    else
-      _Unreachable()
-      return
+      _env.out.print("status 127.0.0.1 " + port.string())
+      _env.out.flush()
+      _listen(service)
     end
-    _env.out.print("status 127.0.0.1 " + port.string())
-    _env.out.flush()
-    _listen(_peer_port)
 
   be entity_count_query(client: _StatusClient) =>
     if _life.status() is _Finished then
@@ -59,8 +70,12 @@ actor _Accept is net.TCPListenerActor
     end
     match _worker
     | let worker: _Receive => worker.entity_count_query(client)
-    | None => client.entities(None)
-    else client.dispose()
+    | let worker: _CoordReceive => worker.entity_count_query(client)
+    | None =>
+      match _job
+      | let _: _CoordinatedJob => client.dispose()
+      else client.entities(None)
+      end
     end
 
   be source_ids_query(client: _StatusClient) =>
@@ -94,13 +109,14 @@ actor _Accept is net.TCPListenerActor
     label: String,
     job: _CoordinatedJob,
     port: U16,
-    session: _ListenerSession iso)
+    session: _ListenerSession iso,
+    status: (U16 | None) = None)
   =>
     _env = env
     _label = label
     _job = job
     _head = consume session
-    _listen(port)
+    _start(job, port, status)
 
   fun ref _listen(port: U16) =>
     _startup.start()
@@ -164,7 +180,8 @@ actor _Accept is net.TCPListenerActor
 
   be finished(count: U64) =>
     match _job
-    | let _: _Job => if not _life.drained() then return end
+    | let _: (_Job | _CoordinatedJob) =>
+      if not _life.drained() then return end
     else
       if not _life.finished() then return end
     end

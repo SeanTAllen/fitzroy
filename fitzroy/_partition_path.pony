@@ -13,9 +13,8 @@ class val _Partitions
         (keyed, plain)
       end
 
-  new val pair(routes: _Routes, connector': Bool) =>
+  new val pair(routes: _Routes, connector': Bool, cut: USize) =>
     connector = connector'
-    let cut = routes.preferred()
     let keyed = recover trn Array[USize] end
     let plain = recover trn Array[USize] end
     for (i, edge) in routes.edges.pairs() do

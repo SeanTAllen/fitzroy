@@ -106,7 +106,7 @@ build/release/word_count verify "$SAVED" demo-stream
 
 Check that both commands exit successfully. Both lines must start with `checkpoint 2 no-marker` and end with the same digest. Word Count has no windows, so it saves no final window marker. Verification uses the application codecs and opens no sockets.
 
-Restart the receiver. In the worker terminal, start the original worker again. Add `status 0` to count the distinct words restored from the checkpoint. With checkpoints, this option works only on a single worker.
+Restart the receiver. In the worker terminal, start the original worker again. Add `status 0` to count the distinct words restored from the checkpoint.
 
 ```sh
 build/release/word_count 9001 checkpoint "$CKPT_DIR" 1 demo-stream status 0
@@ -231,7 +231,18 @@ build/release/replay_sender 127.0.0.1 PORT "$INPUT" demo-stream
 
 The receiver gets the three lines from the first example and then `blue, 3`. The workers checkpoint after frame two and again at the end of frame three. Both print `records 3` on success.
 
-Restart the receiver and both workers. Keep each directory with its original role. Use the new peer and input ports. Send the same file with the same stream ID. The source worker sends `RESUME(3, demo-stream)` for the three completed frames. The sender sends only `END(3)`. Both workers print `records 3` again. The receiver gets no more words.
+Restart the receiver and both workers. Keep each directory with its original role. Use the new peer port. Add `status 0` after `listen 0` and after `connect PEER_PORT`. Each worker prints its own status port before the address for data.
+
+Wait for the source worker to print `listening`. The workers must agree on recovery before they can report restored keys. Replace `SINK_STATUS` and `SOURCE_STATUS` with the two status ports. Run both queries and start the sender within the startup deadline.
+
+```sh
+build/release/external_sender --json --external 127.0.0.1:SINK_STATUS --type state-entity-count-query
+build/release/external_sender --json --external 127.0.0.1:SOURCE_STATUS --type state-entity-count-query
+```
+
+The sink worker reports `{"2":2}` for the two distinct words. The source worker reports `{}` because it owns no word counters.
+
+Send the same file with the same stream ID to the new input port. The source worker sends `RESUME(3, demo-stream)` for the three completed frames. The sender sends only `END(3)`. Both workers print `records 3` again. The receiver gets no more words.
 
 ## What counts as a word
 

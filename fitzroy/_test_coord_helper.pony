@@ -20,6 +20,10 @@ primitive \nodoc\ _CoordHelper
       let occurrence = args(10)?.usize()?
       let app = _CoordApp.two_keyed("ledger", sink)
       let cfg = MakeCheckpointConfig(dir, "rev/1", every) as CheckpointConfig
+      if point == "status" then
+        _CoordinatedLaunch(env, "Pair", app, cfg, peer, cut where status = 0)
+        return
+      end
       let hooks = recover iso _CrashHooks(dir, point, occurrence)? end
       _CoordinatedLaunch(env, "Pair", app, cfg, peer, cut, consume hooks)
     else

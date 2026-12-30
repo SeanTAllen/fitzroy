@@ -64,7 +64,8 @@ actor \nodoc\ _StatusQuery is
     elseif _response.overflow() then
       _probe.failed("status reply exceeds 256 bytes")
     elseif bytes != _expected then
-      _probe.failed(_difference(bytes))
+      let id = try _request(5)?.string() else "?" end
+      _probe.failed("query " + id + " on " + _port + " / " + _difference(bytes))
     else
       _probe.status_received()
     end
@@ -130,6 +131,58 @@ class \nodoc\ _StatusChecks
     _cases.push((port, 14, _StatusExpected.sources(false, false), 0))
     _partitions(port, true, true, count)
 
+  new peer_waiting(port: String, split: Bool) =>
+    _cases.push((port, 9, "\x00\x00\x00\x02\x00\x0b", 0))
+    _cases.push((port, 14, _StatusExpected.sources(true, true), 0))
+    if split then _split(port, true, None)
+    else _partitions(port, true, true, None)
+    end
+
+  new coordinated(
+    source: String,
+    listener: String,
+    split: Bool,
+    live': Bool,
+    counts: (USize, USize))
+  =>
+    let cluster =
+      if live' then _StatusExpected.running(true)
+      else "\x00\x00\x00\x02\x00\x0b"
+      end
+    if source != "" then
+      _cases.push((source, 9, cluster, 0))
+      _cases.push((source, 14, _StatusExpected.sources(true, false), 0))
+      if split then _split(source, false, counts._1)
+      else _partitions(source, false, true)
+      end
+    end
+    _cases.push((listener, 9, cluster, 0))
+    _cases.push((listener, 14, _StatusExpected.sources(true, true), 0))
+    if split then _split(listener, true, counts._2)
+    else _partitions(listener, true, true, counts._2)
+    end
+
+  fun ref _split(port: String, listener: Bool, count: (USize | None)) =>
+    let ids = if listener then "{\"2\":{\"initializer\":[\"2\"]}}" else "{}" end
+    let counts = if listener then "{\"2\":{\"initializer\":1}}" else "{}" end
+    let keyed_ids =
+      if listener then "{\"3\":{\"initializer\":[\"3\"]}}"
+      else "{\"1\":{\"worker1\":[\"1\"]}}"
+      end
+    let keyed_counts =
+      if listener then "{\"3\":{\"initializer\":1}}"
+      else "{\"1\":{\"worker1\":1}}"
+      end
+    let start = if listener then "{\"3\":" else "{\"1\":" end
+    _cases.push((port, 19, _frame(20, ids), 0))
+    _cases.push((port, 23, _frame(24, counts), 0))
+    _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
+    _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
+    match count
+    | let n: USize => _cases.push((port, 21, _frame(22, start + n.string() + "}"), 0))
+    | None => _cases.push((port, 21, "", 0))
+    end
+
   new live(port: String, count: USize) =>
     _cases.push((port, 9, _StatusExpected.running(false), 0))
     _entities(port, true, count)
@@ -148,7 +201,7 @@ class \nodoc\ _StatusChecks
     port: String,
     owns_stage: Bool,
     words: Bool,
-    count: USize = 0)
+    count: (USize | None) = 0)
   =>
     let ids =
       if owns_stage then "{\"1\":{\"initializer\":[\"1\"]}}" else "{}" end
@@ -162,7 +215,10 @@ class \nodoc\ _StatusChecks
       if owns_state then "{\"2\":{\"initializer\":1}}" else "{}" end
     _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
     _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
-    _entities(port, owns_state, count)
+    match count
+    | let n: USize => _entities(port, owns_state, n)
+    | None => _cases.push((port, 21, "", 0))
+    end
 
   fun _both(keyed: String, plain: String): String =>
     "{\"state_partitions\":" + keyed + ",\"stateless_partitions\":" +

@@ -223,7 +223,7 @@ actor \nodoc\ Main is pt.TestList
     let words =
       "usage: word_count SINK_PORT " +
         "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
-        "EVERY_FRAMES STREAM_ID [listen|connect|status PORT]]\n" +
+        "EVERY_FRAMES STREAM_ID [listen|connect PORT] [status PORT]]\n" +
         "       word_count verify DIR STREAM_ID\n" +
         "       word_count archive ARCHIVE LEAF STREAM_ID\n"
     test(
@@ -600,12 +600,6 @@ actor \nodoc\ Main is pt.TestList
 
   fun tag _peer_cli(test: pt.PonyTest, usage: String) =>
     for role in ["listen"; "connect"; "status"].values() do
-      test(
-        _TestStartup.with_args(
-          "word_count",
-          "ckpt-" + role + "-status",
-          ["1"; "checkpoint"; "."; "1"; "s"; role; "1"; "status"; "0"],
-          usage))
       for port in ["080"; "65536"; "http"].values() do
         test(
           _TestStartup.with_args(
@@ -617,6 +611,16 @@ actor \nodoc\ Main is pt.TestList
     end
     let bad: Array[(String, Array[String] val)] val =
       [
+        ( "duplicate"
+        , ["1"; "checkpoint"; "."; "1"; "s"; "status"; "1"; "status"; "0"] )
+        ( "order"
+        , ["1"; "checkpoint"; "."; "1"; "s"; "status"; "0"; "listen"; "0"] )
+        ( "status-port"
+        , ["1"; "checkpoint"; "."; "1"; "s"; "connect"; "1"; "status"; "08"] )
+        ( "status-missing"
+        , ["1"; "checkpoint"; "."; "1"; "s"; "connect"; "1"; "status"] )
+        ( "connect-zero"
+        , ["1"; "checkpoint"; "."; "1"; "s"; "connect"; "0"; "status"; "0"] )
         ("zero", ["1"; "checkpoint"; "."; "1"; "s"; "connect"; "0"])
         ("role", ["1"; "checkpoint"; "."; "1"; "s"; "other"; "1"])
         ("missing", ["1"; "checkpoint"; "."; "1"; "s"; "listen"])
