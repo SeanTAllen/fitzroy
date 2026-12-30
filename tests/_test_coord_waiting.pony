@@ -34,15 +34,19 @@ actor \nodoc\ _WaitingConnector is (_Observer & _ReceiverOwner & _StatusProbe)
     if _stopped then return end
     let env = _h.env
     let dir = try files.Path.dir(env.args(0)?) else "" end
-    let path = files.FilePath(
-      files.FileAuth(env.root), files.Path.join(dir, "word_count"))
+    let path =
+      files.FilePath(
+        files.FileAuth(env.root), files.Path.join(dir, "word_count"))
     let args: Array[String] val =
       [ path.path; "1"; "checkpoint"; _root.path; "1"; "ledger"; "connect"
         port.string(); "status"; "0"; "--ponymaxthreads=1" ]
     match \exhaustive\ proc.StartProcess(
       proc.StartProcessAuth(env.root),
       bp.ApplyReleaseBackpressureAuth(env.root),
-      _Capture(this where lines = 1), path, args, [])
+      _Capture(this where lines = 1),
+      path,
+      args,
+      [])
     | let worker: proc.ProcessMonitor => _worker = worker
     | let err: proc.ProcessError => _fail(err.string())
     end
