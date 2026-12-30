@@ -16,6 +16,9 @@ primitive \nodoc\ _RecoveryTests
     test(_TestCrashAndResume(_CrashCase.window("tumbling")))
     test(_TestCrashAndResume(_CrashCase.window("count")))
     test(_TestCrashAndResume(_CrashCase.window("ephemeral")))
+    for mode in ["sliding"; "tumbling"; "count"; "ephemeral"].values() do
+      test(_TestCrashAndResume(_CrashCase.window(mode, true)))
+    end
     test(_TestRecoveryUnavailable)
     test(_TestRecoveryWrongFrame)
     test(_TestRecoveryStreamMismatch)
@@ -437,6 +440,7 @@ primitive \nodoc\ _RecDir
     files.FilePath.mkdtemp(auth, full)?
 
 class \nodoc\ val _CrashCase
+  let status: Bool
   let mode: String
   let program: String
   let cut: U64
@@ -446,6 +450,7 @@ class \nodoc\ val _CrashCase
   let expected: String
 
   new val words() =>
+    status = true
     mode = ""
     program = "word_count"
     cut = 100
@@ -463,7 +468,8 @@ class \nodoc\ val _CrashCase
     checkpoints = [102]
     expected = "w0, 3\nnew, 1\nw1, 3\n"
 
-  new val window(mode': String) =>
+  new val window(mode': String, status': Bool = false) =>
+    status = status'
     mode = mode'
     program = "alerts_windowed"
     cut = 2
@@ -501,8 +507,12 @@ class \nodoc\ val _CrashCase
   fun args(port: String, dir: String): Array[String] val =>
     match mode
     | "" => [port; "checkpoint"; dir; "100"; "s-crash"; "status"; "0"]
+    | "sliding" if status => [port; "checkpoint"; dir; "s-crash"; "status"; "0"]
     | "sliding" => [port; "checkpoint"; dir; "s-crash"]
-    else [port; "checkpoint"; dir; "s-crash"; mode]
+    else
+      if status then [port; "checkpoint"; dir; "s-crash"; mode; "status"; "0"]
+      else [port; "checkpoint"; dir; "s-crash"; mode]
+      end
     end
 
 class \nodoc\ iso _TestCrashAndResume is pt.UnitTest
@@ -512,7 +522,10 @@ class \nodoc\ iso _TestCrashAndResume is pt.UnitTest
 
   fun name(): String =>
     "integration/recovery/crash-and-resume" +
-      if _case.mode == "" then "" else "/" + _case.mode end
+      if _case.mode == "" then ""
+      elseif _case.status then "/" + _case.mode + "/status"
+      else "/" + _case.mode
+      end
 
   fun apply(h: pt.TestHelper) ? =>
     let dir = _RecDir.make(files.FileAuth(h.env.root), "fitz-rec-crash-")?
@@ -572,7 +585,7 @@ actor \nodoc\ _CrashAndResumeRunner is
 
   be proc_listening(run_id: USize, port: U16) =>
     if _stopping or _completed or (run_id != _stage) then return end
-    if _case.mode == "" then
+    if _case.status then
       _fail("missing replay status address")
       return
     end
@@ -580,8 +593,19 @@ actor \nodoc\ _CrashAndResumeRunner is
 
   be proc_status(run_id: USize, status: String, port: U16) =>
     if _stopping or _completed or (run_id != _stage) then return end
+    if not _case.status then
+      _fail("unexpected replay status address")
+      return
+    end
     _status_port = status
     _input_port = port
+    if _case.mode != "" then
+      // The second run restores the open window. The third restores the
+      // completion marker after END has removed all keys.
+      _checks = _StatusChecks.window(status, if run_id == 2 then 1 else 0 end)
+      _query()
+      return
+    end
     let count: USize =
       match run_id
       | 1 => 0
@@ -658,7 +682,10 @@ actor \nodoc\ _CrashAndResumeRunner is
         return
       end
       _first_ack = true
-      if _case.marker is None then
+      if (_case.mode != "") and _case.status then
+        _checks = _StatusChecks.window(_status_port, 1, true)
+        _query()
+      elseif _case.marker is None then
         _kill()
       else
         try

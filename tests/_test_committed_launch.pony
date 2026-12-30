@@ -25,33 +25,48 @@ class \nodoc\ iso _TestPairLaunch is pt.UnitTest
 
 class \nodoc\ iso _TestWindowLaunch is pt.UnitTest
   let _override: Bool
+  let _status: Bool
 
-  new iso create(override': Bool) => _override = override'
+  new iso create(override': Bool, status': Bool = false) =>
+    _override = override'
+    _status = status'
 
   fun name(): String =>
     "integration/committed-launch/window-" +
-      if _override then "three" else "default" end
+      (if _override then "three" else "default" end) +
+      if _status then "/status" else "" end
 
   fun apply(h: pt.TestHelper) ? =>
     let root = _RecDir.make(files.FileAuth(h.env.root), "fitz-window-launch-")?
     h.long_test(time.Nanos.from_seconds(45))
-    h.dispose_when_done(_LaunchExample(h, root, _LaunchWindows(_override)))
+    h.dispose_when_done(
+      _LaunchExample(h, root, _LaunchWindows(_override, _status)))
 
 class \nodoc\ val _LaunchWindows
   let _override: Bool
+  let status: Bool
 
-  new val create(override': Bool) => _override = override'
+  new val create(override': Bool, status': Bool) =>
+    _override = override'
+    status = status'
 
   fun input(): String =>
     let deposit = "\x00\x00\x00\x11" + _PaymentBody('a', 0, 3000)
     deposit.repeat_str(5)
 
-  fun run(dir: String, id: String, lineage: String, port: String)
+  fun run(
+    dir: String,
+    id: String,
+    lineage: String,
+    port: String,
+    service: String = "0")
     : Array[String] val
   =>
-    if _override then ["run"; dir; "demo"; "count"; id; lineage; port; "3"]
-    else ["run"; dir; "demo"; "count"; id; lineage; port]
-    end
+    let args =
+      recover iso ["run"; dir; "demo"; "count"; id; lineage; port] end
+    if _override then args.push("3") end
+    if status then args .> push("status") .> push(service) end
+    consume args
 
   fun snapshot(id: String, lineage: String): String =>
     let start =
@@ -138,8 +153,12 @@ actor \nodoc\ _LaunchExample is
       match \exhaustive\ mode
       | _LaunchSingle => _single
       | _LaunchPair => _pair
-      | let _: _LaunchWindows =>
-        ["receiver"; "verify"; "init"; "first"; "snapshot"]
+      | let windows: _LaunchWindows =>
+        if windows.status then
+          [ "receiver"; "verify"; "init"; "status-occupied"; "replay-occupied"
+            "run-occupied"; "first"; "snapshot" ]
+        else ["receiver"; "verify"; "init"; "first"; "snapshot"]
+        end
       | let _: _CommittedLoad =>
         [ "receiver"; "verify"; "connect-init"; "listen-init"
           "first"; "snapshot"; "restart"; "final"; "empty"; "unchanged" ]
@@ -237,7 +256,10 @@ actor \nodoc\ _LaunchExample is
       _occupied.close()
       return
     end
-    if _paired then
+    if _window_status() then
+      // Use the held port as the sink too, so no other receiver gets test data.
+      _spawn(2, "alerts_windowed", [_held; "count"; "status"; _held])
+    elseif _paired then
       _example(
         ["listen"; _path("worker"); _id; _id; "1"; "1"; "0"; "status"; _held])
     else
@@ -334,6 +356,14 @@ actor \nodoc\ _LaunchExample is
       _spawn(2, "alerts_windowed", ["init"; d; "demo"; "count"; _id])
     | "init" | "repeat" | "used" => _example(["init"; d; _id])
     | "status-occupied" => _reserve_port()
+    | "replay-occupied" =>
+      _spawn(
+        2,
+        "alerts_windowed",
+        [_held; "checkpoint"; o; "demo"; "status"; _held])
+    | "run-occupied" =>
+      let windows = _windows as _LaunchWindows
+      _spawn(2, "alerts_windowed", windows.run(d, _id, _lineage, _held, _held))
     | "status-conflict" => _occupied.close()
     | "peer-conflict" => _reserve_port()
     | "status-store" =>
@@ -379,6 +409,12 @@ actor \nodoc\ _LaunchExample is
       | 4 => _peer_worker = p
       end
     | let _: proc.ProcessError => _fail("cannot spawn " + binary)
+    end
+
+  fun _window_status(): Bool =>
+    match _windows
+    | let windows: _LaunchWindows => windows.status
+    else false
     end
 
   fun _query_pair(): Bool =>
@@ -438,11 +474,8 @@ actor \nodoc\ _LaunchExample is
         return
       end
       _input_port = port
-      if _windows isnt None then
-        _spawn(
-          3,
-          "replay_sender",
-          ["127.0.0.1"; port.string(); _path("input"); "demo"; "u32-be"])
+      if _window_status() then _fail("missing window status address")
+      elseif _windows isnt None then _send_transactions()
       elseif _query_pair() and (_step == "empty") then
         _check(_StatusChecks.committed_pair("", _peer_status, 2))
       elseif (_step == "restart") and (_load is None) then
@@ -456,6 +489,10 @@ actor \nodoc\ _LaunchExample is
     if _done or (_problem isnt None) then return end
     if (port == 0) or (_checks isnt None) then
       _fail("invalid status announcement")
+    elseif (run_id == 2) and _window_status() and (_status == "") then
+      _status = status
+      _input_port = port
+      _check(_StatusChecks.window(status, 0))
     elseif (run_id == 4) and _query_pair() and (_peer_status == "") then
       _peer_status = status
       _peer = port
@@ -500,10 +537,17 @@ actor \nodoc\ _LaunchExample is
             "2"; _peer.string() ],
           true)
       end
+    elseif _window_status() then _send_transactions()
     elseif _step == "empty" then
       _spawn(3, "tests", ["--fitzroy-end-sender"; _input_port.string()])
     else _send_lines()
     end
+
+  fun ref _send_transactions() =>
+    _spawn(
+      3,
+      "replay_sender",
+      ["127.0.0.1"; _input_port.string(); _path("input"); "demo"; "u32-be"])
 
   fun ref _send_lines() =>
     _spawn(
@@ -634,7 +678,10 @@ actor \nodoc\ _LaunchExample is
     | "lineage" => return ("", config + "invalid worker lineage\n")
     | "wrong-id" =>
       return ("", storage + "incompatible output description\n")
-    | "status-occupied" => return ("", prefix + "status / listen failed\n")
+    | "status-occupied" | "replay-occupied" | "run-occupied" =>
+      let label =
+        if _window_status() then "Alerts / Transactions / " else prefix end
+      return ("", label + "status / listen failed\n")
     | "status-conflict" | "peer-conflict" =>
       return ("", prefix + "status / port conflict\n")
     | "status-store" =>
@@ -669,7 +716,7 @@ actor \nodoc\ _LaunchExample is
       | 1 => return (_listening(_receiver_port) + "confirmed\n", "")
       | 2 =>
         let line =
-          if (_step == "restart") and (_load is None) then
+          if _window_status() or ((_step == "restart") and (_load is None)) then
             if (_status == "") or (_checks isnt None) then error end
             "status 127.0.0.1 " + _status + "\n"
           else ""

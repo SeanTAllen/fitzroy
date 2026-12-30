@@ -57,6 +57,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestCommittedLaunch)
     test(_TestWindowLaunch(false))
     test(_TestWindowLaunch(true))
+    test(_TestWindowLaunch(false, true))
+    test(_TestWindowLaunch(true, true))
     test(_TestPairLaunch)
     test(_TestCommittedLoadRows)
     test(_TestCommittedLoad)
@@ -269,10 +271,11 @@ actor \nodoc\ Main is pt.TestList
         elseif program == "alerts_windowed" then
           "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|" +
-            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]\n" +
+            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]] " +
+            "[status PORT]\n" +
             "       alerts_windowed init DIR STREAM_ID MODE RECEIVER_ID\n" +
             "       alerts_windowed run DIR STREAM_ID MODE RECEIVER_ID " +
-            "LINEAGE RECEIVER_PORT [EVERY_FRAMES]\n"
+            "LINEAGE RECEIVER_PORT [EVERY_FRAMES] [status PORT]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [all] " +
             "[listen|connect PORT]\n"
@@ -297,6 +300,39 @@ actor \nodoc\ Main is pt.TestList
         end
       end
       if program == "alerts_windowed" then
+        for bad in ["01"; "65536"; "x"].values() do
+          test(
+            _TestStartup.with_args(
+              program, "status-" + bad, ["1"; "status"; bad], usage))
+          test(
+            _TestStartup.with_args(
+              program,
+              "replay-status-" + bad,
+              ["1"; "checkpoint"; "."; "demo"; "status"; bad],
+              usage))
+          test(
+            _TestStartup.with_args(
+              program,
+              "committed-status-" + bad,
+              [ "run"; "."; "demo"; "count"; "id"; "lineage"; "1"
+                "status"; bad ],
+              usage))
+        end
+        test(
+          _TestStartup.with_args(
+            program, "status-short", ["1"; "status"], usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "status-twice",
+            ["1"; "status"; "0"; "status"; "0"],
+            usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "init-status",
+            ["init"; "."; "demo"; "count"; "id"; "status"; "0"],
+            usage))
         test(
           _TestStartup.with_args(
             program, "long", ["9001"; "fire"; "extra"], usage))
@@ -696,6 +732,19 @@ actor \nodoc\ Main is pt.TestList
   fun tag _windows(test: pt.PonyTest) =>
     let program = "alerts_windowed"
     let prefix = "windows/"
+    let deposits: String val = _payment('a', 0, 600).repeat_str(5)
+    test(
+      _TestPassthrough(
+        prefix + "status",
+        deposits,
+        "DepositAlert for a: 3000\n",
+        5 where program = program, mode = "status"))
+    test(
+      _TestPassthrough(
+        prefix + "status-count",
+        deposits,
+        "DepositAlert for a: 2400\n",
+        5 where program = program, mode = "count-status"))
     let start = _payment('a', 0, 1000)
     let last = _payment('a', 4_999_999_999, 1001)
     let next = _payment('a', 5_000_000_000, -2001)

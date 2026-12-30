@@ -10,8 +10,9 @@ actor Main
   new create(env: Env) =>
     try
       let arg = env.args(1)?
+      (let argc, let status) = _options(env.args, arg)?
       if (arg == "init") or (arg == "run") then
-        _committed(env, arg)?
+        _committed(env, arg, argc, status)?
         return
       end
       let port = arg.u16()?
@@ -21,7 +22,7 @@ actor Main
       let output = f.TCPSinkConfig[String](_Encode, "127.0.0.1", port)
       let transactions = f.Fitzroy.source[_Transaction]("Transactions", input)
       let range = f.Fitzroy.range_windows(5_000_000_000)
-      if (env.args.size() == 5) or (env.args.size() == 6) then
+      if (argc == 5) or (argc == 6) then
         if env.args(2)? != "checkpoint" then error end
         let dir = files.FilePath(files.FileAuth(env.root), env.args(3)?)
         let config = f.MakeCheckpointConfig(dir, "v1", 2) as f.CheckpointConfig
@@ -29,17 +30,22 @@ actor Main
         let replay =
           f.ReplaySourceConfig[_Transaction](_Decode, "127.0.0.1", 0, id)
         let src = f.Fitzroy.replay_source[_Transaction]("Transactions", replay)
-        let mode = if env.args.size() == 5 then "sliding" else env.args(5)? end
-        if (env.args.size() == 6) and (mode == "sliding") then error end
+        let mode = if argc == 5 then "sliding" else env.args(5)? end
+        if (argc == 6) and (mode == "sliding") then error end
         let groups = _groups(mode)?
         let app =
           src.key_by(_User).to_window(groups, 26, _Totals).to_sink(output)
-        f.Fitzroy.build_recoverable_application(env, "Alerts", app, config)
+        match status
+        | let service: U16 =>
+          f.Fitzroy.build_recoverable_application_with_status(
+            env, "Alerts", app, config, service)
+        else f.Fitzroy.build_recoverable_application(env, "Alerts", app, config)
+        end
         return
       end
-      if env.args.size() > 3 then error end
+      if argc > 3 then error end
       let windows: f.Windows[_Transaction, String, _Total] =
-        if env.args.size() == 2 then
+        if argc == 2 then
           range.over(_Sum)
         else
           match env.args(2)?
@@ -56,16 +62,41 @@ actor Main
           end
         end
       let alerts = transactions.key_by(_User).to_window(windows, 26)
-      f.Fitzroy.build_application(env, "Alerts", alerts.to_sink(output))
+      let app = alerts.to_sink(output)
+      match status
+      | let service: U16 =>
+        f.Fitzroy.build_application_with_status(env, "Alerts", app, service)
+      else f.Fitzroy.build_application(env, "Alerts", app)
+      end
     else
       env.err.print(
         "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|" +
-            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]\n" +
+            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]] " +
+            "[status PORT]\n" +
             "       alerts_windowed init DIR STREAM_ID MODE RECEIVER_ID\n" +
             "       alerts_windowed run DIR STREAM_ID MODE RECEIVER_ID " +
-            "LINEAGE RECEIVER_PORT [EVERY_FRAMES]")
+            "LINEAGE RECEIVER_PORT [EVERY_FRAMES] [status PORT]")
       env.exitcode(1)
+    end
+
+  fun _options(args: Array[String] val, arg: String)
+    : (USize, (U16 | None)) ?
+  =>
+    let n = args.size()
+    // A checkpoint directory or stream ID can also be named "status".
+    let suffix =
+      if arg == "init" then false
+      elseif arg == "run" then (n == 10) or (n == 11)
+      elseif (n > 2) and (args(2)? == "checkpoint") then (n == 7) or (n == 8)
+      else (n == 4) or (n == 5)
+      end
+    if suffix and (args(n - 2)? == "status") then
+      let text = args(n - 1)?
+      let port = text.u16(10)?
+      if port.string() != text then error end
+      (n - 2, port)
+    else (n, None)
     end
 
   fun _groups(mode: String): f.Windows[_Transaction, String, _Total] ? =>
@@ -78,9 +109,15 @@ actor Main
     else error
     end
 
-  fun _committed(env: Env, verb: String) ? =>
+  fun _committed(
+    env: Env,
+    verb: String,
+    argc: USize,
+    status: (U16 | None))
+    ?
+  =>
     let args = env.args
-    match (verb, args.size())
+    match (verb, argc)
     | ("init", 6) | ("run", 8) | ("run", 9) => None
     else error
     end
@@ -101,15 +138,21 @@ actor Main
       let port = args(7)?.u16()?
       if (port == 0) or (port.string() != args(7)?) then error end
       let every: U64 =
-        if args.size() == 9 then
+        if argc == 9 then
           let value = args(8)?.u64(10)?
           if value.string() != args(8)? then error end
           value
         else 2
         end
       let conf = f.MakeCheckpointConfig(dir, "v1", every) as f.CheckpointConfig
-      f.Fitzroy.build_committed_application(
-        env, "Alerts", app, conf, args(6)?, port)
+      match status
+      | let service: U16 =>
+        f.Fitzroy.build_committed_application_with_status(
+          env, "Alerts", app, conf, args(6)?, port, service)
+      else
+        f.Fitzroy.build_committed_application(
+          env, "Alerts", app, conf, args(6)?, port)
+      end
     end
 
 class val _Transaction
