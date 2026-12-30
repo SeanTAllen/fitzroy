@@ -278,4 +278,8 @@ build/release/receiver read alerts-job/ledger "$id"
 
 The first two intervals cover two deposits each. Neither contains a record. On `END` the worker commits checkpoint 3 at position 4. Its only record has frame zero and ordinal 1. The payload decodes to `DepositAlert for a: 6000` followed by a newline. The snapshot uses version 2.
 
-If the job stops early, repeat the serve, run and sender commands with the same IDs, directories and input file. Update both ports. Send `END` again even if the worker resumes at position 4. The worker sends no extra input acknowledgment for checkpoint 3. If the final results exceed the receiver quota, increase `--quota` on restart. All final results share one interval.
+The worker checkpoints every two frames by default. To change the interval, add a frame count after `RECEIVER_PORT` on the `run` command. Use decimal digits without leading zeros. The range is 1 through 18446744073709551615. For example, append `3` to checkpoint after the third deposit. On `END`, the worker saves the fourth deposit and then commits the final alert. The window still contains all four deposits.
+
+A larger interval spreads the cost of a checkpoint over more frames. All output from one checkpoint interval must fit in the receiver quota. The sender can have more input to replay after a crash. You can change the interval on restart.
+
+If the job stops early, repeat the serve, run and sender commands with the same IDs, directories and input file. Update both ports. Send `END` again even if the worker resumes at position 4. The worker sends no extra input acknowledgment for the final window results. If the final results exceed the receiver quota, increase `--quota` on restart. All final results share one interval.

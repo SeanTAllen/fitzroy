@@ -64,7 +64,7 @@ actor Main
             "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]\n" +
             "       alerts_windowed init DIR STREAM_ID MODE RECEIVER_ID\n" +
             "       alerts_windowed run DIR STREAM_ID MODE RECEIVER_ID " +
-            "LINEAGE RECEIVER_PORT")
+            "LINEAGE RECEIVER_PORT [EVERY_FRAMES]")
       env.exitcode(1)
     end
 
@@ -80,8 +80,9 @@ actor Main
 
   fun _committed(env: Env, verb: String) ? =>
     let args = env.args
-    if args.size() != (if verb == "init" then USize(6) else USize(8) end) then
-      error
+    match (verb, args.size())
+    | ("init", 6) | ("run", 8) | ("run", 9) => None
+    else error
     end
     let path = args(2)?
     if (path.size() == 0) or path.contains("\x00") then error end
@@ -99,7 +100,14 @@ actor Main
     else
       let port = args(7)?.u16()?
       if (port == 0) or (port.string() != args(7)?) then error end
-      let conf = f.MakeCheckpointConfig(dir, "v1", 2) as f.CheckpointConfig
+      let every: U64 =
+        if args.size() == 9 then
+          let value = args(8)?.u64(10)?
+          if value.string() != args(8)? then error end
+          value
+        else 2
+        end
+      let conf = f.MakeCheckpointConfig(dir, "v1", every) as f.CheckpointConfig
       f.Fitzroy.build_committed_application(
         env, "Alerts", app, conf, args(6)?, port)
     end

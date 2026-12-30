@@ -22,6 +22,54 @@ class \nodoc\ iso _TestPairLaunch is pt.UnitTest
     h.long_test(time.Nanos.from_seconds(55))
     h.dispose_when_done(_LaunchExample(h, root, _LaunchPair))
 
+class \nodoc\ iso _TestWindowLaunch is pt.UnitTest
+  let _override: Bool
+
+  new iso create(override': Bool) => _override = override'
+
+  fun name(): String =>
+    "integration/committed-launch/window-" +
+      if _override then "three" else "default" end
+
+  fun apply(h: pt.TestHelper) ? =>
+    let root = _RecDir.make(files.FileAuth(h.env.root), "fitz-window-launch-")?
+    h.long_test(time.Nanos.from_seconds(45))
+    h.dispose_when_done(_LaunchExample(h, root, _LaunchWindows(_override)))
+
+class \nodoc\ val _LaunchWindows
+  let _override: Bool
+
+  new val create(override': Bool) => _override = override'
+
+  fun input(): String =>
+    let deposit = "\x00\x00\x00\x11" + _PaymentBody('a', 0, 3000)
+    deposit.repeat_str(5)
+
+  fun run(dir: String, id: String, lineage: String, port: String)
+    : Array[String] val
+  =>
+    if _override then ["run"; dir; "demo"; "count"; id; lineage; port; "3"]
+    else ["run"; dir; "demo"; "count"; id; lineage; port]
+    end
+
+  fun snapshot(id: String, lineage: String): String =>
+    let start =
+      "snapshot 2 " + id + " 5\nbinding " + lineage +
+        " 64656d6f 616c6572742f746578742f31\n"
+    // Frame four closes the first group at 12000. END closes the last at 3000.
+    let group =
+      "record 1 4 1 4465706f736974416c65727420666f7220613a2031323030300a\n"
+    let last =
+      "record 1 0 1 4465706f736974416c65727420666f7220613a20333030300a\n" +
+        "end 5\n"
+    if _override then
+      start + "interval 1 1 3 0\ninterval 1 2 5 1\n" + group +
+        "interval 1 3 5 1\n" + last
+    else
+      start + "interval 1 1 2 0\ninterval 1 2 4 1\n" + group +
+        "interval 1 3 5 0\ninterval 1 4 5 1\n" + last
+    end
+
 primitive \nodoc\ _LaunchSingle
 primitive \nodoc\ _LaunchPair
 
@@ -30,6 +78,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   let _root: files.FilePath
   let _timers: time.Timers = time.Timers
   let _paired: Bool
+  let _windows: (_LaunchWindows | None)
   let _load: (_CommittedLoad | None)
   let _plan: Array[String] val
   let _single: Array[String] val =
@@ -64,17 +113,24 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   new create(
     h: pt.TestHelper,
     root: files.FilePath,
-    mode: (_LaunchSingle | _LaunchPair | _CommittedLoad) = _LaunchSingle)
+    mode: (_LaunchSingle | _LaunchPair | _CommittedLoad | _LaunchWindows)
+      = _LaunchSingle)
   =>
-    _paired = mode isnt _LaunchSingle
+    _windows =
+      match mode
+      | let windows: _LaunchWindows => windows
+      end
     _load =
       match mode
       | let data: _CommittedLoad => data
       end
+    _paired = (mode is _LaunchPair) or (_load isnt None)
     _plan =
       match \exhaustive\ mode
       | _LaunchSingle => _single
       | _LaunchPair => _pair
+      | let _: _LaunchWindows =>
+        ["receiver"; "verify"; "init"; "first"; "snapshot"]
       | let _: _CommittedLoad =>
         [ "receiver"; "verify"; "connect-init"; "listen-init"
           "first"; "snapshot"; "restart"; "final"; "empty"; "unchanged" ]
@@ -112,7 +168,8 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     end
     if _index == _plan.size() then
       let expected =
-        if _paired then " verify snapshot final unchanged"
+        if _windows isnt None then " verify snapshot"
+        elseif _paired then " verify snapshot final unchanged"
         else " verify unbound snapshot final"
         end
       if _seen != expected then
@@ -191,7 +248,11 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       match (_load, _step)
       | (let batch: _CommittedLoad, "first") => _append(batch.input)?
       | (let _: _CommittedLoad, "restart") => _append("b a\n!\n")?
-      | (None, "first") => _append("A a\n!\n")?
+      | (None, "first") =>
+        match _windows
+        | let windows: _LaunchWindows => _append(windows.input())?
+        else _append("A a\n!\n")?
+        end
       | (None, "restart") =>
         _append(if _paired then "a b b\n!\n" else "a b\n!\n" end)?
       end
@@ -213,6 +274,8 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         2,
         "tests",
         ["--fitzroy-storage-helper"; mode; _root.path])
+    | "init" if _windows isnt None =>
+      _spawn(2, "alerts_windowed", ["init"; d; "demo"; "count"; _id])
     | "init" | "repeat" | "used" => _example(["init"; d; _id])
     | "port" => _example(["run"; d; _id; _lineage; "01"; "1"])
     | "interval" => _example(["run"; d; _id; _lineage; "1"; "0"])
@@ -262,7 +325,14 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       _fail("zero port")
     elseif (run_id == 1) and (_receiver_port == 0) then
       _receiver_port = port
-      if _paired then
+      match _windows
+      | let windows: _LaunchWindows =>
+        _spawn(
+          2,
+          "alerts_windowed",
+          windows.run(_path("worker"), _id, _lineage, port.string()),
+          true)
+      | None if _paired =>
         _spawn(
           4,
           "committed_word_count",
@@ -286,7 +356,12 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         return
       end
       _input_port = port
-      if (_step == "empty") and (_load is None) then
+      if _windows isnt None then
+        _spawn(
+          3,
+          "replay_sender",
+          ["127.0.0.1"; port.string(); _path("input"); "demo"; "u32-be"])
+      elseif (_step == "empty") and (_load is None) then
         _spawn(3, "tests", ["--fitzroy-end-sender"; port.string()])
       else
         _spawn(
@@ -427,6 +502,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       let n =
         match _load
         | let batch: _CommittedLoad => batch.position(_step == "first")
+        | None if _windows isnt None => "5"
         else if _step == "first" then "2" else "4" end
         end
       match role
@@ -452,6 +528,9 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     match _step
     | "verify" => return _CommandScript.transcript("unbound", _id)?
     | "unbound" => return _CommandScript.transcript("unbound", _other)?
+    end
+    match _windows
+    | let windows: _LaunchWindows => return windows.snapshot(_id, _lineage)
     end
     match _load
     | let batch: _CommittedLoad =>

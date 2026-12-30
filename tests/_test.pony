@@ -55,6 +55,8 @@ actor \nodoc\ Main is pt.TestList
     _ExternalTests(test)
     _LaunchUsage.tests(test)
     test(_TestCommittedLaunch)
+    test(_TestWindowLaunch(false))
+    test(_TestWindowLaunch(true))
     test(_TestPairLaunch)
     test(_TestCommittedLoadRows)
     test(_TestCommittedLoad)
@@ -261,7 +263,7 @@ actor \nodoc\ Main is pt.TestList
             "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]\n" +
             "       alerts_windowed init DIR STREAM_ID MODE RECEIVER_ID\n" +
             "       alerts_windowed run DIR STREAM_ID MODE RECEIVER_ID " +
-            "LINEAGE RECEIVER_PORT\n"
+            "LINEAGE RECEIVER_PORT [EVERY_FRAMES]\n"
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [all] " +
             "[listen|connect PORT]\n"
@@ -291,6 +293,34 @@ actor \nodoc\ Main is pt.TestList
             program,
             "committed-port",
             ["run"; "."; "demo"; "count"; "id"; "lineage"; "080"],
+            usage))
+        for valid in ["1"; "18446744073709551615"].values() do
+          test(
+            _TestStartup.with_args(
+              program,
+              "committed-interval-" + valid,
+              ["run"; "."; "demo"; "count"; "id"; "lineage"; "1"; valid],
+              "Alerts / Transactions / config / invalid worker lineage\n"))
+        end
+        for bad in ["0"; "03"; "abc"; "18446744073709551616"].values() do
+          test(
+            _TestStartup.with_args(
+              program,
+              "committed-interval-" + bad,
+              ["run"; "."; "demo"; "count"; "id"; "lineage"; "1"; bad],
+              usage))
+        end
+        test(
+          _TestStartup.with_args(
+            program,
+            "committed-run-extra",
+            ["run"; "."; "demo"; "count"; "id"; "lineage"; "1"; "3"; "4"],
+            usage))
+        test(
+          _TestStartup.with_args(
+            program,
+            "committed-init-extra",
+            ["init"; "."; "demo"; "count"; "id"; "3"],
             usage))
         test(
           _TestStartup.with_args(
