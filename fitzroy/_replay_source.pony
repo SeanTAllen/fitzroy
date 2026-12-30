@@ -184,6 +184,13 @@ actor _ReplaySource is
   fun ref _on_closed() =>
     _phase.on_closed(this)
 
+  be entity_count_query(client: _StatusClient) =>
+    match _route
+    | (let local: _ReplaySession, _, _) =>
+      client.entities(local.key_counts())
+    else client.dispose()
+    end
+
   be start_reading() =>
     _phase.start_reading(this)
 

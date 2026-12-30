@@ -19,7 +19,8 @@ primitive \nodoc\ _RecoveryTests
     test(_TestRecoveryUnavailable)
     test(_TestRecoveryWrongFrame)
     test(_TestRecoveryStreamMismatch)
-    test(_TestRecoveryCorruptCheckpoint)
+    test(_TestRecoveryStartupFailure(false))
+    test(_TestRecoveryStartupFailure(true))
     test(_TestRecoverySinkRefused)
     test(_TestRecoveryLocked)
     test(_TestReplaySenderExample)
@@ -329,12 +330,18 @@ class \nodoc\ iso _RecProcNotify is proc.ProcessNotify
     if _expect_listen and (not _port_sent) then
       let text = _out.string()
       try
-        let nl = text.find("\n")?
-        let line = text.trim(0, nl.usize())
+        (let status, let address) =
+          if text.at("status ") then _StatusAddress(text)?
+          else ("", text)
+          end
+        let nl = address.find("\n")?
+        let line = address.trim(0, nl.usize())
         if line.at(_prefix) then
           let port = line.trim(_prefix.size()).u16()?
           _port_sent = true
-          _owner.proc_listening(_run_id, port)
+          if status == "" then _owner.proc_listening(_run_id, port)
+          else (_owner as _RecStatusOwner).proc_status(_run_id, status, port)
+          end
         end
       end
     end
@@ -421,13 +428,13 @@ class \nodoc\ val _CrashCase
         for i in coll.Range[USize].till(0, 100) do
           data.push("w" + (i % 70).string())
         end
-        data.push("w0")
+        data.push("w0 new")
         data.push("w1")
         data
       end
-    marker = "w0, 3\n"
+    marker = "w0, 3\nnew, 1\n"
     checkpoints = [102]
-    expected = "w0, 3\nw1, 3\n"
+    expected = "w0, 3\nnew, 1\nw1, 3\n"
 
   new val window(mode': String) =>
     mode = mode'
@@ -466,7 +473,7 @@ class \nodoc\ val _CrashCase
 
   fun args(port: String, dir: String): Array[String] val =>
     match mode
-    | "" => [port; "checkpoint"; dir; "100"; "s-crash"]
+    | "" => [port; "checkpoint"; dir; "100"; "s-crash"; "status"; "0"]
     | "sliding" => [port; "checkpoint"; dir; "s-crash"]
     else [port; "checkpoint"; dir; "s-crash"; mode]
     end
@@ -498,6 +505,9 @@ actor \nodoc\ _CrashAndResumeRunner is
   var _stage: USize = 0
   var _killed_first: Bool = false
   var _resumed: Bool = false
+  var _status_port: String = ""
+  var _input_port: U16 = 0
+  var _checks: (_StatusChecks | None) = None
   var _first_ack: Bool = false
   var _acks: USize = 0
   var _proc_finished: Bool = false
@@ -535,9 +545,43 @@ actor \nodoc\ _CrashAndResumeRunner is
 
   be proc_listening(run_id: USize, port: U16) =>
     if _stopping or _completed or (run_id != _stage) then return end
+    if _case.mode == "" then
+      _fail("missing replay status address")
+      return
+    end
+    _connect(port)
+
+  be proc_status(run_id: USize, status: String, port: U16) =>
+    if _stopping or _completed or (run_id != _stage) then return end
+    _status_port = status
+    _input_port = port
+    let count: USize =
+      match run_id
+      | 1 => 0
+      | 2 => 70
+      else 71
+      end
+    _checks = _StatusChecks.replay(status, count)
+    _query()
+
+  be failed(reason: String) => _fail(reason)
+
+  be status_received() => _query()
+
+  fun ref _query() =>
+    if _stopping or _completed then return end
+    match _checks
+    | let checks: _StatusChecks =>
+      if checks.start_next(this, _h.env.root) then return end
+      _checks = None
+      if _resumed then _kill() else _connect(_input_port) end
+    else _fail("unexpected status reply")
+    end
+
+  fun ref _connect(port: U16) =>
     _client =
       _TestReplayClient(
-        this, net.TCPConnectAuth(_h.env.root), port, run_id, run_id != 1)
+        this, net.TCPConnectAuth(_h.env.root), port, _stage, _stage != 1)
 
   be client_resume(run_id: USize, pos: U64, stream_id: String) =>
     if _stopping or _completed or (run_id != _stage) then return end
@@ -622,8 +666,12 @@ actor \nodoc\ _CrashAndResumeRunner is
       _sink1.append(text)
       match _case.marker
       | let marker: String =>
-        if _first_ack and (not _killed_first) and _sink1.contains(marker) then
-          _kill()
+        if _first_ack and (not _killed_first) and (_checks is None) and
+          _sink1.contains(marker)
+        then
+          // Frame 101 has reached the sink but only 100 frames are durable.
+          _checks = _StatusChecks.live(_status_port, 71)
+          _query()
         end
       end
     | 2 => _sink2.append(text)
@@ -837,7 +885,11 @@ actor \nodoc\ _FaultPreservesRunner is
   fun ref _launch(run_id: USize) =>
     _stage = run_id
     let args: Array[String] val =
-      [_sink_port.string(); "checkpoint"; _dir.path; "2"; "s-fault"]
+      if (run_id == 2) and _unavail then
+        [ _sink_port.string(); "checkpoint"; _dir.path; "2"; "s-fault"
+          "status"; "0" ]
+      else [_sink_port.string(); "checkpoint"; _dir.path; "2"; "s-fault"]
+      end
     match \exhaustive\ _RecSpawn(_h.env, "word_count", args, this, run_id)
     | let p: proc.ProcessMonitor => _proc = p
     | let err: proc.ProcessError => _fail("spawn failed: " + err.string())
@@ -845,6 +897,21 @@ actor \nodoc\ _FaultPreservesRunner is
 
   be proc_listening(run_id: USize, port: U16) =>
     if _stopping or _completed or (run_id != _stage) then return end
+    if (run_id == 2) and _unavail then
+      _fail("missing replay status address")
+      return
+    end
+    _connect(run_id, port)
+
+  be proc_status(run_id: USize, status: String, port: U16) =>
+    if _stopping or _completed or (run_id != _stage) then return end
+    if (run_id != 2) or (not _unavail) then
+      _fail("unexpected replay status address")
+      return
+    end
+    _connect(run_id, port)
+
+  fun ref _connect(run_id: USize, port: U16) =>
     _client =
       _TestReplayClient(this, net.TCPConnectAuth(_h.env.root), port, run_id)
 
@@ -1140,29 +1207,40 @@ actor \nodoc\ _StreamMismatchRunner is
     end
     _cleanup_dir()
 
-class \nodoc\ iso _TestRecoveryCorruptCheckpoint is pt.UnitTest
-  fun name(): String => "integration/recovery/corrupt-checkpoint"
+class \nodoc\ iso _TestRecoveryStartupFailure is pt.UnitTest
+  let _occupied: Bool
+
+  new iso create(occupied: Bool) => _occupied = occupied
+
+  fun name(): String =>
+    if _occupied then "integration/recovery/status-occupied"
+    else "integration/recovery/corrupt-checkpoint"
+    end
 
   fun apply(h: pt.TestHelper) ? =>
     let dir = _RecDir.make(files.FileAuth(h.env.root), "fitz-rec-corrupt-")?
     h.long_test(time.Nanos.from_seconds(25))
-    let runner = _CorruptCheckpointRunner(h, dir)
+    let runner = _RecoveryStartupRunner(h, dir, _occupied)
     h.dispose_when_done(runner)
 
-actor \nodoc\ _CorruptCheckpointRunner is
+actor \nodoc\ _RecoveryStartupRunner is
   (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
   let _h: pt.TestHelper
   let _dir: files.FilePath
+  let _occupied: Bool
   var _receiver: _MultiReceiver
   var _sink_port: U16 = 0
   var _proc: (proc.ProcessMonitor | None) = None
   var _client: (_TestReplayClient | None) = None
   var _stage: USize = 0
+  var _marker_seen: Bool = false
+  var _probe_done: Bool = false
   var _stopping: Bool = false
   var _completed: Bool = false
   var _cleaned: Bool = false
 
-  new create(h: pt.TestHelper, dir: files.FilePath) =>
+  new create(h: pt.TestHelper, dir: files.FilePath, occupied: Bool) =>
+    _occupied = occupied
     _h = h
     _dir = dir
     _receiver = _MultiReceiver(this, net.TCPListenAuth(h.env.root))
@@ -1179,7 +1257,13 @@ actor \nodoc\ _CorruptCheckpointRunner is
   fun ref _launch(run_id: USize) =>
     _stage = run_id
     let args: Array[String] val =
-      [_sink_port.string(); "checkpoint"; _dir.path; "2"; "s-corrupt"]
+      if run_id == 1 then
+        [_sink_port.string(); "checkpoint"; _dir.path; "2"; "s-corrupt"]
+      else
+        let port = if _occupied then _sink_port.string() else "0" end
+        [ _sink_port.string(); "checkpoint"; _dir.path; "2"; "s-corrupt"
+          "status"; port ]
+      end
     match \exhaustive\
       _RecSpawn(_h.env, "word_count", args, this, run_id, run_id == 1)
     | let p: proc.ProcessMonitor => _proc = p
@@ -1209,13 +1293,25 @@ actor \nodoc\ _CorruptCheckpointRunner is
   be client_failed(run_id: USize, reason: String) =>
     _fail("client " + run_id.string() + ": " + reason)
 
-  be sink_received(conn_id: USize, text: String) => None
+  be sink_received(conn_id: USize, text: String) =>
+    // Only the probe sends a zero byte. Output from run 1 can arrive late.
+    if _stopping or _completed or (text != "\x00") then return end
+    if conn_id != 1 then
+      _fail("worker connected to the sink before the probe")
+      return
+    end
+    _marker_seen = true
+    if _probe_done then _succeed() end
+
+  be status_received() =>
+    if _stopping or _completed then return end
+    _probe_done = true
+    if _marker_seen then _succeed() end
+
+  be failed(reason: String) => _fail(reason)
   be sink_closed(conn_id: USize) => None
   be sink_failed(reason: String) => _fail(reason)
-
-  be sink_unused_ok() =>
-    if _stopping or _completed then return end
-    _succeed()
+  be sink_unused_ok() => None
 
   be proc_done(
     run_id: USize,
@@ -1236,7 +1332,7 @@ actor \nodoc\ _CorruptCheckpointRunner is
     | 1 =>
       match status
       | let ex: proc.Exited if ex.exit_code() == 0 =>
-        if not _CorruptDigest(_dir) then
+        if (not _occupied) and (not _CorruptDigest(_dir)) then
           _fail("failed to corrupt current checkpoint")
           return
         end
@@ -1246,13 +1342,19 @@ actor \nodoc\ _CorruptCheckpointRunner is
       else _fail("run 1 failed: " + err)
       end
     | 2 =>
-      let want = "checkpoint / read / invalid checkpoint image"
+      let want =
+        if _occupied then "status / listen failed"
+        else "checkpoint / read / invalid checkpoint image"
+        end
       match status
       | let ex: proc.Exited if (ex.exit_code() == 1) and
           err.contains(want) and (out.size() == 0)
       =>
-        _receiver.verify_unused()
-      else _fail("run 2 expected digest failure, got " + status.string() +
+        // A worker connection can still await acceptance after process exit.
+        // The new listener must accept the probe as its first connection.
+        _StatusQuery(
+          this, _h.env.root, _sink_port.string(), "" where request = "\x00")
+      else _fail("run 2 expected " + want + ", got " + status.string() +
         " out=" + out + " err=" + err)
       end
     end

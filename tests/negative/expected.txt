@@ -117,6 +117,10 @@ argument not assignable to parameter
 argument not assignable to parameter
           env, "Typed", plain_full, checkpoint, peer)
 argument not assignable to parameter
+          env, "Typed", plain_full, checkpoint, 0)
+too many arguments
+          env, "Typed", replay_app, checkpoint, 0, peer)
+argument not assignable to parameter
           env, "Typed", replay_app, checkpoint, f.WorkerConfig.listen("v1", 0))
 argument not assignable to parameter
           env, "Typed", replay_app, checkpoint, f.MakePeerConfig.connect(1))

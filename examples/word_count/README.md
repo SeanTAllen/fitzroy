@@ -106,13 +106,19 @@ build/release/word_count verify "$SAVED" demo-stream
 
 Check that both commands exit successfully. Both lines must start with `checkpoint 2 no-marker` and end with the same digest. Word Count has no windows, so it saves no final window marker. Verification uses the application codecs and opens no sockets.
 
-Restart the receiver. In the worker terminal, start the original worker again.
+Restart the receiver. In the worker terminal, start the original worker again. Add `status 0` to count the distinct words restored from the checkpoint. With checkpoints, this option works only on a single worker.
 
 ```sh
-build/release/word_count 9001 checkpoint "$CKPT_DIR" 1 demo-stream
+build/release/word_count 9001 checkpoint "$CKPT_DIR" 1 demo-stream status 0
 ```
 
-In the sender terminal, append one frame. Use the new listening port for `PORT`.
+In the sender terminal, replace `STATUS_PORT` with the number from the `status` line. Run the query and start the sender promptly. The 30-second startup deadline includes the time to connect to the sink and open the input listener.
+
+```sh
+build/release/external_sender --json --external 127.0.0.1:STATUS_PORT --type state-entity-count-query
+```
+
+The reply `{"2":2}` shows that stage 2 holds both keys before the sender connects. Append one frame. Use the new listening port for `PORT`.
 
 ```sh
 printf 'blue\n' >> "$INPUT"

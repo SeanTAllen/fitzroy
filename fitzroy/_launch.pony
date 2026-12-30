@@ -18,6 +18,7 @@ interface val _Launch
 
   fun val apply(env: Env, name: String, status: (U16 | None) = None)
   fun val bind_plain(): _Driver
+  fun local_status(port: (U16 | None)): ((U16, _Partitions) | None)
   fun endpoints(): (_Endpoints | String)
   fun edges(codecs: _Registrations): (Array[_Edge] | String)
 
@@ -130,6 +131,11 @@ class val _Direct[A: Any val] is _Launch
   fun val bind_checkpoint(slots: Array[_StateSlot]): _Head =>
     _input.bind(_Write[A](_output._encode_with()) where slots = slots)
 
+  fun local_status(port: (U16 | None)): ((U16, _Partitions) | None) =>
+    match port
+    | let number: U16 => (number, _Partitions.local(_input))
+    end
+
   fun val bind_plain(): _Driver =>
     _Driver(_input.bind(_Outputs.bind[A](_output, _rest)))
 
@@ -142,11 +148,7 @@ class val _Direct[A: Any val] is _Launch
         match \exhaustive\ endpoints()
         | let config: _Endpoints =>
           let input = recover iso _PlainInput(this) end
-          let monitor =
-            match status
-            | let port: U16 => (port, _Partitions.local(_input))
-            end
-          _Run(env, prefix, config, consume input, monitor)
+          _Run(env, prefix, config, consume input, local_status(status))
           return
         | let reason: String => reason
         end
@@ -284,12 +286,14 @@ primitive _ReplayLaunch
     env: Env,
     name: String,
     launch: _Launch,
-    checkpoint: CheckpointConfig)
+    checkpoint: CheckpointConfig,
+    status: (U16 | None) = None)
   =>
     let prefix = launch.label(name)
     match \exhaustive\ prepare(name, launch, checkpoint)
     | (let config: _Endpoints, let session: _ReplaySession iso) =>
-      _Run.recoverable(env, prefix, config, consume session)
+      _Run.recoverable(
+        env, prefix, config, consume session, launch.local_status(status))
     | let reason: String =>
       env.err.print(prefix + " / " + reason)
       env.exitcode(1)

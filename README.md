@@ -359,10 +359,19 @@ Check both process exit codes. Each worker prints `records COUNT` on success. Wi
 
 ### Query cluster status
 
-Use `Fitzroy.build_application_with_status` for one plain TCP input. Choose an available loopback port with zero or specify a port number. Use a different port number from the source, each sink and the peer, even on different hosts. The worker checks the assigned number before it opens data connections. A conflict stops startup. If the OS assigns a conflicting number, retry with a different port.
+Use `Fitzroy.build_application_with_status` for one plain TCP input. For one replay worker with a raw TCP sink, use `Fitzroy.build_recoverable_application_with_status`. The replay worker opens the status listener after it restores the checkpoint and before it connects to the sink.
+
+Choose an available loopback port with zero or specify a port number. Use a different port number from the source, each sink and the peer, even on different hosts. The worker checks the assigned number before it opens data connections. A conflict stops startup. If the OS assigns a conflicting number, retry with a different port.
 
 ```pony
 f.Fitzroy.build_application_with_status(env, "Word Count", app, 0, worker)
+```
+
+For replay, pass the replayable application and its checkpoint configuration.
+
+```pony
+f.Fitzroy.build_recoverable_application_with_status(
+  env, "Word Count", replay_app, checkpoint, 0)
 ```
 
 The worker prints `status 127.0.0.1 PORT` before its peer or source address. Keep track of which process printed each address. The status listener accepts up to eight simultaneous connections. Each connection has five seconds to complete one query. For cluster status, send the six bytes `00 00 00 02 00 09` in hexadecimal. The worker sends one reply and closes the connection. A malformed query stops only that connection.
@@ -392,7 +401,7 @@ The first two replies contain two JSON objects. `state_partitions` covers keyed 
 
 The assignments are available when the status listener opens. They do not show whether setup succeeded or whether the workers have compared job descriptions. For a two-worker job, check cluster status on both workers before treating the pipeline as running.
 
-To count the keys that this worker holds, send `00 00 00 02 00 15`. Reply ID 22 maps each local state stage position to its current number of keys. Each stage starts with zero keys. A window counts each key once, even when it holds several panes or an empty accumulator. When an ephemeral window removes a key, the count decreases.
+To count the keys that this worker holds, send `00 00 00 02 00 15`. Reply ID 22 maps each local state stage position to its current number of keys. A new stage starts with zero keys. A replay worker can report restored keys before a sender connects. During processing the count includes changes since the last checkpoint. A restart can undo those changes. A window counts each key once, even when it holds several panes or an empty accumulator. When an ephemeral window removes a key, the count decreases.
 
 The worker reads all its counts in one actor turn. A query can run between outputs of the same input frame. Replies from different workers can cover different points in the stream. See [Count distinct words](examples/word_count/#count-distinct-words) for a live example.
 

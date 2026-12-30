@@ -221,7 +221,7 @@ actor \nodoc\ Main is pt.TestList
     let words =
       "usage: word_count SINK_PORT " +
         "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
-        "EVERY_FRAMES STREAM_ID [listen|connect PORT]]\n" +
+        "EVERY_FRAMES STREAM_ID [listen|connect|status PORT]]\n" +
         "       word_count verify DIR STREAM_ID\n" +
         "       word_count archive ARCHIVE LEAF STREAM_ID\n"
     test(
@@ -365,8 +365,8 @@ actor \nodoc\ Main is pt.TestList
     test(
       _TestStartup.with_args(
         "word_count",
-        "checkpoint-status",
-        ["1"; "checkpoint"; "."; "1"; "s"; "status"; "0"],
+        "checkpoint-status-missing",
+        ["1"; "checkpoint"; "."; "1"; "s"; "status"],
         words))
     test(
       _TestStartup.with_args(
@@ -569,7 +569,13 @@ actor \nodoc\ Main is pt.TestList
     _CoordCrashTests(test)
 
   fun tag _peer_cli(test: pt.PonyTest, usage: String) =>
-    for role in ["listen"; "connect"].values() do
+    for role in ["listen"; "connect"; "status"].values() do
+      test(
+        _TestStartup.with_args(
+          "word_count",
+          "ckpt-" + role + "-status",
+          ["1"; "checkpoint"; "."; "1"; "s"; role; "1"; "status"; "0"],
+          usage))
       for port in ["080"; "65536"; "http"].values() do
         test(
           _TestStartup.with_args(

@@ -297,15 +297,18 @@ class \nodoc\ iso _TestReplayLaunch is pt.UnitTest
         error
       end
     h.assert_false(s1_session.needs_restore())
+    h.assert_array_eq[USize]([0], s1_session.key_counts() as Array[USize] val)
     for key in ["k1"; "k2"; "k3"].values() do
       let _ = s1_session.driver_start(key.array())
       h.assert_true(s1_session.driver_written())
     end
+    h.assert_array_eq[USize]([3], s1_session.key_counts() as Array[USize] val)
     h.assert_true(s1_session.start_checkpoint() is None)
     var snap_steps: USize = 0
     var saved: U64 = 0
     while true do
       snap_steps = snap_steps + 1
+      h.assert_array_eq[USize]([3], s1_session.key_counts() as Array[USize] val)
       match \exhaustive\ s1_session.step_checkpoint()
       | _StepProgress => None
       | let pos: U64 =>
@@ -318,7 +321,9 @@ class \nodoc\ iso _TestReplayLaunch is pt.UnitTest
     end
     h.assert_true(snap_steps > 1)
     h.assert_eq[U64](3, saved)
+    h.assert_array_eq[USize]([3], s1_session.key_counts() as Array[USize] val)
     s1_session.dispose()
+    h.assert_true(s1_session.key_counts() is _CountsUnavailable)
 
     let other_stream_app = _replay_app("127.0.0.1", 9001, "s2")
     h.assert_eq[String](
@@ -350,6 +355,7 @@ class \nodoc\ iso _TestReplayLaunch is pt.UnitTest
     var restored_pos: U64 = 0
     while true do
       restore_steps = restore_steps + 1
+      h.assert_true(restored.key_counts() is _CountsUnavailable)
       match \exhaustive\ restored.step_restore()
       | _StepProgress => None
       | let pos: U64 =>
@@ -364,6 +370,7 @@ class \nodoc\ iso _TestReplayLaunch is pt.UnitTest
     h.assert_eq[U64](3, restored_pos)
     let restored_ref: _ReplaySession = consume restored
     h.assert_false(restored_ref.needs_restore())
+    h.assert_array_eq[USize]([3], restored_ref.key_counts() as Array[USize] val)
     h.assert_false(restored_ref.has_unsaved_work())
     h.assert_eq[U64](3, restored_ref.completed())
     match restored_ref.driver_start("k1".array())
@@ -371,6 +378,7 @@ class \nodoc\ iso _TestReplayLaunch is pt.UnitTest
       h.assert_eq[String]("2", String.from_array(_Join(chunks)))
     else h.fail("expected restored counter value 2 for k1")
     end
+    h.assert_array_eq[USize]([3], restored_ref.key_counts() as Array[USize] val)
     restored_ref.dispose()
 
     let cur_file = files.FilePath.from(stream_dir, "current", stream_dir.caps)?
@@ -401,6 +409,7 @@ class \nodoc\ iso _TestReplayLaunch is pt.UnitTest
       end
     end
     h.assert_eq[String]("checkpoint / read / invalid checkpoint image", bad_err)
+    h.assert_true(bad_restore.key_counts() is _CountsUnavailable)
     let after_bad_restore = _Storage.open(stream_dir) as _CheckpointStore
     after_bad_restore.dispose()
 
@@ -431,6 +440,7 @@ class \nodoc\ iso _TestReplayLaunch is pt.UnitTest
       end
     end
     h.assert_eq[String]("checkpoint / storage / injected write fail", ops_err)
+    h.assert_array_eq[USize]([1], ops_session.key_counts() as Array[USize] val)
     h.assert_false(files.FilePath.from(ops_dir, "pending")?.exists())
     ops_session.dispose()
     let ops_lock = _Storage.open(ops_dir) as _CheckpointStore

@@ -101,6 +101,13 @@ class _ReplaySession
 
   fun stream_id(): String => _stream_id
 
+  fun key_counts(): (Array[USize] val | _CountsUnavailable) =>
+    match \exhaustive\ _state
+    | let ready: _SessionReady box => ready.driver.key_counts()
+    | let cp: _SessionCheckpointing box => cp.driver.key_counts()
+    | let _: _SessionRestoring box | _SessionDisposed => _CountsUnavailable
+    end
+
   fun needs_restore(): Bool =>
     match \exhaustive\ _state
     | let _: _SessionRestoring box => true
