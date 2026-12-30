@@ -219,14 +219,14 @@ class \nodoc\ iso _TestSlideProgress is pt.UnitTest
     var i: U64 = 0
     while i < 130 do
       let result = dense.receive("x", i, i, _DropLate, out, 1)
-      h.assert_eq[USize](0, (result as Array[ByteSeq] val).size())
+      h.assert_true(result is _SkipWindow)
       i = i + 1
     end
     let pending = dense.receive("x", 130, 130, _DropLate, out, 1) as _Pending
-    h.assert_eq[USize](0, (pending.pull() as Array[ByteSeq] val).size())
-    h.assert_eq[USize](0, (pending.pull() as Array[ByteSeq] val).size())
+    h.assert_true(pending.pull() is _SkipWindow)
+    h.assert_true(pending.pull() is _SkipWindow)
     _Value(h, pending.pull() as _Result, "a/129/130")
-    h.assert_eq[USize](0, (pending.pull() as Array[ByteSeq] val).size())
+    h.assert_true(pending.pull() is _SkipWindow)
     h.assert_true(pending.pull() is None)
 
     let width = U64.max_value() / 4
@@ -236,9 +236,9 @@ class \nodoc\ iso _TestSlideProgress is pt.UnitTest
     sparse.receive("x", 0, 0, _DropLate, out, 1)
     let far = width * 2
     let many = sparse.receive("x", far, far, _DropLate, out, 1) as _Pending
-    h.assert_eq[USize](0, (many.pull() as Array[ByteSeq] val).size())
+    h.assert_true(many.pull() is _SkipWindow)
     h.assert_eq[U64](1, sparse.start)
-    h.assert_eq[USize](0, (many.pull() as Array[ByteSeq] val).size())
+    h.assert_true(many.pull() is _SkipWindow)
     h.assert_eq[U64](2, sparse.start)
 
 class \nodoc\ iso _TestSlideSweep is pt.UnitTest
@@ -254,7 +254,7 @@ class \nodoc\ iso _TestSlideSweep is pt.UnitTest
     step.accept("a", 1, 10)
     clock.stamp(120)
     step.sweep(89, false)
-    h.assert_eq[USize](0, (step.pull() as Array[ByteSeq] val).size())
+    h.assert_true(step.pull() is _SkipWindow)
     h.assert_true(step.pull() is None)
     step.sweep(90, false)
     _SlideResults(
@@ -287,7 +287,7 @@ class \nodoc\ iso _TestSlideSweep is pt.UnitTest
       | let pending: _Pending =>
         closed = closed + 1
         _SlideResults(h, pending, ["a/97/0"])?
-      | let buffers: Array[ByteSeq] val => h.assert_eq[USize](0, buffers.size())
+      | _SkipWindow => None
       else error
       end
     end

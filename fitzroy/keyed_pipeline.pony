@@ -46,10 +46,10 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     Group each key by count or time. Allow at most max_keys retained
     keys. Only ephemeral windows release keys during a run. Use one
     window stage on one worker. For replay, use an aligned range,
-    count or ephemeral window with an event time decoder and a raw
-    TCP sink. Supply a codec for the accumulator. Replay checks each
-    ephemeral key on its own updates and at END. A result can feed
-    another computation or a sink.
+    count or ephemeral window with an event time decoder. Use a raw
+    TCP sink or a committed sink. Supply a codec for the accumulator.
+    Replay checks each ephemeral key on its own updates and at END.
+    A result can feed another computation or a sink.
     """
     Pipeline[B, R]._from(
       _name,

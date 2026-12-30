@@ -44,7 +44,7 @@ Each of two workers keeps a subtotal per user for its own TCP source. Both branc
 
 ## [alerts_windowed](alerts_windowed/)
 
-Totals five seconds of transactions per user and drops late transactions by default. Use `fire` to check late transactions separately or `oldest` to add them to the open window. Use `sliding` to show the window end, `count` to group up to four transactions or `ephemeral` to expire keys. With `checkpoint`, the worker uses a `StateCodec` to save totals for sliding windows by default, or for the window type you select with `tumbling`, `count` or `ephemeral` after the stream ID.
+Totals five seconds of transactions per user and drops late transactions by default. Use `fire` to check late transactions separately or `oldest` to add them to the open window. Use `sliding` to show the window end, `count` to group up to four transactions or `ephemeral` to expire keys. Use `checkpoint` to save totals with a `StateCodec`, or `init` and `run` to commit alerts for sliding, tumbling, count or ephemeral windows.
 
 ## [market_spread](market_spread/)
 

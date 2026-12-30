@@ -51,28 +51,28 @@ class \nodoc\ iso _TestCountWatermark is pt.UnitTest
         _Word, _WindowCount, 2, 2, "count / ", clock, _Write[String](_Text))
     h.assert_eq[U64](5_000_000_000, step.interval())
     clock.stamp(10)
-    _skip(h, step("a", 1))?
+    _skip(h, step("a", 1))
     clock.stamp(50)
-    _skip(h, step("b", 2))?
+    _skip(h, step("b", 2))
     clock.stamp(20)
     _Value(h, step("b", 3), "b/20/2")
     // The source stamps this frame before a filter discards it.
     clock.stamp(90)
     step.sweep(1, false)
-    let one = step.pull() as Array[ByteSeq] val
-    let two = step.pull() as Array[ByteSeq] val
-    if one.size() == 0 then
+    let one = step.pull() as _Result
+    let two = step.pull() as _Result
+    if one is _SkipWindow then
       _Value(h, two, "a/50/1")
     else
       _Value(h, one, "a/50/1")
-      _skip(h, two)?
+      _skip(h, two)
     end
     h.assert_true(step.pull() is None)
     step.sweep(2, true)
     h.assert_true(step.pull() is None)
 
     clock.stamp(5)
-    _skip(h, step("b", 5))?
+    _skip(h, step("b", 5))
     step.sweep(3, false)
     _Value(h, step.pull() as _Result, "b/90/1")
     h.assert_true(step.pull() is None)
@@ -80,10 +80,10 @@ class \nodoc\ iso _TestCountWatermark is pt.UnitTest
 
     clock.stamp(U64.max_value())
     for i in [as U64: 7; 9].values() do
-      _skip(h, step("a", i))?
+      _skip(h, step("a", i))
       _Value(h, step("a", i + 1), "a/18446744073709551615/2")
     end
-    _skip(h, step("a", 11))?
+    _skip(h, step("a", 11))
     step.sweep(4, true)
     _Value(h, step.pull() as _Result, "a/18446744073709551615/1")
     h.assert_true(step.pull() is None)
@@ -96,8 +96,8 @@ class \nodoc\ iso _TestCountWatermark is pt.UnitTest
     single.sweep(0, true)
     h.assert_true(single.pull() is None)
 
-  fun _skip(h: pt.TestHelper, result: _Result) ? =>
-    h.assert_eq[USize](0, (result as Array[ByteSeq] val).size())
+  fun _skip(h: pt.TestHelper, result: _Result) =>
+    h.assert_true(result is _SkipWindow)
 
 class \nodoc\ iso _TestCountPath is pt.UnitTest
   fun name(): String => "windows/count-path"

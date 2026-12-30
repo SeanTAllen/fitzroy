@@ -24,6 +24,7 @@ class \nodoc\ iso _TestCodec is pt.UnitTest
     expected: Array[String] val)
   =>
     match \exhaustive\ result
+    | _SkipWindow => h.fail("missing window result")
     | let _: _Batch => h.fail("unexpected sink group")
     | let buffers: Array[ByteSeq] val =>
       let actual = Array[String]

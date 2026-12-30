@@ -152,9 +152,7 @@ class \nodoc\ iso _TestWindowTime is pt.UnitTest
       "window / timestamp out of range", step.accept("a", 8, 186) as String)
 
   fun _silent(h: pt.TestHelper, action: (_Result | None)) =>
-    try h.assert_eq[USize](0, (action as Array[ByteSeq] val).size())
-    else h.fail("expected an empty output")
-    end
+    h.assert_true(action is _SkipWindow)
 
 class \nodoc\ iso _TestWindowDriver is pt.UnitTest
   fun name(): String => "windows/driver"
@@ -277,8 +275,8 @@ class \nodoc\ iso _TestWindowProgress is pt.UnitTest
     step.sweep(102, false)
     var emitted: USize = 0
     for i in [as USize: 1; 2].values() do
-      let buffers = step.pull() as Array[ByteSeq] val
-      if buffers.size() > 0 then
+      let buffers = step.pull() as _Result
+      if buffers isnt _SkipWindow then
         _Value(h, buffers, "a/9/1")
         emitted = emitted + 1
       end

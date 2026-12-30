@@ -150,6 +150,25 @@ class _Driver
     | let head: _WindowHead => head.control
     end
 
+  fun finalized(): Bool =>
+    match _head
+    | let head: _WindowHead box =>
+      match head.control
+      | let w: _FinalWindow box => w.finalized()
+      else false
+      end
+    else false
+    end
+
+  fun ref flush_windows(): Bool =>
+    if _completed == 0 then return false end
+    match windows()
+    | let w: _FinalWindow if not w.finalized() =>
+      sweep(w, 0, true)
+      true
+    else false
+    end
+
   fun ref sweep(control: _WindowControl, now: U64, ending: Bool) =>
     if not idle() then _Unreachable() end
     control.sweep(now, ending)
@@ -185,6 +204,7 @@ class _Driver
 
   fun ref _accept(result: _Result): _Action =>
     match \exhaustive\ result
+    | _SkipWindow => None
     | let child: _Pending =>
       _stack.push(child)
       None

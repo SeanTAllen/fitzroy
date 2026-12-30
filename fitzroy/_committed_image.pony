@@ -19,7 +19,7 @@ primitive _CommittedImage
     max_bytes: USize = 262_144)
     : (_Snapshot | String)
   =>
-    if not _agrees(spec, confirmed, prepared, pause.position) then
+    if not _agrees(spec, confirmed, prepared, driver, pause.position) then
       return "checkpoint / write / inconsistent output decision"
     end
     let plan =
@@ -55,12 +55,17 @@ primitive _CommittedImage
     spec: _CommittedSpec,
     confirmed: _WorkerDecision,
     prepared: _OutputPrepared,
+    driver: _Driver box,
     position: U64)
     : Bool
   =>
     try
       _agrees_with(
-        spec.binding(confirmed.binding.lineage)?, confirmed, prepared, position)
+        spec.binding(confirmed.binding.lineage)?,
+        confirmed,
+        prepared,
+        position,
+        driver.finalized())
     else false
     end
 
@@ -68,7 +73,8 @@ primitive _CommittedImage
     expected: _LedgerBinding,
     confirmed: _WorkerDecision,
     prepared: _OutputPrepared,
-    position: U64)
+    position: U64,
+    finalized: Bool = false)
     : Bool
   =>
     let binding = confirmed.binding
@@ -80,7 +86,8 @@ primitive _CommittedImage
       _SameHead(prior.head, confirmed.receipt) and (prior.next is None) and
       prepared.prior.can_advance() and vote.binding.matches(binding) and
       (vote.epoch == confirmed.session) and (vote.position == position) and
-      (not vote.terminal()) and vote.valid() and vote.follows(confirmed.receipt)
+      (vote.terminal() == finalized) and vote.valid() and
+      vote.follows(confirmed.receipt)
 
   // Check the image against the reservation from before this restart.
   // Advancing first could make a future decision look valid on retry.
@@ -123,7 +130,11 @@ class _CommittedRestore
   fun ref step(): (_StepProgress | (_Driver iso^, _LedgerReceipt) | String) =>
     match \exhaustive\ _restore.step()
     | _StepProgress => _StepProgress
-    | let driver: _Driver iso => (consume driver, _receipt)
+    | let driver: _Driver iso =>
+      if driver.finalized() != _receipt.terminal() then
+        return "checkpoint / read / inconsistent final interval"
+      end
+      (consume driver, _receipt)
     | let reason: String => reason
     end
 

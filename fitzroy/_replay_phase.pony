@@ -65,6 +65,18 @@ primitive _ReplayOps
       fail(ctx, "checkpoint / ack failed")
     end
 
+  fun end_input(ctx: _ReplayContext) =>
+    match \exhaustive\ ctx.flush_windows()
+    | let reason: String => fail(ctx, reason)
+    | true =>
+      ctx.set_phase(_ReplayFlushing)
+      ctx.schedule_resume()
+    | false =>
+      if ctx.has_unsaved_work() then start_checkpoint(ctx, true)
+      else enter_ended(ctx)
+      end
+    end
+
   fun enter_ended(ctx: _ReplayContext) =>
     ctx.set_phase(_ReplayEnded)
     // Unmute before graceful close so TCPConnection does not fall back to
@@ -106,13 +118,17 @@ primitive _ReplayOps
   fun progress(ctx: _ReplayContext, phase: _ReplayPhase, reply: _WorkerReply) =>
     match (phase, reply)
     | (_, let err: String) => fail(ctx, err)
+    | (_ReplayFlushing, _WorkerPending)
+    | (_ReplayFlushing, let _: _WorkerIdle) => ctx.schedule_resume()
     | (_ReplayWaitingSink, _WorkerPending)
     | (_ReplayWaitingSink, let _: _WorkerIdle) =>
       _ReplayWaitingSink.credited(ctx)
     | (let p: _ReplayPreparingDownstream, _StepProgress) =>
       p.prepared(ctx)
     | (let c: _ReplayCommittingDownstream, let r: _WorkerConfirmed) =>
-      send_ack(ctx, r.position, c.ending)
+      if r.terminal then enter_ended(ctx)
+      else send_ack(ctx, r.position, c.ending)
+      end
     else fail(ctx, "output / unexpected replay reply")
     end
 
@@ -286,14 +302,7 @@ primitive _ReplayReading is _ReplayPhase
           _ReplayOps.fail(ctx, "input / unexpected data after end")
           return
         end
-        if ctx.flush_windows() then
-          ctx.set_phase(_ReplayFlushing)
-          ctx.schedule_resume()
-        elseif ctx.has_unsaved_work() then
-          _ReplayOps.start_checkpoint(ctx, true)
-        else
-          _ReplayOps.enter_ended(ctx)
-        end
+        _ReplayOps.end_input(ctx)
       | let unavail: _ReplayUnavailable =>
         _ReplayOps.fail(
           ctx,
@@ -519,7 +528,7 @@ class val _ReplaySendingAck is _ReplayPhase
       if not ctx.frames_empty() then
         _ReplayOps.fail(ctx, "input / unexpected data after end")
       else
-        _ReplayOps.enter_ended(ctx)
+        _ReplayOps.end_input(ctx)
       end
     else
       ctx.set_phase(_ReplayReading)

@@ -37,6 +37,12 @@ class \nodoc\ iso _TestCommittedGuard is pt.UnitTest
       token,
       inconsistent,
       "foreign genesis")
+    let ordinary: _Driver = job.replay._bind_at(head.position)
+    let paused = ordinary.pause() as _DriverPause
+    let final = l.second(b, 7 where pos = head.position)
+    h.assert_true(final.follows(head))
+    _reject(
+      h, job, d, f.prepared(d, final), ordinary, paused, inconsistent, "END")
     let cases_bad =
       [
         f.prepared(foreign, vote)

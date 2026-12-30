@@ -121,6 +121,7 @@ class val _CheckpointSpec
   let description: String
   let limits: Array[USize] val
   let stream_id: String
+  let windowed: Bool
   let _launch: _CheckpointBinder
 
   new val create(
@@ -133,16 +134,24 @@ class val _CheckpointSpec
     ?
   =>
     description = _CheckpointDescribe(name, revision, source, desc, stages)?
+    var has_window = false
     let built = recover trn Array[USize] end
     for stage in stages.values() do
       match \exhaustive\ stage
       | let keyed: _KeyedStage => built.push(keyed.limit)
-      | let w: _PaneStage => built.push(w.limit())
-      | let g: _GroupStage => built.push(g.limit())
-      | let e: _EphemeralStage => built.push(e.limit())
+      | let w: _PaneStage =>
+        has_window = true
+        built.push(w.limit())
+      | let g: _GroupStage =>
+        has_window = true
+        built.push(g.limit())
+      | let e: _EphemeralStage =>
+        has_window = true
+        built.push(e.limit())
       | let _: _StatelessStage => None
       end
     end
+    windowed = has_window
     limits = consume built
     stream_id =
       match \exhaustive\ desc

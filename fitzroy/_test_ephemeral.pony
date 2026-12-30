@@ -22,7 +22,7 @@ class \nodoc\ _Sessions
     if expected.size() > 0 then
       _Value(_h, result, expected)
     else
-      _h.assert_eq[USize](0, (result as Array[ByteSeq] val).size())
+      result as _SkipWindow
     end
 
   fun ref full(key: String, stamp: U64, limit: USize) ? =>
@@ -45,13 +45,12 @@ class \nodoc\ _Sessions
     while true do
       match \exhaustive\ _step.pull()
       | None => break
+      | _SkipWindow => None
       | let buffers: Array[ByteSeq] val =>
-        if buffers.size() > 0 then
-          _h.assert_eq[USize](1, buffers.size())
-          let value = buffers(0)? as String
-          let i = remaining.find(value where predicate = {(a, b) => a == b })?
-          remaining.delete(i)?
-        end
+        _h.assert_eq[USize](1, buffers.size())
+        let value = buffers(0)? as String
+        let i = remaining.find(value where predicate = {(a, b) => a == b })?
+        remaining.delete(i)?
       else error
       end
       pulls = pulls + 1

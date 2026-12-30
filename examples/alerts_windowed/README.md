@@ -236,3 +236,46 @@ DepositAlert for a: 6000
 ```
 
 A pause leaves the window open. Replay checks each user only on that user's transactions and at `END`. If the worker stops after it saves two deposits, restart the receiver and repeat the worker and sender commands with the same directory, file and stream ID. Update the port. The worker restores the first 3000 and adds the last two deposits. A crash before the final save can repeat the alert.
+
+## Commit window results
+
+Use a current [receiver](../receiver/) and snapshot reader. Choose `count`, `sliding`, `tumbling` or `ephemeral`. Use the same mode for initialization and each run. The commands below use the four deposits of 1500 from the sliding window example. Keep the file named by `$frames` in the sender terminal.
+
+Create a new job in the receiver terminal. Save both IDs outside the two directories. Keep durable copies before you start the job.
+
+```sh
+mkdir -m 700 alerts-job || exit 1
+mkdir -m 700 alerts-job/ledger alerts-job/worker || exit 1
+build/release/receiver init alerts-job/ledger >alerts-job/id || exit 1
+id=$(cat alerts-job/id) || exit 1
+build/release/receiver read alerts-job/ledger "$id" || exit 1
+build/release/alerts_windowed init alerts-job/worker demo ephemeral "$id" >alerts-job/lineage || exit 1
+```
+
+Start the receiver.
+
+```sh
+build/release/receiver serve alerts-job/ledger "$id" --port 0 --quota 1048576
+```
+
+In a second terminal, replace `RECEIVER_PORT` with the port the receiver prints.
+
+```sh
+build/release/alerts_windowed run alerts-job/worker demo ephemeral "$(cat alerts-job/id)" "$(cat alerts-job/lineage)" RECEIVER_PORT
+```
+
+In the sender terminal, replace `PORT` with the port the worker prints.
+
+```sh
+build/release/replay_sender 127.0.0.1 PORT "$frames" demo u32-be
+```
+
+Check that all three commands exit successfully. The sender can report success even if the worker fails after acknowledging the last input frame. Read the ledger in the receiver terminal.
+
+```sh
+build/release/receiver read alerts-job/ledger "$id"
+```
+
+The first two intervals cover two deposits each. Neither contains a record. On `END` the worker commits checkpoint 3 at position 4. Its only record has frame zero and ordinal 1. The payload decodes to `DepositAlert for a: 6000` followed by a newline. The snapshot uses version 2.
+
+If the job stops early, repeat the serve, run and sender commands with the same IDs, directories and input file. Update both ports. Send `END` again even if the worker resumes at position 4. The worker sends no extra input acknowledgment for checkpoint 3. If the final results exceed the receiver quota, increase `--quota` on restart. All final results share one interval.

@@ -10,6 +10,10 @@ actor Main
   new create(env: Env) =>
     try
       let arg = env.args(1)?
+      if (arg == "init") or (arg == "run") then
+        _committed(env, arg)?
+        return
+      end
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
       let input =
@@ -25,15 +29,9 @@ actor Main
         let replay =
           f.ReplaySourceConfig[_Transaction](_Decode, "127.0.0.1", 0, id)
         let src = f.Fitzroy.replay_source[_Transaction]("Transactions", replay)
-        let groups: f.Windows[_Transaction, String, _Total] =
-          if env.args.size() == 5 then _SlidingAlerts()
-          elseif env.args(5)? == "tumbling" then
-            range.aligned().over(_Sum.with_end())
-          elseif env.args(5)? == "count" then
-            f.Fitzroy.count_windows(4).over(_Sum)
-          elseif env.args(5)? == "ephemeral" then _EphemeralAlerts()
-          else error
-          end
+        let mode = if env.args.size() == 5 then "sliding" else env.args(5)? end
+        if (env.args.size() == 6) and (mode == "sliding") then error end
+        let groups = _groups(mode)?
         let app =
           src.key_by(_User).to_window(groups, 26, _Totals).to_sink(output)
         f.Fitzroy.build_recoverable_application(env, "Alerts", app, config)
@@ -63,8 +61,47 @@ actor Main
       env.err.print(
         "usage: alerts_windowed SINK_PORT " +
             "[count|fire|oldest|ephemeral|sliding|" +
-            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]")
+            "checkpoint DIR STREAM_ID [count|tumbling|ephemeral]]\n" +
+            "       alerts_windowed init DIR STREAM_ID MODE RECEIVER_ID\n" +
+            "       alerts_windowed run DIR STREAM_ID MODE RECEIVER_ID " +
+            "LINEAGE RECEIVER_PORT")
       env.exitcode(1)
+    end
+
+  fun _groups(mode: String): f.Windows[_Transaction, String, _Total] ? =>
+    match mode
+    | "sliding" => _SlidingAlerts()
+    | "tumbling" =>
+      f.Fitzroy.range_windows(5_000_000_000).aligned().over(_Sum.with_end())
+    | "count" => f.Fitzroy.count_windows(4).over(_Sum)
+    | "ephemeral" => _EphemeralAlerts()
+    else error
+    end
+
+  fun _committed(env: Env, verb: String) ? =>
+    let args = env.args
+    if args.size() != (if verb == "init" then USize(6) else USize(8) end) then
+      error
+    end
+    let path = args(2)?
+    if (path.size() == 0) or path.contains("\x00") then error end
+    for part in path.split("/").values() do
+      if part == ".." then error end
+    end
+    let dir = files.FilePath(files.FileAuth(env.root), path)
+    let input =
+      f.ReplaySourceConfig[_Transaction](_Decode, "127.0.0.1", 0, args(3)?)
+    let src = f.Fitzroy.replay_source[_Transaction]("Transactions", input)
+    let alerts = src.key_by(_User).to_window(_groups(args(4)?)?, 26, _Totals)
+    let app = f.Fitzroy.to_committed_sink[String](alerts, _Encode, args(5)?)
+    if verb == "init" then
+      f.Fitzroy.init_committed_application(env, "Alerts", app, dir, "v1")
+    else
+      let port = args(7)?.u16()?
+      if (port == 0) or (port.string() != args(7)?) then error end
+      let conf = f.MakeCheckpointConfig(dir, "v1", 2) as f.CheckpointConfig
+      f.Fitzroy.build_committed_application(
+        env, "Alerts", app, conf, args(6)?, port)
     end
 
 class val _Transaction
@@ -126,7 +163,14 @@ class val _Sum is f.Aggregation[_Transaction, String, _Total]
     let end_time = if _show_end then " ending " + last.string() else "" end
     kind + " for " + key + ": " + acc.amount.string() + end_time + "\n"
 
-primitive _Encode
+primitive _Encode is f.Codec[String]
+  fun schema(): String => "alert/text/1"
+
+  fun encode(line: String, writer: buffered.Writer): Array[ByteSeq] val =>
+    [line]
+
+  fun decode(bytes: Array[U8] val): String => String.from_array(bytes)
+
   fun apply(line: String, writer: buffered.Writer): Array[ByteSeq] val =>
     [line]
 

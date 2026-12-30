@@ -4,7 +4,9 @@ use c = "collections"
 type _Bytes is Array[U8] val
 type _Head is _Step[_Bytes]
 
-type _Result is (_SinkBuffers | _Batch | String | _Pending)
+primitive _SkipWindow
+
+type _Result is (_SinkBuffers | _Batch | String | _Pending | _SkipWindow)
 
 interface ref _Pending
   fun ref pull(): (_Result | None)

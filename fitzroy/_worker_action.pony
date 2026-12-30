@@ -44,10 +44,12 @@ class val _WorkerCommit
     decision = decision'
 
 class val _WorkerConfirmed
+  let terminal: Bool
   let cp: U64
   let position: U64
 
   new val create(receipt: _LedgerReceipt) =>
+    terminal = receipt.terminal()
     cp = receipt.cp_id
     position = receipt.position
 

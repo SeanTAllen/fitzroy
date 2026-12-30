@@ -1,6 +1,5 @@
 class _WindowOutput[B: Any val]
   let _dest: _Step[B]
-  let _skip: Array[ByteSeq] val = []
   var _frame: U64 = 0
   var _group: U64 = 0
 
@@ -22,8 +21,8 @@ class _WindowOutput[B: Any val]
     _emit(result)
 
   fun ref _emit(result: (B | None)): _Result =>
-    // None would end the sweep. Empty buffers skip just this result.
+    // None would end the sweep. Empty buffers can encode a real record.
     match \exhaustive\ result
-    | None => _skip
+    | None => _SkipWindow
     | let value: B => _dest(value, _group)
     end

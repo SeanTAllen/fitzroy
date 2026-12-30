@@ -82,6 +82,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestReplayCountImage)
     test(_TestReplayCountConfig)
     test(_TestReplayWindow)
+    test(_TestCommittedWindows)
+    test(_TestCommittedWindowResults)
     test(_TestReplayTumbling)
     test(_TestReplayWindowEnd)
     test(_TestReplayWindowConfig)
