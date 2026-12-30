@@ -34,6 +34,11 @@ actor _CoordReceive is
   fun ref _on_start_failure(reason: net.StartFailureReason) =>
     fail("peer / accept failed")
 
+  be entity_count_query(client: _StatusClient) =>
+    if _link.stopped then client.dispose()
+    else _suffix.entity_count_query(client)
+    end
+
   fun ref _on_started() =>
     try
       match \exhaustive\ _state
@@ -97,7 +102,9 @@ actor _CoordReceive is
       _owner.opening_sink()
       _suffix.open_sink(_auth, _job.endpoints)
     | _CoordRepStarted => _owner.started()
-    | _CoordRepEnd => _suffix.drain(_replies.count)
+    | _CoordRepEnd =>
+      _owner.draining()
+      _suffix.drain(_replies.count)
     | _CoordRepClosePeer | let _: _CoordRepCloseAfterReject =>
       _link.wait.start(_link, 30)
       _link.socket.close()

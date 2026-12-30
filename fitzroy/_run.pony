@@ -33,7 +33,7 @@ actor _Run is net.TCPListenerActor
   var _records: U64 = 0
   var _merge: (_MergeStart | None) = None
   var _status: (_StatusListener | None) = None
-  var _pending_peer: ((_Job, U16) | None) = None
+  var _pending_peer: (((_Job | _CoordinatedJob), U16) | None) = None
 
   new create(
     env: Env,
@@ -84,7 +84,7 @@ actor _Run is net.TCPListenerActor
     match (status, job)
     | (let requested: U16, let plain: _Job) =>
       _pending_peer = (plain, port)
-      let parts = _Partitions.pair(plain.routes, true)
+      let parts = _Partitions.pair(plain.routes, true, plain.routes.preferred())
       _status = _StatusListener(env.root, this, requested, parts)
     else _connect_peer(job, port)
     end
@@ -109,9 +109,15 @@ actor _Run is net.TCPListenerActor
     end
     _env.out.print("status 127.0.0.1 " + port.string())
     _env.out.flush()
-    match _pending_peer = None
+    match \exhaustive\ _pending_peer = None
     | (let job: _Job, let service: U16) => _connect_peer(job, service)
-    else _open_local()
+    | (let job: _CoordinatedJob, let service: U16) =>
+      match _session = None
+      | let session: _ConnectorSession iso =>
+        _connect_coordinated(job, service, consume session)
+      else _Unreachable()
+      end
+    | None => _open_local()
     end
 
   be entity_count_query(client: _StatusClient) =>
@@ -128,9 +134,13 @@ actor _Run is net.TCPListenerActor
         client.entities(local.key_counts())
         _session = consume local
       | let peer: _ConnectorSession iso =>
+        client.entities(peer.key_counts())
         _session = consume peer
-        client.dispose()
-      | None => client.entities(None)
+      | None =>
+        match _sink
+        | let _: _CoordConnect => client.dispose()
+        else client.entities(None)
+        end
       end
     end
 
@@ -148,7 +158,7 @@ actor _Run is net.TCPListenerActor
 
   fun _config_is_pair(): Bool =>
     match _sink
-    | let _: _Connect => true
+    | let _: (_Connect | _CoordConnect) => true
     else false
     end
 
@@ -162,20 +172,32 @@ actor _Run is net.TCPListenerActor
     label: String,
     job: _CoordinatedJob,
     port: U16,
-    session: _ConnectorSession iso)
+    session: _ConnectorSession iso,
+    status: (U16 | None) = None)
   =>
     _env = env
     _label = label
     _config = job.endpoints
     _input = None
     _life = _Lifecycle(_Connecting)
+    _sink = None
+    match status
+    | let requested: U16 =>
+      _session = consume session
+      _pending_peer = (job, port)
+      let parts = _Partitions.pair(job.routes, true, job.cut_index)
+      _status = _StatusListener(env.root, this, requested, parts)
+    else _connect_coordinated(job, port, consume session)
+    end
+
+  fun ref _connect_coordinated(
+    job: _CoordinatedJob,
+    port: U16,
+    session: _ConnectorSession iso)
+  =>
     _sink =
       _CoordConnect(
-        this,
-        net.TCPConnectAuth(env.root),
-        job,
-        port,
-        consume session)
+        this, net.TCPConnectAuth(_env.root), job, port, consume session)
     _startup.start()
 
   new recoverable(

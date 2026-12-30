@@ -56,7 +56,7 @@ Queries the loopback status port of one worker and prints a JSON object. Use Wal
 
 ## [word_count](word_count/)
 
-Splits frames into words with `Pipeline.to` and counts each word by key. Run on one or two workers with plain TCP or checkpoints. Add `status 0` to count distinct words in a plain TCP run or after a single worker restores its counters. For a single worker with checkpoints, use `verify` to check a stopped copy or `archive` to publish a copy on a backup host.
+Splits frames into words with `Pipeline.to` and counts each word by key. Run on one or two workers with plain TCP or checkpoints. Add `status 0` to count distinct words on the worker that holds the counters. For a single worker with checkpoints, use `verify` to check a stopped copy or `archive` to publish a copy on a backup host.
 
 ## [replay_sender](replay_sender/)
 

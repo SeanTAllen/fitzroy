@@ -23,6 +23,36 @@ primitive \nodoc\ _CoordLaunchTests
     let more = _Round(3, 1, ["a b"], [4], "a, 4\nb, 2\n" where pause' = 4)
     let last = _Round(4, 1, [], [], "")
     test(_TestPair("restart", [empty; first; more; last]))
+    let words =
+      _Round(
+        0, 1, ["a a b"], [1], "a, 1\na, 2\nb, 1\n", 1
+        where queries' = _PairQueries((0, 0), (0, 2)))
+    let restored =
+      _Round(
+        1, 1, ["c a"], [2], "c, 1\na, 3\n", 2
+        where queries' = _PairQueries((0, 2), (0, 3)))
+    let one =
+      _Round(
+        2, 1, ["b"], [3], "b, 2\n", 3
+        where queries' = _PairQueries((0, 3), (0, 3) where one' = true))
+    test(_TestPair("status-restart", [words; restored; one]))
+    let split =
+      _Round(
+        0, 1, ["x,x"], [1], "x=10x:1=10", 1
+        where queries' = _PairQueries((0, 0), (1, 2), true))
+    let live =
+      _Round(
+        1, 3, ["x,x"; "y,y"], [3], "x=20x:2=10y=10y:1=10"
+        where queries' = _PairQueries((1, 2), (2, 5), true))
+    test(_TestPair("status-split", [split; live]))
+    test(_TestWaitingConnector)
+    for fault in
+      [ "status-listen"; "status-connect"; "status-conflict-listen"
+        "status-conflict-connect" ].values()
+    do
+      let blocked = _Round(0, 1, [], [], "" where fault' = fault)
+      test(_TestPair(fault, [blocked; words]))
+    end
     let locks = _Round(0, 1, ["a"], [1], "a, 1\n" where fault' = "locks")
     test(_TestPair("locks", [locks; again]))
     let large =
@@ -82,6 +112,23 @@ primitive \nodoc\ _CoordLaunchTests
     end
     consume output
 
+class \nodoc\ val _PairQueries
+  let before: (USize, USize)
+  let after: (USize, USize)
+  let split: Bool
+  let one: Bool
+
+  new val create(
+    before': (USize, USize),
+    after': (USize, USize),
+    split': Bool = false,
+    one': Bool = false)
+  =>
+    before = before'
+    after = after'
+    split = split'
+    one = one'
+
 class \nodoc\ val _Round
   let base: U64
   let every: U64
@@ -92,6 +139,7 @@ class \nodoc\ val _Round
   let pause: U64
   let fault: String
   let trial: (_CrashStep | None)
+  let queries: (_PairQueries | None)
 
   new val create(
     base': U64,
@@ -101,7 +149,8 @@ class \nodoc\ val _Round
     output': String,
     pause': U64 = 0,
     fault': String = "",
-    trial': (_CrashStep | None) = None)
+    trial': (_CrashStep | None) = None,
+    queries': (_PairQueries | None) = None)
   =>
     base = base'
     every = every'
@@ -111,6 +160,7 @@ class \nodoc\ val _Round
     pause = pause'
     fault = fault'
     trial = trial'
+    queries = queries'
     _detector = None
 
   new val detector(
@@ -128,9 +178,13 @@ class \nodoc\ val _Round
     pause = 0
     fault = ""
     trial = None
+    queries = None
     _detector = check
 
   fun program(): String =>
+    match queries
+    | let q: _PairQueries if q.split => return "tests"
+    end
     if _detector is None then "word_count" else "multi_partition_detector" end
 
   fun limit(): USize =>
@@ -169,6 +223,7 @@ class \nodoc\ val _Round
     match fault
     | "bind" | "mismatch" | "refused" | "damage-source" | "damage-sink"
     | "peer-refused" | "epoch" => true
+    | let reason: String if reason.at("status-") => true
     else false
     end
 
@@ -179,6 +234,7 @@ class \nodoc\ val _Round
       if listener then "checkpoint / storage / invalid epoch.pending file"
       else lost
       end
+    | "status-listen" | "status-connect" => "status / listen failed"
     | "bind" => "peer / listen failed"
     | "peer-refused" => "peer / connection failed"
     | "mismatch" => "peer / job mismatch"
@@ -238,9 +294,14 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
   var _index: USize = 0
   var _round: _Round
   var _receiver: _MultiReceiver
+  var _retries: USize = 0
   var _port: U16 = 0
   var _peer_port: U16 = 0
   var _input: U16 = 0
+  var _listener_status: String = ""
+  var _connector_status: String = ""
+  var _checks: (_StatusChecks | None) = None
+  var _checked: Bool = false
   var _listener: (proc.ProcessMonitor | None) = None
   var _connector: (proc.ProcessMonitor | None) = None
   var _contender: (proc.ProcessMonitor | None) = None
@@ -284,8 +345,15 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       _launch(step.first())
       return
     end
-    if (_round.fault == "refused") or (_round.fault == "peer-refused") then
+    if (_round.fault == "refused") or (_round.fault == "peer-refused") or
+      _round.fault.at("status-conflict-")
+    then
       _receiver.close_unused()
+      return
+    end
+    if _round.fault == "status-connect" then
+      _peer_port = port
+      _launch(2)
       return
     end
     if _round.fault.at("damage-") then
@@ -313,7 +381,8 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     let role = if listener then "listen" else "connect" end
     let dir = if listener then _sink else _source end
     let port =
-      if _round.fault == "bind" then _port
+      if (_round.fault == "bind") or _round.fault.at("status-conflict-") then
+        _port
       elseif listener then U16(0)
       else _peer_port
       end
@@ -326,8 +395,23 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       | let step: _CrashStep =>
         step.args(dir, role, port, _port, interval)
       else
-        [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
-          port.string() ]
+        match _round.queries
+        | let q: _PairQueries if q.split =>
+          [ "--fitzroy-coord-helper"; "run"; dir.path; role; port.string()
+            _port.string(); interval; "3"; "status"; "1" ]
+        | let q: _PairQueries if listener or (not q.one) =>
+          [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
+            port.string(); "status"; "0" ]
+        | None if _round.fault.at("status-conflict-") =>
+          [ "1"; "checkpoint"; dir.path; interval; "ledger"; role
+            port.string(); "status"; port.string() ]
+        | None if _round.fault.at("status-") =>
+          [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
+            port.string(); "status"; _port.string() ]
+        else
+          [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
+            port.string() ]
+        end
       end
     let program =
       if (_round.trial isnt None) or
@@ -347,8 +431,57 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     | let err: proc.ProcessError => _fail("spawn failed " + err.string())
     end
 
+  be proc_status(id: USize, status: String, port: U16) =>
+    if _stopping then return end
+    match _round.queries
+    | let q: _PairQueries if (id == 1) and (port > 0) =>
+      _peer_port = port
+      _listener_status = status
+      _check(_StatusChecks.peer_waiting(status, q.split))
+    | let q: _PairQueries if (id == 2) and (port > 0) and (not q.one) =>
+      _connector_status = status
+      _before_input(port, q)
+    else _fail("unexpected status listener")
+    end
+
+  fun ref _before_input(port: U16, q: _PairQueries) =>
+    _input = port
+    _check(
+      _StatusChecks.coordinated(
+        _connector_status, _listener_status, q.split, false, q.before))
+
+  fun ref _check(checks: _StatusChecks) =>
+    _checks = checks
+    if not checks.start_next(this, _h.env.root) then _fail("no queries") end
+
+  be failed(reason: String) => _fail(reason)
+
+  be status_received() =>
+    if _stopping then return end
+    match _checks
+    | let checks: _StatusChecks =>
+      if checks.start_next(this, _h.env.root) then return end
+    else
+      _fail("unexpected status reply")
+      return
+    end
+    _checks = None
+    if _input == 0 then _launch(2)
+    elseif _client is None then _connect()
+    else
+      _checked = true
+      try _send()? else _fail("cannot finish replay") end
+    end
+
   be proc_listening(id: USize, port: U16) =>
     if _stopping then return end
+    match _round.queries
+    | let q: _PairQueries =>
+      if (id == 2) and (port > 0) and q.one then _before_input(port, q)
+      else _fail("missing status listener")
+      end
+      return
+    end
     match _round.trial
     | let step: _CrashStep if step.solo != 0 =>
       _fail("rejected worker opened a port")
@@ -411,6 +544,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       client.send_msg(_RecMsg.data(frame, body)?)
       if frame == _round.pause then return end
     end
+    if (_round.queries isnt None) and (not _checked) then return end
     if _round.send_end() then
       client.send_msg(_RecMsg.finish(_round.base + _sent.u64()))
     end
@@ -420,7 +554,12 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     try
       if (not _resumed) or (_round.acks(_acks)? != pos) then error end
       _acks = _acks + 1
-      if pos == _round.pause then _send()? end
+      if pos == _round.pause then
+        match _round.queries
+        | let q: _PairQueries => _live(q)
+        else _send()?
+        end
+      end
     else _fail("unexpected CHECKPOINTED " + pos.string())
     end
 
@@ -443,6 +582,17 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       return
     end
     _output.append(text)
+    // END would checkpoint the new keys before we could query live counts.
+    match _round.queries
+    | let q: _PairQueries if (_round.pause == 0) and
+        (_output.size() == _round.limit()) =>
+      _live(q)
+    end
+
+  fun ref _live(q: _PairQueries) =>
+    _check(
+      _StatusChecks.coordinated(
+        _connector_status, _listener_status, q.split, true, q.after))
 
   be sink_closed(id: USize) =>
     if _stopping then return end
@@ -463,7 +613,8 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     if _stopping then return end
     _sink_done = true
     match _round.fault
-    | "refused" => _launch(1)
+    | "refused" | "status-conflict-listen" => _launch(1)
+    | "status-conflict-connect" => _launch(2)
     | "peer-refused" =>
       _peer_port = _port
       _launch(2)
@@ -486,6 +637,14 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       _finish(false)
       return
     end
+    if (not overflow) and _round.fault.at("status-conflict-") and
+      _StatusConflict.retry(status, out, err, _retries)
+    then
+      _retries = _retries + 1
+      _sink_done = false
+      _receiver = _MultiReceiver(this, net.TCPListenAuth(_h.env.root))
+      return
+    end
     if overflow or (not _expected(id, status, out, err)) then
       _fail(
         "child " + id.string() + " " + status.string() + " stdout " + out +
@@ -499,7 +658,12 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     end
 
   fun _expected(id: USize, status: _Status, out: String, err: String): Bool =>
-    let prefix = _prefix(id)
+    let status_port =
+      if id == 1 then _listener_status else _connector_status end
+    let prefix =
+      if status_port == "" then _prefix(id)
+      else "status 127.0.0.1 " + status_port + "\n" + _prefix(id)
+      end
     match _round.trial
     | let step: _CrashStep if not step.clean() =>
       return step.expected(id, status, out, err, prefix)
@@ -512,6 +676,10 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     if id > 2 then
       return (code == 1) and (out == "") and
         err.contains("checkpoint / storage / store locked")
+    end
+    if _round.fault.at("status-conflict-") then
+      return (code == 1) and (out == "") and
+        (err == "Word Count / Input / status / port conflict\n")
     end
     if _round.clean() then
       let count = _round.base + _round.frames.size().u64()
@@ -562,7 +730,9 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
         _fail("rejecting worker advanced its epoch")
         return
       end
-      if (_round.fault == "mismatch") or (_round.fault == "peer-refused") then
+      if (_round.fault == "mismatch") or (_round.fault == "peer-refused") or
+        _round.fault.at("status-")
+      then
         for dir in [_source; _sink].values() do
           if files.FilePath.from(dir, "epoch", dir.caps)?.exists() then
             _fail("failed handshake published an epoch")
@@ -577,8 +747,12 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
         return
       end
       _round = _rounds(_index)?
+      _retries = 0
       _peer_port = 0
       _input = 0
+      _listener_status = ""
+      _connector_status = ""
+      _checked = false
       _client = None
       _resumed = false
       _client_done = false
