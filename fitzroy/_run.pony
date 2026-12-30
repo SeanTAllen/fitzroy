@@ -109,7 +109,7 @@ actor _Run is net.TCPListenerActor
     end
     _env.out.print("status 127.0.0.1 " + port.string())
     _env.out.flush()
-    match _pending_peer = None
+    match \exhaustive\ _pending_peer = None
     | (let job: _Job, let service: U16) => _connect_peer(job, service)
     | (let job: _CoordinatedJob, let service: U16) =>
       match _session = None

@@ -68,7 +68,7 @@ actor _Accept is net.TCPListenerActor
       client.dispose()
       return
     end
-    match _worker
+    match \exhaustive\ _worker
     | let worker: _Receive => worker.entity_count_query(client)
     | let worker: _CoordReceive => worker.entity_count_query(client)
     | None =>
