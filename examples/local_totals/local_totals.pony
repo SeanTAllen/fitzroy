@@ -7,9 +7,15 @@ use f = "fitzroy"
 actor Main
   new create(env: Env) =>
     try
-      let fixed = env.args.size() == 6
-      let units = (env.args.size() == 5) and (env.args(4)? == "units")
-      if (env.args.size() != 4) and (not fixed) and (not units) then error end
+      var n = env.args.size()
+      let status =
+        if (n >= 6) and (env.args(n - 2)? == "status") then
+          n = n - 2
+          _port(env.args(n + 1)?)?
+        end
+      let fixed = n == 6
+      let units = (n == 5) and (env.args(4)? == "units")
+      if (n != 4) and (not fixed) and (not units) then error end
       let sink = _port(env.args(1)?)?
       if sink == 0 then error end
       let role = env.args(2)?
@@ -27,11 +33,16 @@ actor Main
       let right = _branch("Right", role, b)
       let totals = left.merge[_Update](right).to(_Global(role), 1)
       let app = totals.to_sink(output).with_codec[_Update](_Wire)
-      f.Fitzroy.build_merged_application(env, "Totals", app, worker)
+      match status
+      | let requested: U16 =>
+        f.Fitzroy.build_merged_application_with_status(
+          env, "Totals", app, requested, worker)
+      else f.Fitzroy.build_merged_application(env, "Totals", app, worker)
+      end
     else
       env.err.print(
         "usage: local_totals SINK_PORT (listen|connect) PEER_PORT " +
-        "[LEFT_PORT RIGHT_PORT | units]")
+        "[LEFT_PORT RIGHT_PORT | units] [status PORT]")
       env.exitcode(1)
     end
 

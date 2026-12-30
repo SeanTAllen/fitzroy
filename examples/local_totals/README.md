@@ -69,3 +69,17 @@ listen a 11 18 listen 23
 ```
 
 The frame counts stay at two and four. If you send to both inputs at once, a right payment can come between the two left payments. It cannot come between units from the same payment.
+
+## Query both workers
+
+Repeat the first example without `units`. Append `status 0` to both worker commands. Each worker prints its status address first. You can also enable status on just one worker.
+
+Prepare the commands before you start the listener. Both senders still need to connect within 30 seconds. After the receiver prints the first two lines from the left sender, run this command twice. Replace `PORT` with the connector's status port first and the listener's status port second.
+
+```sh
+build/release/external_sender --json --external 127.0.0.1:PORT --type state-entity-count-query
+```
+
+The listener replies `{"4":0,"5":1}`. Stage 4 has no users on the right input yet. Stage 5 has one key for all payments. The same query on the connector returns `{"2":1}` for the one user on the left input. Stages 1 and 3 hold no keys.
+
+Now send the right payments. See [Query cluster status](../../#query-cluster-status) for the other queries.

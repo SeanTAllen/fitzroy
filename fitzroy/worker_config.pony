@@ -56,7 +56,12 @@ class val WorkerConfig
       end
     end
 
-  fun _merge(env: Env, name: String, app: MergedApplication[Plain]) =>
+  fun _merge(
+    env: Env,
+    name: String,
+    app: MergedApplication[Plain],
+    status: (U16 | None) = None)
+  =>
     if (not _listen) and (_port == 0) then
       _fail(env, name, "peer port must be nonzero")
       return
@@ -69,10 +74,11 @@ class val WorkerConfig
       try
         if _listen then
           let heads = recover iso job.receiver()? end
-          _Accept.merged(env, label, job, _port, consume heads)
+          _Accept.merged(env, label, job, _port, consume heads, status)
         else
           let input = recover iso _PlainInput.merged(job)? end
-          _Run.connect(env, label + " / left", job, _port, consume input)
+          _Run.connect(
+            env, label + " / left", job, _port, consume input, status)
         end
       else
         _fail(env, name, "cannot bind worker")

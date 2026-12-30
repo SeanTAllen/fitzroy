@@ -85,7 +85,7 @@ actor _PairLaunch is (net.TCPListenerActor & _PairLaunchHost)
   fun ref dial(store: _VerifiedPairStore iso): net.TCPConnectionActor =>
     _PairDial(this, _root, _port, consume store)
 
-  be query(client: _StatusClient, request: _PairQuery) =>
+  be query(client: _StatusClient, request: _WorkerQuery) =>
     match \exhaustive\ _state.worker()
     | let child: (_PairDial | _PairAccepted) => child.query(client, request)
     | _Finished => client.dispose()

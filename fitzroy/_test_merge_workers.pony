@@ -15,10 +15,13 @@ class \nodoc\ iso _TestMergeWorkerBinding is pt.UnitTest
     let heads = job.receiver()?
     let turns = _MergeTurns(heads.left, heads.right)
     turns.offer(_RightInput, "b".array())
+    h.assert_array_eq[USize]([0], turns.key_counts())
     _finish(h, turns, _RightInput, "1")?
     let packet = _Join(sender.start("a".array()) as _SinkBuffers).trim(4)
     turns.offer(_LeftInput, packet)
     _finish(h, turns, _LeftInput, "2")?
+    h.assert_array_eq[USize]([], sender.key_counts())
+    h.assert_array_eq[USize]([1], turns.key_counts())
     h.assert_eq[U64](1, heads.left.original_frame())
     h.assert_eq[U64](1, heads.left.sequence)
     h.assert_eq[U64](2, turns.records())

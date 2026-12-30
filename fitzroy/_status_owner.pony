@@ -19,8 +19,8 @@ primitive _StatelessCountQuery
 type _PartitionQuery is
   (_AllQuery | _AllCountQuery | _StatelessQuery | _StatelessCountQuery)
 
-type _Query is
-  (_ClusterQuery | _SourceIdsQuery | _EntityCountQuery | _PartitionQuery)
+type _WorkerQuery is (_ClusterQuery | _SourceIdsQuery | _EntityCountQuery)
+type _Query is (_WorkerQuery | _PartitionQuery)
 
 primitive _StatusWire
   fun _initializer(): String => "initializer"
@@ -69,11 +69,26 @@ primitive _StatusWire
       end
     _frame(15, "{\"source_ids\":[" + ids + "]}")
 
-  fun source_id(name: String, paired: Bool): String ? =>
+  fun merged_sources(
+    left: String,
+    right: String,
+    left_bound: Bool,
+    right_bound: Bool)
+    : Array[ByteSeq] val ?
+  =>
+    let ids = Array[String]
+    if left_bound then ids.push("\"" + source_id(left, false)? + "\"") end
+    if right_bound then
+      let slot: USize = if left == right then 1 else 0 end
+      ids.push("\"" + source_id(right, false, slot)? + "\"")
+    end
+    _frame(15, "{\"source_ids\":[" + ",".join(ids.values()) + "]}")
+
+  fun source_id(name: String, paired: Bool, slot: USize = 0): String ? =>
     // Wallaroo numbers TCP slots from zero and reads the digest as a
     // little-endian integer. This ID labels a source within one job.
     let worker = if paired then _worker() else _initializer() end
-    let key: String val = worker + ":" + name + " source 0"
+    let key: String val = worker + ":" + name + " source " + slot.string()
     let reader = buffered.Reader
     reader.append(crypto.MD5(key)?)
     reader.u128_le()?.string()
@@ -166,6 +181,9 @@ primitive _StatusWire
     w .> u32_be(body.size().u32() + 2) .> u16_be(id) .> write(body).done()
 
 primitive _StatusPort
+  fun merged(port: U16, left: _Endpoints, right: _Endpoints, peer: U16): Bool =>
+    (port != right.port) and available(port, left, peer)
+
   fun available(port: U16, endpoints: _Endpoints, peer: U16): Bool =>
     if (port == 0) or (port == peer) or (port == endpoints.port) or
       (port == endpoints.service)
@@ -297,6 +315,11 @@ actor _StatusClient is
 
   be sources(slot: ((String, Bool) | None)) =>
     try _send(_StatusWire.sources(slot)?)
+    else _socket.hard_close()
+    end
+
+  be merged_sources(left: String, right: String, a: Bool, b: Bool) =>
+    try _send(_StatusWire.merged_sources(left, right, a, b)?)
     else _socket.hard_close()
     end
 

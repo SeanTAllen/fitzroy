@@ -153,7 +153,7 @@ To share a single state across both inputs, select `collect()` on both sides bef
 
 Call `merge[B]` with another keyed pipeline. Each branch can have its own computations and key extractor, even if both carry the same type. The shared computation accepts the union of the input types. Use distinct types to distinguish values from the two sources. Equal keys share one state and both inputs count toward the same `max_keys` limit. The worker copies each new key and limits keys to 1 MiB throughout a merged run.
 
-After the shared computation you can add stateless stages and one or more TCP sinks. Stage numbers start at 1 on each branch and start again at 1 for the shared computation. Diagnostics mark shared stages with `shared /`. Each source frame has its own allowance at each stateless stage. Use two plain TCP inputs. A window on either branch prevents startup.
+After the shared computation you can add stateless stages and one or more TCP sinks. In diagnostics, stage numbers start at 1 on each branch and start again at 1 for the shared computation. [Status queries](#query-cluster-status) number stages across the whole pipeline. Diagnostics mark shared stages with `shared /`. Each source frame has its own allowance at each stateless stage. Use two plain TCP inputs. A window on either branch prevents startup.
 
 Use distinct listening addresses or ports, or let the OS assign ports. On one worker, Fitzroy prints `listening left HOST PORT` and `listening right HOST PORT` after both listeners bind. Each sink opens one connection. Each sender uses one connection. Each sender can start as soon as its connection is ready. On one worker, all sinks and both senders share a 30-second setup deadline. A ready sender can produce results before the other connects. A setup failure can therefore follow output.
 
@@ -361,11 +361,19 @@ Check both process exit codes. Each worker prints `records COUNT` on success. Wi
 
 Use `Fitzroy.build_application_with_status` for one plain TCP input. For a replayable input and a raw TCP sink, use `Fitzroy.build_recoverable_application_with_status`. Either worker in a pair can enable status.
 
-Choose an available loopback port with zero or specify a port number. Use a different port number from the source, each sink and the peer, even on different hosts. Before it opens data connections, the worker compares the assigned status port with the configured source, sink and peer ports. A conflict stops startup. If the OS assigns a conflicting number, retry with a different port.
+Choose an available loopback port with zero or specify a port number. Use a port number that differs from every input, sink and peer port, even on different hosts. Before it opens data connections, the worker compares the assigned status port with the configured input, sink and peer ports. A conflict stops startup. If the OS assigns a conflicting number, retry with a different port.
 
 ```pony
 f.Fitzroy.build_application_with_status(env, "Word Count", app, 0, worker)
 ```
+
+For two plain inputs, use `Fitzroy.build_merged_application_with_status`. Omit `worker` for a local merge.
+
+```pony
+f.Fitzroy.build_merged_application_with_status(env, "Totals", app, 0, worker)
+```
+
+A local merge reports `processing_messages` as true once both inputs bind and either sender connects. It stays true after one input ends. On two workers, the listener reports true when it can accept transfers. This can happen before either sender connects. The connector reports true when it can process left input. Each worker reports false when it starts to drain.
 
 For replay, pass the replayable application and its checkpoint configuration.
 
@@ -414,11 +422,13 @@ Each response starts with a four-byte big-endian length. It counts the two-byte 
 
 Each worker reports its own state. The two workers can enter or leave processing at different times. The names describe the configured job. They do not prove that the other process is alive. A missing or incomplete reply gives no status. The listener closes when the worker finishes or fails. If the status listener closes unexpectedly after startup, the worker reports the loss on stderr and continues processing.
 
-To list the worker's source IDs, send `00 00 00 02 00 0e` on a new connection. The response has ID 15. Its JSON body contains one field, `source_ids`, an array of decimal strings. The local worker or connector lists one ID from the time the input listener binds through drain. Before the input binds, the list is empty. The paired sink always returns an empty list. A listed ID identifies a source slot. It does not tell you whether a sender has connected.
+To list the worker's source IDs, send `00 00 00 02 00 0e` on a new connection. The response has ID 15. Its JSON body contains one field, `source_ids`, an array of decimal strings. Each worker lists its own inputs from the time they bind through drain. For a single input, the paired sink always returns an empty list. For a merge, the connector lists the left input and the listener lists the right input. A local merge lists bound inputs in left-to-right order. A listed ID identifies a source slot. It does not tell you whether a sender has connected.
 
-Fitzroy uses [Wallaroo's TCP source numbering](https://github.com/SeanTAllen/wallaroo/blob/2b985a3e756786139316c72ebcca342346546ba7/lib/wallaroo/core/source/tcp_source/tcp_source_coordinator.pony#L164-L169) with the Fitzroy source name and slot zero. The same source name and worker name give the same ID across runs. Use the ID only within a job. If the system cannot compute the ID, the worker closes that query connection without a reply.
+Fitzroy uses [Wallaroo's TCP source numbering](https://github.com/SeanTAllen/wallaroo/blob/2b985a3e756786139316c72ebcca342346546ba7/lib/wallaroo/core/source/tcp_source/tcp_source_coordinator.pony#L164-L169) with the Fitzroy source name and slot zero. If both inputs of a local merge have the same name, the right input uses slot one. The same source name, slot and worker name give the same ID across runs. Use the ID only within a job. If the system cannot compute the ID, the worker closes that query connection without a reply.
 
 To find the stages assigned to this worker, send a partition query. The reply maps each stage position to this worker's name and a list or count of steps. Fitzroy assigns one step to each stage. Its ID is the one-based stage position as a decimal string. A stage has one step even if it stores many keys or emits multiple results.
+
+For a merge, count computations on the left branch first, then the right branch, then the shared stages. Skip key selections. Positions stay the same on one or two workers. The connector reports the left branch. The listener reports the right branch and the shared stages. See [Local Totals](examples/local_totals/#query-both-workers) for an example.
 
 | Request bytes in hexadecimal | Reply ID in decimal | Result |
 | --- | --- | --- |

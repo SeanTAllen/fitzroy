@@ -40,7 +40,7 @@ Groups transactions into pairs per user with `local_key_by`. A filter on the sou
 
 ## [local_totals](local_totals/)
 
-Each of two workers keeps a subtotal per user for its own TCP source. Both branches use `collect` before `merge` to add each payment to a shared total. The output shows which worker computed each total. The optional `units` mode splits each left payment into unit amounts before the merge.
+Each of two workers keeps a subtotal per user for its own TCP source. Both branches use `collect` before `merge` to add each payment to a shared total. The optional `units` mode splits each left payment into unit amounts before the merge. Use `status` to count the users on each worker and check the shared total’s key count.
 
 ## [alerts_windowed](alerts_windowed/)
 
@@ -48,7 +48,7 @@ Totals five seconds of transactions per user and drops late transactions by defa
 
 ## [market_spread](market_spread/)
 
-Uses `KeyedPipeline.merge` to check orders against quotes for the same symbol. Two TCP senders share one table of prices. A stateless stage sends only rejected orders to the receiver.
+Uses `KeyedPipeline.merge` to check orders against quotes for the same symbol. Two TCP senders share one table of prices. A stateless stage sends only rejected orders to the receiver. Use `status` to count symbols in the shared table.
 
 ## [external_sender](external_sender/)
 

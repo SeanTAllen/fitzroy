@@ -30,7 +30,7 @@ actor _PairDial is
     else _Unreachable()
     end
 
-  be query(client: _StatusClient, request: _PairQuery) =>
+  be query(client: _StatusClient, request: _WorkerQuery) =>
     _PairReply(client, request, _worker)
 
   fun ref _connection(): net.TCPConnection => _port.conn

@@ -70,6 +70,8 @@ class val KeyedPipeline[A: Any val, R: SourceMode = Plain]
     """
     MergedKeyedPipeline[A, B, R]._create(this, other)
 
+  fun _prefix(): _PartitionPath => _path
+
   fun _endpoint(host: String, port: U16): (_Endpoints | String) =>
     match _path.issue()
     | let reason: String => return reason

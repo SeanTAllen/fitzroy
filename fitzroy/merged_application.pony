@@ -24,13 +24,16 @@ class val MergedApplication[R: SourceMode = Plain]
   fun _job(name: String, revision: String): (_MergeJob | String) =>
     _PrepareMerge(name, revision, _start, _codecs)
 
-  fun val _launch(env: Env, name: String) =>
+  fun val _launch(env: Env, name: String, status: (U16 | None) = None) =>
     match \exhaustive\ _start.endpoints()
     | let reason: String =>
       env.err.print(name + " / config / " + reason)
       env.exitcode(1)
     | (let left: _Endpoints, let right: _Endpoints) =>
-      _MergeRun(env, name, _start, left, right)
+      match status
+      | let port: U16 => _MergeStatus(env, name, _start, left, right, port)
+      else _MergeRun(env, name, _start, left, right)
+      end
     end
 
   fun _binding(): _MergedLaunch => _start

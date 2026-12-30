@@ -10,7 +10,14 @@ use time = "time"
 actor Main
   new create(env: Env) =>
     try
-      if env.args.size() != 2 then error end
+      let status =
+        if (env.args.size() == 4) and (env.args(2)? == "status") then
+          let text = env.args(3)?
+          let number = text.u16()?
+          if number.string() != text then error end
+          number
+        elseif env.args.size() != 2 then error
+        end
       let arg = env.args(1)?
       let port = arg.u16()?
       if (port == 0) or (port.string() != arg) then error end
@@ -23,9 +30,14 @@ actor Main
         .to[(Rejection | None), SymbolData](CheckMarketData, 4_096)
         .to[Rejection](OnlyRejections, 1)
         .to_sink(output)
-      f.Fitzroy.build_merged_application(env, "Market Spread", app)
+      match status
+      | let requested: U16 =>
+        f.Fitzroy.build_merged_application_with_status(
+          env, "Market Spread", app, requested)
+      else f.Fitzroy.build_merged_application(env, "Market Spread", app)
+      end
     else
-      env.err.print("usage: market_spread SINK_PORT")
+      env.err.print("usage: market_spread SINK_PORT [status PORT]")
       env.exitcode(1)
     end
 

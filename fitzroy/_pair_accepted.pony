@@ -20,7 +20,7 @@ actor _PairAccepted is
     let auth = net.TCPServerAuth(net.TCPListenAuth(root))
     _port.conn = net.TCPConnection.server(auth, fd, this, this)
 
-  be query(client: _StatusClient, request: _PairQuery) =>
+  be query(client: _StatusClient, request: _WorkerQuery) =>
     _PairReply(client, request, _worker)
 
   fun ref _connection(): net.TCPConnection => _port.conn

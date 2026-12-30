@@ -88,6 +88,10 @@ argument not assignable to parameter
       f.Fitzroy.build_merged_application(env, "Typed", ready, wrong_peer)
 argument not assignable to parameter
       f.Fitzroy.build_merged_application(env, "Typed", replay_merge)
+argument not assignable to parameter
+        env, "Typed", ready, 0, wrong_peer)
+argument not assignable to parameter
+        env, "Typed", replay_merge, 0)
 not enough arguments
       f.Fitzroy.to_sinks[U32](pipeline)
 array element not a subtype of specified array type

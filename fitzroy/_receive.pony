@@ -49,9 +49,33 @@ actor _Receive is
     _link.socket = net.TCPConnection.server(auth, fd, this, this)
 
   be entity_count_query(client: _StatusClient) =>
+    match _merged
+    | let merge: _MergeSuffix =>
+      if _link.stopped then client.dispose()
+      else merge.query(client, _EntityCountQuery)
+      end
+      return
+    end
     match \exhaustive\ _suffix
     | let suffix: _Suffix => suffix.entity_count_query(client)
     | None => client.entities(None)
+    end
+
+  be merge_query(
+    client: _StatusClient,
+    request: (_ClusterQuery | _SourceIdsQuery))
+  =>
+    if _link.stopped then
+      client.dispose()
+      return
+    end
+    match _merged
+    | let merge: _MergeSuffix => merge.query(client, request)
+    else
+      match \exhaustive\ request
+      | _ClusterQuery => client.reply(_Uninitialized, true)
+      | _SourceIdsQuery => client.sources(None)
+      end
     end
 
   fun ref _connection(): net.TCPConnection => _link.socket

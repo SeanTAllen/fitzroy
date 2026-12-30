@@ -121,7 +121,7 @@ actor \nodoc\ Main is pt.TestList
         "two_sinks", "peer", ["1"; "2"; "connect"; "0"], usage_two))
     let usage_totals: String val =
       "usage: local_totals SINK_PORT (listen|connect) PEER_PORT " +
-      "[LEFT_PORT RIGHT_PORT | units]\n"
+      "[LEFT_PORT RIGHT_PORT | units] [status PORT]\n"
     test(
       _TestStartup.with_args(
         "local_totals", "missing", ["1"; "listen"; "0"; "0"], usage_totals))
@@ -149,6 +149,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestLocalTotals("units-empty"))
     test(_TestLocalTotals("units-filtered"))
     test(_TestLocalTotals("units-limit"))
+    test(_TestLocalTotals("status-drain"))
+    test(_TestLocalTotals("status"))
     test(_TestLocalTotals("left"))
     test(_TestLocalTotals("right"))
     test(_TestLocalTotals("empty"))
@@ -158,6 +160,11 @@ actor \nodoc\ Main is pt.TestList
     test(_TestMergeSockets("bind"))
     test(_TestMergeSockets("sink"))
     test(_TestMergeSockets("filter"))
+    test(_TestMergeSockets("status-left"))
+    for role in ["local"; "listen"; "connect"].values() do
+      test(_TestMergeConflict(role))
+    end
+    test(_TestMergeSockets("status"))
     test(_TestMergeSockets("left"))
     test(_TestMergeSockets("right"))
     test(_TestMergeSockets("overlap"))
@@ -267,10 +274,25 @@ actor \nodoc\ Main is pt.TestList
         elseif program == "alerts_local_aggregations" then
           "usage: alerts_local_aggregations SINK_PORT [all] " +
             "[listen|connect PORT]\n"
+        elseif program == "market_spread" then
+          "usage: market_spread SINK_PORT [status PORT]\n"
         else "usage: " + program + " SINK_PORT\n"
         end
       for arg in ["0"; "65536"; "080"; "http"].values() do
         test(_TestStartup(program, arg, usage))
+      end
+      if program == "market_spread" then
+        for arg in ["01"; "65536"; "x"].values() do
+          test(
+            _TestStartup.with_args(
+              program, "status-" + arg, ["1"; "status"; arg], usage))
+          test(
+            _TestStartup.with_args(
+              "local_totals",
+              "status-" + arg,
+              ["1"; "listen"; "0"; "status"; arg],
+              usage_totals))
+        end
       end
       if program == "alerts_windowed" then
         test(

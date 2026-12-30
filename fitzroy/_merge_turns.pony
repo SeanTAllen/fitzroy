@@ -50,6 +50,16 @@ class _MergeTurns
     _head = _MergeHead(left)
     _driver = _Driver(_head, position)
 
+  fun status(ready: Bool): _StatusPhase =>
+    if _draining then _Draining
+    elseif ready then _Running
+    else _Uninitialized
+    end
+
+  fun key_counts(): Array[USize] val =>
+    let prefix = _left.head.key_counts(recover iso Array[USize] end)
+    _right.head.key_counts(consume prefix)
+
   fun records(): U64 => _driver.records()
 
   fun ref _lane(side: _InputSide): _MergeLane =>
