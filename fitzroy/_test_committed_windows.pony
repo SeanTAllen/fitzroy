@@ -225,10 +225,15 @@ class \nodoc\ _WindowRun
       _decision.binding, _decision.session, _ready.state.head, _ready.quota)
       as _SegmentSealer
 
+  fun _keys(n: USize) ? =>
+    _h.assert_array_eq[USize]([n], _owner.key_counts() as Array[USize] val)
+
   fun ref tail() ? =>
+    _keys(0)?
     for (i, key) in ["1"; "100"].pairs() do
       _ctx.feed(_ReplayTestMsg.framed_data(i.u64() + 1, key.array())?)
       _pump()?
+      _keys(i + 1)?
       _h.assert_eq[USize](0, _target.commands.size())
     end
     _ctx.feed(_ReplayTestMsg.framed_end(2))
@@ -290,6 +295,7 @@ class \nodoc\ _WindowRun
 
   fun ref _checkpoint(seal: _SegmentSealer, cp: U64, cut: String) ? =>
     let p = _target.commands.shift()? as _WorkerPrepare
+    if cp == 1 then _keys(2)? end
     _h.assert_eq[U64](cp, p.cp)
     _h.assert_eq[U64](2, p.position)
     let vote = seal.finish(2) as _LedgerReceipt
@@ -301,12 +307,14 @@ class \nodoc\ _WindowRun
       _ctx.phase.step_checkpoint(_ctx)
     end
     let c = _target.commands.shift()? as _WorkerCommit
+    if cp == 1 then _keys(2)? end
     _h.assert_true(c.decision.receipt.matches(vote))
     if cut == "commit" then return end
     let state = _RestoreLedger(
       _decision.binding, _decision.session, vote, None) as _LedgerState
     _ready = _OutputReady(state, 4096)
     _reply(_OutputCommitted(_ready, vote))?
+    if cp == 1 then _keys(2)? end
 
   fun ref reject_data() =>
     try

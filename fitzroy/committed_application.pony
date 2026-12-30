@@ -5,7 +5,9 @@ class val CommittedApplication
   A replayable pipeline that commits output to one Fitzroy receiver.
   Use Fitzroy.to_committed_sink to create it. For one worker, call
   Fitzroy.init_committed_application and save the worker lineage for
-  Fitzroy.build_committed_application. For two workers, start with
+  Fitzroy.build_committed_application or
+  Fitzroy.build_committed_application_with_status.
+  For two workers, start with
   Fitzroy.init_committed_connector and Fitzroy.init_committed_listener.
   Use the shared cluster ID for Fitzroy.build_committed_pair.
   """
@@ -28,6 +30,8 @@ class val CommittedApplication
     Single-worker runs ignore them.
     """
     CommittedApplication._create(_terminal, _codecs.push(_Registered[A](codec)))
+
+  fun _partitions(): _Partitions => _terminal.partitions()
 
   fun _registrations(): _Registrations => _codecs
 

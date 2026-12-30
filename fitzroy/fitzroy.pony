@@ -84,7 +84,8 @@ primitive Fitzroy
     diagnostics and in the saved checkpoint description. Changing name
     invalidates existing checkpoints. Launch the completed application with
     build_recoverable_application, build_recoverable_application_with_status,
-    build_committed_application or build_committed_pair.
+    build_committed_application, build_committed_application_with_status
+    or build_committed_pair.
     """
     Pipeline[A, Replayable]._create_replay(name, config)
 
@@ -355,10 +356,48 @@ primitive Fitzroy
     three processes. The worker reports failures on stderr and sets a
     nonzero exit code.
     """
+    _committed(env, name, app, checkpoint, lineage, receiver_port, None)
+
+  fun build_committed_application_with_status(
+    env: Env,
+    name: String,
+    app: CommittedApplication,
+    checkpoint: CheckpointConfig,
+    lineage: String,
+    receiver_port: U16,
+    status_port: U16)
+  =>
+    """
+    Run one worker as in build_committed_application. Bind a loopback
+    status listener before opening the worker store or contacting the
+    receiver. Use zero for an available status port or choose a port
+    distinct from the source and receiver ports. A conflict stops startup.
+
+    Use the queries from build_application_with_status. The worker prints
+    the status address first. Until it resolves recovery with the receiver,
+    it closes a key count query without a reply. After recovery the count
+    includes changes since the last commit. Read the receiver ledger to
+    check which results the receiver committed.
+    """
+    _committed(env, name, app, checkpoint, lineage, receiver_port, status_port)
+
+  fun _committed(
+    env: Env,
+    name: String,
+    app: CommittedApplication,
+    checkpoint: CheckpointConfig,
+    lineage: String,
+    receiver_port: U16,
+    status: (U16 | None))
+  =>
     let label = app._label(name)
     match \exhaustive\
       app._prepare(name, checkpoint._revision(), lineage, receiver_port)
     | (let spec: _CommittedSpec, let config: _Endpoints, let id: _Bytes) =>
+      let listener =
+        match status
+        | let port: U16 => (port, app._partitions())
+        end
       _Run.committed(
         env,
         label,
@@ -366,7 +405,7 @@ primitive Fitzroy
         checkpoint._directory(),
         spec,
         id,
-        checkpoint._every_frames())
+        checkpoint._every_frames() where status = listener)
     | let err: String =>
       env.err.print(label + " / config / " + err)
       env.exitcode(1)

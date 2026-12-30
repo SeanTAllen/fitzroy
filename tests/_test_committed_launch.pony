@@ -1,4 +1,5 @@
 use files = "files"
+use net = "net"
 use proc = "process"
 use pt = "pony_test"
 use signals = "signals"
@@ -73,7 +74,8 @@ class \nodoc\ val _LaunchWindows
 primitive \nodoc\ _LaunchSingle
 primitive \nodoc\ _LaunchPair
 
-actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
+actor \nodoc\ _LaunchExample is
+  (_RecProcOwner & _PairDeadline & net.TCPListenerActor & _StatusProbe)
   let _h: pt.TestHelper
   let _root: files.FilePath
   let _timers: time.Timers = time.Timers
@@ -83,7 +85,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   let _plan: Array[String] val
   let _single: Array[String] val =
     [ "receiver"; "verify"; "other"; "parent"; "bad-id"; "closed"
-      "init"; "repeat"
+      "init"; "status-occupied"; "status-conflict"; "status-lineage"; "repeat"
       "port"; "interval"; "lineage"; "wrong-id"; "wrong-lineage"
       "mismatch"; "unbound"; "used"; "first"; "snapshot"; "restart"; "final" ]
   let _pair: Array[String] val =
@@ -93,7 +95,12 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       "listen-init"; "listen-again"; "zero-peer"; "preflight"
       "first"; "snapshot"
       "restart"; "final"; "empty"; "unchanged" ]
-  var _listener: (proc.ProcessMonitor | None) = None
+  var _peer_worker: (proc.ProcessMonitor | None) = None
+  var _occupied: net.TCPListener = net.TCPListener.none()
+  var _retries: USize = 0
+  var _held: String = ""
+  var _status: String = ""
+  var _checks: (_StatusChecks | None) = None
   var _peer: U16 = 0
   var _index: USize = 0
   var _step: String = ""
@@ -158,7 +165,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
 
   fun ref _next() =>
     if _done or (_server isnt None) or (_worker isnt None) or
-      (_sender isnt None) or (_listener isnt None)
+      (_sender isnt None) or (_peer_worker isnt None)
     then
       return
     end
@@ -180,6 +187,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     end
     try
       _step = _plan(_index)?
+      _retries = 0
       _index = _index + 1
       _start()?
     else _fail("cannot start step")
@@ -208,6 +216,35 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         "]"
     else
       name + " / cannot read checkpoint directory"
+    end
+
+  fun ref _reserve_port() =>
+    _occupied =
+      net.TCPListener(
+        net.TCPListenAuth(_h.env.root), "127.0.0.1", "0", this, net.IP4)
+
+  fun ref _listener(): net.TCPListener => _occupied
+
+  fun ref _on_listening() =>
+    if _done or (_problem isnt None) then
+      _occupied.close()
+      return
+    end
+    _held = _occupied.local_address().port().string()
+    if _retries > 0 then
+      _occupied.close()
+      return
+    end
+    _example(["run"; _path("worker"); _id; _other; "1"; "1"; "status"; _held])
+
+  fun ref _on_listen_failure() => _fail("cannot reserve status port")
+
+  fun ref _on_accept(fd: U32): net.TCPConnectionActor ? => error
+
+  fun ref _on_closed() =>
+    if (_step == "status-conflict") and (not _done) and (_problem is None) then
+      _example(
+        ["run"; _path("worker"); _id; _lineage; _held; "1"; "status"; _held])
     end
 
   fun ref _start() ? =>
@@ -277,6 +314,10 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | "init" if _windows isnt None =>
       _spawn(2, "alerts_windowed", ["init"; d; "demo"; "count"; _id])
     | "init" | "repeat" | "used" => _example(["init"; d; _id])
+    | "status-occupied" => _reserve_port()
+    | "status-conflict" => _occupied.close()
+    | "status-lineage" =>
+      _example(["run"; d; _id; _other; "1"; "1"; "status"; "0"])
     | "port" => _example(["run"; d; _id; _lineage; "01"; "1"])
     | "interval" => _example(["run"; d; _id; _lineage; "1"; "0"])
     | "lineage" => _example(["run"; d; _id; "invalid"; "1"; "1"])
@@ -313,7 +354,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       | 1 => _server = p
       | 2 => _worker = p
       | 3 => _sender = p
-      | 4 => _listener = p
+      | 4 => _peer_worker = p
       end
     | let _: proc.ProcessError => _fail("cannot spawn " + binary)
     end
@@ -339,6 +380,11 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
           [ "listen"; _path("listener"); _id; _lineage; port.string(); every
             "0" ],
           true)
+      | None if _step == "restart" =>
+        _example(
+          [ "run"; _path("worker"); _id; _lineage; port.string(); every
+            "status"; "0" ],
+          true)
       else
         _example(
           ["run"; _path("worker"); _id; _lineage; port.string(); every], true)
@@ -363,14 +409,44 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
           ["127.0.0.1"; port.string(); _path("input"); "demo"; "u32-be"])
       elseif (_step == "empty") and (_load is None) then
         _spawn(3, "tests", ["--fitzroy-end-sender"; port.string()])
-      else
-        _spawn(
-          3,
-          "replay_sender",
-          ["127.0.0.1"; port.string(); _path("input"); "lines"])
+      else _send_lines()
       end
     else _fail("unexpected listener")
     end
+
+  be proc_status(run_id: USize, status: String, port: U16) =>
+    if _done or (_problem isnt None) then return end
+    if (run_id != 2) or (_step != "restart") or _paired or (_status != "") or
+      (port == 0)
+    then
+      _fail("unexpected status address")
+      return
+    end
+    _status = status
+    _input_port = port
+    let checks = _StatusChecks.replay(status, 1)
+    _checks = checks
+    if not checks.start_next(this, _h.env.root) then _fail("no queries") end
+
+  be failed(reason: String) => _fail(reason)
+
+  be status_received() =>
+    if _done or (_problem isnt None) then return end
+    match _checks
+    | let checks: _StatusChecks =>
+      if checks.start_next(this, _h.env.root) then return end
+    else
+      _fail("unexpected status reply")
+      return
+    end
+    _checks = None
+    _send_lines()
+
+  fun ref _send_lines() =>
+    _spawn(
+      3,
+      "replay_sender",
+      ["127.0.0.1"; _input_port.string(); _path("input"); "lines"])
 
   be proc_done(
     run_id: USize,
@@ -383,7 +459,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | 1 => _server = None
     | 2 => _worker = None
     | 3 => _sender = None
-    | 4 => _listener = None
+    | 4 => _peer_worker = None
     end
     match status
     | let e: proc.ProcessError if e.error_type is proc.WaitpidError =>
@@ -398,6 +474,13 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
         if _step == "preflight" then
           _preflight(run_id, status, out, err)?
           _next()
+          return
+        end
+        if (_step == "status-conflict") and
+          _StatusConflict.retry(status, out, err, _retries)
+        then
+          _retries = _retries + 1
+          _reserve_port()
           return
         end
         let code = (status as proc.Exited).exit_code()
@@ -430,7 +513,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       then
         error
       end
-      (_listener as proc.ProcessMonitor).dispose()
+      (_peer_worker as proc.ProcessMonitor).dispose()
       (_server as proc.ProcessMonitor).dispose()
       return
     end
@@ -487,6 +570,13 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     | "lineage" => return ("", config + "invalid worker lineage\n")
     | "wrong-id" =>
       return ("", storage + "incompatible output description\n")
+    | "status-occupied" => return ("", prefix + "status / listen failed\n")
+    | "status-conflict" => return ("", prefix + "status / port conflict\n")
+    | "status-lineage" =>
+      (let number, _) = _StatusAddress(out)?
+      return
+        ( "status 127.0.0.1 " + number + "\n"
+        , storage + "output lineage mismatch\n" )
     | "wrong-lineage" =>
       return ("", storage + "output lineage mismatch\n")
     | "used" => return ("", storage + "output already in use\n")
@@ -508,7 +598,14 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
       match role
       | 1 => return (_listening(_receiver_port) + "confirmed\n", "")
       | 2 =>
-        return (_listening(_input_port) + "ready\nrecords " + n + "\n", "")
+        let line =
+          if (_step == "restart") and (not _paired) then
+            if (_status == "") or (_checks isnt None) then error end
+            "status 127.0.0.1 " + _status + "\n"
+          else ""
+          end
+        let address = line + _listening(_input_port)
+        return (address + "ready\nrecords " + n + "\n", "")
       | 3 if (_step == "empty") and (_load is None) =>
         return ("resume 4 lines\nend 4\nclosed\n", "")
       | 3 => return ("", "")
@@ -555,6 +652,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
   fun ref _finish() =>
     _done = true
     _timers.dispose()
+    _occupied.close()
     if _uncertain then _h.fail("cleanup uncertain for " + _root.path)
     elseif not _root.remove() then _h.fail("cannot remove " + _root.path)
     end
@@ -572,7 +670,7 @@ actor \nodoc\ _LaunchExample is (_RecProcOwner & _PairDeadline)
     match _worker
     | let w: proc.ProcessMonitor => w.dispose()
     end
-    match _listener
+    match _peer_worker
     | let l: proc.ProcessMonitor => l.dispose()
     end
     match _sender
@@ -587,7 +685,7 @@ primitive \nodoc\ _LaunchUsage
   fun apply(): String =>
     "usage: committed_word_count init DIR RECEIVER_ID\n" +
       "       committed_word_count run DIR RECEIVER_ID LINEAGE " +
-      "RECEIVER_PORT EVERY_FRAMES\n" +
+      "RECEIVER_PORT EVERY_FRAMES [status PORT]\n" +
       "       committed_word_count init-connector DIR RECEIVER_ID\n" +
       "       committed_word_count init-listener DIR RECEIVER_ID CLUSTER\n" +
       "       committed_word_count (listen|connect) DIR RECEIVER_ID " +
@@ -608,6 +706,18 @@ primitive \nodoc\ _LaunchUsage
           "port-" + port,
           ["run"; "."; id; id; port; "1"],
           apply()))
+    end
+    for (label, args) in
+      [ as (String, Array[String] val):
+        ("status-missing", ["run"; "."; id; id; "1"; "1"; "status"])
+        ("status-label", ["run"; "."; id; id; "1"; "1"; "other"; "0"])
+        ("status-leading-zero", ["run"; "."; id; id; "1"; "1"; "status"; "01"])
+        ("status-large", ["run"; "."; id; id; "1"; "1"; "status"; "65536"])
+        ("status-extra", ["run"; "."; id; id; "1"; "1"; "status"; "0"; "x"])
+        ("status-pair", ["listen"; "."; id; id; "1"; "1"; "0"; "status"; "0"])
+      ].values()
+    do
+      test(_TestStartup.with_args(program, label, args, apply()))
     end
     for every in ["01"; "x"; "18446744073709551616"].values() do
       test(
