@@ -178,8 +178,9 @@ class \nodoc\ _StatusChecks
     _cases.push((port, 23, _frame(24, counts), 0))
     _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
     _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
-    match count
-    | let n: USize => _cases.push((port, 21, _frame(22, start + n.string() + "}"), 0))
+    match \exhaustive\ count
+    | let n: USize =>
+      _cases.push((port, 21, _frame(22, start + n.string() + "}"), 0))
     | None => _cases.push((port, 21, "", 0))
     end
 
@@ -215,7 +216,7 @@ class \nodoc\ _StatusChecks
       if owns_state then "{\"2\":{\"initializer\":1}}" else "{}" end
     _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
     _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
-    match count
+    match \exhaustive\ count
     | let n: USize => _entities(port, owns_state, n)
     | None => _cases.push((port, 21, "", 0))
     end
