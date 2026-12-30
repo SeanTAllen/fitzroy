@@ -294,6 +294,14 @@ actor \nodoc\ Main is pt.TestList
             "committed-port",
             ["run"; "."; "demo"; "count"; "id"; "lineage"; "080"],
             usage))
+        for valid in ["1"; "18446744073709551615"].values() do
+          test(
+            _TestStartup.with_args(
+              program,
+              "committed-interval-" + valid,
+              ["run"; "."; "demo"; "count"; "id"; "lineage"; "1"; valid],
+              "Alerts / Transactions / config / invalid worker lineage\n"))
+        end
         for bad in ["0"; "03"; "abc"; "18446744073709551616"].values() do
           test(
             _TestStartup.with_args(
