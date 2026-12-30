@@ -122,6 +122,34 @@ primitive Fitzroy
     | let config: WorkerConfig => config._merge(env, name, app)
     end
 
+  fun build_merged_application_with_status(
+    env: Env,
+    name: String,
+    app: MergedApplication[Plain],
+    status_port: U16,
+    worker: (WorkerConfig | None) = None)
+  =>
+    """
+    Run two inputs as in build_merged_application. Use the loopback
+    queries from build_application_with_status. Either worker can enable
+    status. Choose a port distinct from both sources, all sinks and the
+    peer. Zero requests an available port.
+
+    Status numbers computations from one in left, right and shared order.
+    The connector owns the left stages. The listener owns the right and
+    shared stages. Each input appears in the source list when it binds.
+    Local sources with the same name use slots zero and one in that order.
+
+    A local worker reports processing when either input can run. The
+    listener reports processing when it can accept transfers. The connector
+    waits for its sender. Counts include idle inputs and each shared stage
+    appears once. Processing ends when the worker starts to drain.
+    """
+    match \exhaustive\ worker
+    | None => app._launch(env, name, status_port)
+    | let config: WorkerConfig => config._merge(env, name, app, status_port)
+    end
+
   fun build_application(
     env: Env,
     name: String,

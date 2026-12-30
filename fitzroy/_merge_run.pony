@@ -13,7 +13,8 @@ class _MergeGate
   fun ref bound(side: _InputSide) =>
     if side is _LeftInput then _left = true else _right = true end
 
-  fun ready(): Bool => _left and _right and _opened
+  fun both_bound(): Bool => _left and _right
+  fun ready(): Bool => both_bound() and _opened
 
   // Reserve the fixed port before the OS chooses the other port.
   fun can_bind(port: U16, other: U16): Bool =>
@@ -53,6 +54,7 @@ class _MergePort
 actor _MergeRun is (_SinkOwner & _MergePump & _Watch)
   let _env: Env
   let _label: String
+  let _status: (_StatusListener | None)
   let _sink: _LocalSink
   embed _startup: _Startup = _Startup(this)
   embed _left: _MergePort
@@ -66,8 +68,10 @@ actor _MergeRun is (_SinkOwner & _MergePump & _Watch)
     label: String,
     launch: _MergedLaunch,
     left: _Endpoints,
-    right: _Endpoints)
+    right: _Endpoints,
+    status: (_StatusListener | None) = None)
   =>
+    _status = status
     _env = env
     _label = label + " / " + left.source + " + " + right.source
     _left = _MergePort(left)
@@ -76,6 +80,29 @@ actor _MergeRun is (_SinkOwner & _MergePump & _Watch)
     _turns = _MergeTurns(a, b)
     _sink = _OpenOutputs(this, net.TCPConnectAuth(env.root), left)
     _startup.start()
+
+  be query(client: _StatusClient, request: _WorkerQuery) =>
+    if _stopped then
+      client.dispose()
+      return
+    end
+    match \exhaustive\ request
+    | _ClusterQuery =>
+      let ready = _left.gate.ready() or _right.gate.ready()
+      client.reply(_turns.status(ready), false)
+    | _SourceIdsQuery =>
+      client.merged_sources(
+        _left.config.source,
+        _right.config.source,
+        _left.port isnt None,
+        _right.port isnt None)
+    | _EntityCountQuery => client.entities(_turns.key_counts())
+    end
+
+  fun _stop_status() =>
+    match _status
+    | let listener: _StatusListener => listener.stop()
+    end
 
   fun ref _port(side: _InputSide): _MergePort =>
     if side is _LeftInput then _left else _right end
@@ -161,6 +188,7 @@ actor _MergeRun is (_SinkOwner & _MergePump & _Watch)
   be drained() =>
     if _stopped then return end
     _stopped = true
+    _stop_status()
     _env.out.print("records " + _turns.records().string())
 
   be failed(reason: String) => _fail(reason)
@@ -169,6 +197,7 @@ actor _MergeRun is (_SinkOwner & _MergePump & _Watch)
     if _stopped then return end
     _stopped = true
     _startup.dispose()
+    _stop_status()
     _left.abort()
     _right.abort()
     _sink.dispose()

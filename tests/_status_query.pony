@@ -3,11 +3,18 @@ use proc = "process"
 
 primitive \nodoc\ _StatusConflict
   // Another process can take the port between release and child startup.
-  fun retry(status: _Status, out: String, err: String, retries: USize): Bool =>
+  fun retry(
+    status: _Status,
+    out: String,
+    err: String,
+    retries: USize,
+    label: String = "Word Count / Input")
+    : Bool
+  =>
     match status
     | let exit: proc.Exited =>
       (retries < 2) and (exit.exit_code() == 1) and (out == "") and
-        (err == "Word Count / Input / status / listen failed\n")
+        (err == (label + " / status / listen failed\n"))
     else false
     end
 
@@ -200,15 +207,94 @@ class \nodoc\ _StatusChecks
       else "{\"1\":{\"worker1\":1}}"
       end
     let start = if listener then "{\"3\":" else "{\"1\":" end
-    _cases.push((port, 19, _frame(20, ids), 0))
-    _cases.push((port, 23, _frame(24, counts), 0))
-    _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
-    _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
+    _stages(port, ids, counts, keyed_ids, keyed_counts)
     match \exhaustive\ count
     | let n: USize =>
       _cases.push((port, 21, _frame(22, start + n.string() + "}"), 0))
     | None => _cases.push((port, 21, "", 0))
     end
+
+  new local_merge(port: String, running: Bool) =>
+    _cluster(port, false, running)
+    _sources(
+      port,
+      "\"94177952253115329952447032500138200010\"," +
+      "\"334976978643887780055657067696908131615\"")
+    _stages(
+      port,
+      "{}",
+      "{}",
+      "{\"1\":{\"initializer\":[\"1\"]}}",
+      "{\"1\":{\"initializer\":1}}")
+    let counts = if running then "{\"1\":2}" else "{\"1\":0}" end
+    _cases.push((port, 21, _frame(22, counts), 0))
+
+  new drained_totals(port: String) =>
+    let cluster: String val =
+      "{\"processing_messages\":false,\"worker_names\":[\"initializer\"," +
+      "\"worker1\"],\"worker_count\":2}"
+    _cases.push((port, 9, _frame(10, cluster), 0))
+    _sources(port, "\"211297166379139416472310013736622759845\"")
+    _cases.push((port, 21, _frame(22, "{\"4\":2,\"5\":1}"), 0))
+
+  new totals(left: String, right: String, rows: USize) =>
+    if left != "" then
+      _cluster(left, true, rows > 0)
+      _sources(left, "\"105845637691324196433877651000048686989\"")
+      _stages(
+        left,
+        "{\"1\":{\"worker1\":[\"1\"]}}",
+        "{\"1\":{\"worker1\":1}}",
+        "{\"2\":{\"worker1\":[\"2\"]}}",
+        "{\"2\":{\"worker1\":1}}")
+      _entities(left, true, if rows > 0 then 1 else 0 end)
+    end
+    _cluster(right, true, left != "", 32)
+    let ids =
+      if left == "" then ""
+      else "\"211297166379139416472310013736622759845\""
+      end
+    _sources(right, ids)
+    _stages(
+      right,
+      "{\"3\":{\"initializer\":[\"3\"]}}",
+      "{\"3\":{\"initializer\":1}}",
+      "{\"4\":{\"initializer\":[\"4\"]},\"5\":{\"initializer\":[\"5\"]}}",
+      "{\"4\":{\"initializer\":1},\"5\":{\"initializer\":1}}")
+    let counts =
+      match rows
+      | 0 => "{\"4\":0,\"5\":0}"
+      | 2 => "{\"4\":0,\"5\":1}"
+      else "{\"4\":2,\"5\":1}"
+      end
+    _cases.push((right, 21, _frame(22, counts), 0))
+
+  fun ref _cluster(
+    port: String,
+    paired: Bool,
+    running: Bool,
+    retries: USize = 0)
+  =>
+    if running then
+      _cases.push((port, 9, _StatusExpected.running(paired), retries))
+    else
+      _cases.push((port, 9, "\x00\x00\x00\x02\x00\x0b", 0))
+    end
+
+  fun ref _sources(port: String, ids: String) =>
+    _cases.push((port, 14, _frame(15, "{\"source_ids\":[" + ids + "]}"), 0))
+
+  fun ref _stages(
+    port: String,
+    ids: String,
+    counts: String,
+    keyed_ids: String,
+    keyed_counts: String)
+  =>
+    _cases.push((port, 19, _frame(20, ids), 0))
+    _cases.push((port, 23, _frame(24, counts), 0))
+    _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
+    _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
 
   new live(port: String, count: USize) =>
     _cases.push((port, 9, _StatusExpected.running(false), 0))
@@ -233,15 +319,12 @@ class \nodoc\ _StatusChecks
     let ids =
       if owns_stage then "{\"1\":{\"initializer\":[\"1\"]}}" else "{}" end
     let counts = if owns_stage then "{\"1\":{\"initializer\":1}}" else "{}" end
-    _cases.push((port, 19, _frame(20, ids), 0))
-    _cases.push((port, 23, _frame(24, counts), 0))
     let owns_state = words and owns_stage
     let keyed_ids =
       if owns_state then "{\"2\":{\"initializer\":[\"2\"]}}" else "{}" end
     let keyed_counts =
       if owns_state then "{\"2\":{\"initializer\":1}}" else "{}" end
-    _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
-    _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
+    _stages(port, ids, counts, keyed_ids, keyed_counts)
     match \exhaustive\ count
     | let n: USize => _entities(port, owns_state, n)
     | None => _cases.push((port, 21, "", 0))

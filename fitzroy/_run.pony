@@ -54,8 +54,8 @@ actor _Run is net.TCPListenerActor
   var _records: U64 = 0
   var _merge: (_MergeStart | None) = None
   var _status: (_StatusListener | None) = None
-  var _pending: (((_Job | _CoordinatedJob), U16) | _StartCommitted | None) =
-    None
+  var _pending: (((_PlainJob | _CoordinatedJob), U16) | _StartCommitted | None)
+    = None
 
   new create(
     env: Env,
@@ -103,11 +103,15 @@ actor _Run is net.TCPListenerActor
     _input = consume input
     _life = _Lifecycle(_Connecting)
     _sink = None
-    match (status, job)
-    | (let requested: U16, let plain: _Job) =>
-      _pending = (plain, port)
+    match status
+    | let requested: U16 =>
+      _pending = (job, port)
       let parts =
-        _Partitions.pair(plain.routes.edges, true, plain.routes.preferred())
+        match \exhaustive\ job
+        | let plain: _Job =>
+          _Partitions.pair(plain.routes.edges, true, plain.routes.preferred())
+        | let pair: _MergeJob => pair.launch.partitions(_LeftInput)
+        end
       _status = _StatusListener(env.root, this, requested, parts)
     else _connect_peer(job, port)
     end
@@ -121,19 +125,21 @@ actor _Run is net.TCPListenerActor
 
   be status_bound(port: U16) =>
     if (_status is None) or (_sink isnt None) then return end
-    let peer: U16 =
+    let available =
       match _pending
-      | (_, let p: U16) => p
-      else 0
+      | (let pair: _MergeJob, let service: U16) =>
+        _StatusPort.merged(port, _config, pair.right, service)
+      | (_, let service: U16) => _StatusPort.available(port, _config, service)
+      else _StatusPort.available(port, _config, 0)
       end
-    if not _StatusPort.available(port, _config, peer) then
+    if not available then
       _fail("status / port conflict")
       return
     end
     _env.out.print("status 127.0.0.1 " + port.string())
     _env.out.flush()
     match \exhaustive\ _pending = None
-    | (let job: _Job, let service: U16) => _connect_peer(job, service)
+    | (let job: _PlainJob, let service: U16) => _connect_peer(job, service)
     | (let job: _CoordinatedJob, let service: U16) =>
       match _session = None
       | let session: _ConnectorSession iso =>

@@ -51,6 +51,13 @@ class \nodoc\ iso _TestStatusPort is pt.UnitTest
     end
     h.assert_true(_StatusPort.available(5, endpoints, 4))
 
+    let right = _Endpoints("right", "127.0.0.1", 5, None, "0.0.0.0", 2)
+    for port in ports.values() do
+      h.assert_false(_StatusPort.merged(port, endpoints, right, 4))
+    end
+    h.assert_false(_StatusPort.merged(5, endpoints, right, 4))
+    h.assert_true(_StatusPort.merged(6, endpoints, right, 4))
+
 class \nodoc\ iso _TestStatusWire is pt.UnitTest
   fun name(): String => "status/wire"
 
@@ -68,6 +75,17 @@ class \nodoc\ iso _TestStatusWire is pt.UnitTest
     h.assert_eq[String](
       "76305392602492389714535964940095789819",
       _StatusWire.source_id("Other", false)?)
+    let only = _StatusWire.merged_sources("A", "A", false, true)?
+    h.assert_eq[String](
+      "{\"source_ids\":[\"334976978643887780055657067696908131615\"]}",
+      String.from_array(_Join(only).trim(6)))
+    for bound in [true; false].values() do
+      let expected = _StatusWire.sources(if bound then ("Input", false) end)?
+      let left = _StatusWire.merged_sources("Input", "Other", bound, false)?
+      let right = _StatusWire.merged_sources("Other", "Input", false, bound)?
+      h.assert_array_eq[U8](_Join(expected), _Join(left))
+      h.assert_array_eq[U8](_Join(expected), _Join(right))
+    end
     h.assert_true(_StatusWire.request(request.trim(0, 5)) is None)
     for i in request.keys() do
       let wrong = request.clone()

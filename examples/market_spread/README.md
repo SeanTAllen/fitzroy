@@ -31,6 +31,22 @@ PY
 
 The worker prints `records 1`. The receiver shows 59 bytes. The first four bytes are `00 00 00 37`, the body length. Both prices from the missing quote are zero. The last eight bytes give the decision time.
 
+## Count symbols
+
+To query the shared table, start the receiver as above and add `status 0` to the worker command.
+
+```sh
+build/release/market_spread 9001 status 0
+```
+
+The worker prints the status address before the two input addresses. Prepare the sender and query commands before you start the worker. Replace `PORT` with the status port. Run this query after the two listening lines and before you connect the senders.
+
+```sh
+build/release/external_sender --json --external 127.0.0.1:PORT --type state-entity-count-query
+```
+
+The reply is `{"1":0}`. Stage 1 stores one key per symbol across both inputs. Stage 2 filters the results and holds no keys. To query after an order, keep the order socket open until you finish the query. The [status queries](../../#query-cluster-status) use the same protocol for one or two inputs.
+
 ## Use Wallaroo data
 
 Use the Market Spread fixed-width binary files. Each frame starts with a four-byte big-endian body length. Integers and binary64 values use big-endian byte order. Both inputs compare all four symbol bytes, including spaces.

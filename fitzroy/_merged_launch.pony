@@ -4,6 +4,7 @@ interface val _MergedLaunch
 
   fun val before(cut: _Cut): _Head ?
   fun val after(cut: _Cut, limit: USize): _MergeHeads ?
+  fun partitions(side: (_InputSide | None)): _Partitions
   fun endpoints(): (_MergedEndpoints | String)
   fun val bind(): (_Head, _Head)
 
@@ -20,6 +21,10 @@ class val _MergedDirect[A: Any val] is _MergedLaunch
     _rest = rest
     _path = path
     _output = output
+
+  fun partitions(side: (_InputSide | None)): _Partitions =>
+    (let left, let right) = _path.prefixes()
+    _Partitions.merged(left, right, _path.position(), side)
 
   fun endpoints(): (_MergedEndpoints | String) =>
     let extra =

@@ -24,6 +24,7 @@ actor _MergeSuffix is (_SinkOwner & _MergePump)
   var _remote_count: U64 = 0
   var _total: U64 = 0
   var _scheduled: Bool = false
+  var _failed: Bool = false
   var _stopped: Bool = false
 
   new create(
@@ -41,6 +42,22 @@ actor _MergeSuffix is (_SinkOwner & _MergePump)
     _turns = _MergeTurns(_left, pair.right)
     _sink = _OpenOutputs(this, net.TCPConnectAuth(env.root), job.endpoints)
 
+  be query(client: _StatusClient, request: _WorkerQuery) =>
+    // After the sink drains the peer still has to confirm completion.
+    if _failed then
+      client.dispose()
+      return
+    end
+    match \exhaustive\ request
+    | _ClusterQuery =>
+      client.reply(_turns.status(_right.gate.both_bound()), true)
+    | _SourceIdsQuery =>
+      if _right.port is None then client.sources(None)
+      else client.sources((_right.config.source, false))
+      end
+    | _EntityCountQuery => client.entities(_turns.key_counts())
+    end
+
   be connected() =>
     if _stopped then return end
     if _left_first then _peer.connected() else _listen() end
@@ -55,6 +72,7 @@ actor _MergeSuffix is (_SinkOwner & _MergePump)
 
   be bound(side: _InputSide, port: String) =>
     if _stopped then return end
+    _right.port = port
     _right.gate.bound(side)
     _env.out.print("listening " + _right.config.host + " " + port)
     _env.out.flush()
@@ -148,5 +166,6 @@ actor _MergeSuffix is (_SinkOwner & _MergePump)
 
   fun ref _stop() =>
     _stopped = true
+    _failed = true
     _right.abort()
     _sink.dispose()

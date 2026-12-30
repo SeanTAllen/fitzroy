@@ -73,7 +73,7 @@ actor _RunPair is (_PairObserver & _StatusOwner)
   be entity_count_query(client: _StatusClient) =>
     _query(client, _EntityCountQuery)
 
-  fun _query(client: _StatusClient, request: _PairQuery) =>
+  fun _query(client: _StatusClient, request: _WorkerQuery) =>
     match _launch
     | let job: _PairLaunch if _status isnt None => job.query(client, request)
     else client.dispose()

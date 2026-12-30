@@ -8,6 +8,7 @@ interface val _MergedPath[A: Any val]
 
   fun val before(cut: _Cut): _Head ?
   fun val after(cut: _Cut, limit: USize, dest: _Step[A]): _MergeHeads ?
+  fun prefixes(): (_PartitionPath, _PartitionPath)
   fun position(): USize
   fun endpoints(host: String, port: U16): (_MergedEndpoints | String)
   fun val bind(dest: _Step[A]): (_Head, _Head)
@@ -34,6 +35,9 @@ class val _KeyedMerge[
     _right = right
     _computation = computation
     _limit = limit
+
+  fun prefixes(): (_PartitionPath, _PartitionPath) =>
+    (_left._prefix(), _right._prefix())
 
   fun position(): USize => 1
 
@@ -98,8 +102,8 @@ class val _KeyedMerge[
 
   fun val _select(dest: _Step[C]): (_Step[A], _Step[B]) =>
     let table = _KeyTable[(A | B), C, S](_computation, _limit, dest)
-    let left = _Select[A, B, C, S](_left._selector(), table)
-    let right = _Select[B, A, C, S](_right._selector(), table)
+    let left = _Select[A, B, C, S](_left._selector(), table, _LeftInput)
+    let right = _Select[B, A, C, S](_right._selector(), table, _RightInput)
     (left, right)
 
 class _KeyTable[A: Any val, B: Any val, S: Any ref]
@@ -148,13 +152,22 @@ class _KeyTable[A: Any val, B: Any val, S: Any ref]
 class _Select[A: Any val, B: Any val, C: Any val, S: Any ref] is _Step[A]
   let _key: KeyExtractor[A]
   let _table: _KeyTable[(A | B), C, S]
+  let _side: _InputSide
 
-  new create(key: KeyExtractor[A], table: _KeyTable[(A | B), C, S]) =>
+  new create(
+    key: KeyExtractor[A],
+    table: _KeyTable[(A | B), C, S],
+    side: _InputSide)
+  =>
     _key = key
     _table = table
+    _side = side
 
   fun key_counts(out: Array[USize] iso): Array[USize] iso^ =>
-    _table.key_counts(consume out)
+    // Both lanes reach this table. Count it once after the right prefix.
+    if _side is _LeftInput then consume out
+    else _table.key_counts(consume out)
+    end
 
   fun ref apply(input: A, frame: U64): _Result =>
     _table.selected(input, _key(input), frame)
@@ -174,6 +187,8 @@ class val _MergedSplit[A: Any val, B: Any val] is _MergedPath[B]
     _computation = computation
     _limit = limit
     _position = path.position() + 1
+
+  fun prefixes(): (_PartitionPath, _PartitionPath) => _path.prefixes()
 
   fun position(): USize => _position
 

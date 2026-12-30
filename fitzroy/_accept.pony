@@ -28,7 +28,7 @@ actor _Accept is net.TCPListenerActor
     _start(job, port, status)
 
   fun ref _start(
-    job: (_Job | _CoordinatedJob),
+    job: (_PlainJob | _CoordinatedJob),
     port: U16,
     status: (U16 | None))
   =>
@@ -40,6 +40,8 @@ actor _Accept is net.TCPListenerActor
           let routes = plain.routes
           let parts = _Partitions.pair(routes.edges, false, routes.preferred())
           (plain.endpoints, parts)
+        | let dual: _MergeJob =>
+          (dual.endpoints, dual.launch.partitions(_RightInput))
         | let pair: _CoordinatedJob =>
           let parts = _Partitions.pair(pair.routes.edges, false, pair.cut_index)
           (pair.endpoints, parts)
@@ -56,7 +58,13 @@ actor _Accept is net.TCPListenerActor
     if _status is None then return end
     match _pending_peer = None
     | (let endpoints: _Endpoints, let service: U16) =>
-      if not _StatusPort.available(port, endpoints, service) then
+      let available =
+        match _job
+        | let pair: _MergeJob =>
+          _StatusPort.merged(port, endpoints, pair.right, service)
+        else _StatusPort.available(port, endpoints, service)
+        end
+      if not available then
         _fail("status / port conflict")
         return
       end
@@ -81,12 +89,23 @@ actor _Accept is net.TCPListenerActor
     end
 
   be source_ids_query(client: _StatusClient) =>
-    if _life.status() is _Finished then client.dispose()
+    if _life.status() is _Finished then
+      client.dispose()
+      return
+    end
+    match (_job, _worker)
+    | (let _: _MergeJob, let worker: _Receive) =>
+      worker.merge_query(client, _SourceIdsQuery)
     else client.sources(None)
     end
 
   be status_query(client: _StatusClient) =>
-    client.reply(_life.status(), true)
+    match (_job, _worker)
+    | (let _: _MergeJob, let worker: _Receive)
+      if _life.status() isnt _Finished =>
+      worker.merge_query(client, _ClusterQuery)
+    else client.reply(_life.status(), true)
+    end
 
   fun ref _stop_status() =>
     match _status = None
@@ -98,13 +117,14 @@ actor _Accept is net.TCPListenerActor
     label: String,
     job: _MergeJob,
     port: U16,
-    heads: _MergeHeads iso)
+    heads: _MergeHeads iso,
+    status: (U16 | None) = None)
   =>
     _env = env
     _label = label
     _job = job
     _head = consume heads
-    _listen(port)
+    _start(job, port, status)
 
   new coordinated(
     env: Env,

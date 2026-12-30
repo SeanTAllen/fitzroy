@@ -59,6 +59,7 @@ actor \nodoc\ Main is pt.TestList
     test(_TestOutputsRoute)
     test(_TestOutputsConfig)
     test(_TestOutputsWindow)
+    test(_TestMergedStatus)
     test(_TestMergeKeys)
     test(_TestMergePrefix)
     test(_TestMergeTurns)

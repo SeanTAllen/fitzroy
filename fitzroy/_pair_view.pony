@@ -1,5 +1,3 @@
-type _PairQuery is (_ClusterQuery | _SourceIdsQuery | _EntityCountQuery)
-
 interface box _PairView
   fun status(): _StatusPhase
   fun source_id(): ((String, Bool) | None)
@@ -11,7 +9,7 @@ primitive _BeforePair
   fun key_counts(): _CountsUnavailable => _CountsUnavailable
 
 primitive _PairReply
-  fun apply(client: _StatusClient, request: _PairQuery, worker: _PairView) =>
+  fun apply(client: _StatusClient, request: _WorkerQuery, worker: _PairView) =>
     let phase = worker.status()
     if phase is _Finished then
       client.dispose()

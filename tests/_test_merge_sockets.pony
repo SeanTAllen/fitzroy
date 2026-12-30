@@ -14,12 +14,17 @@ primitive \nodoc\ _SharedCount
   fun apply(env: Env, port: U16, mode: String, extra: U16) =>
     // Keep the receiver port reserved on .1 while an input uses it on .2.
     let a: U16 = if (mode == "left") or (mode == "bind") then port else 0 end
-    let b: U16 = if (mode == "right") or (mode == "bind") then port else 0 end
+    let b: U16 =
+      if mode == "conflict" then extra
+      elseif (mode == "right") or (mode == "bind") then port
+      else 0
+      end
     let host = if mode == "bind" then "127.0.0.1" else "127.0.0.2" end
     let config = f.TCPSourceConfig[String].u32_be(_SharedWire, "127.0.0.2", a)
     let left = f.Fitzroy.source[String]("A", config).key_by(_SharedWire)
     let short = f.TCPSourceConfig[String].framed(_ShortWire, host, b)
-    let right = f.Fitzroy.source[String]("B", short).key_by(_SharedWire)
+    let name = if mode.at("status") then "A" else "B" end
+    let right = f.Fitzroy.source[String](name, short).key_by(_SharedWire)
     let output = f.TCPSinkConfig[String](_SharedEncode, "127.0.0.1", port)
     let totals = left.merge[String](right).to[String, _SharedTotal](_AddOne, 3)
     let app =
@@ -30,7 +35,13 @@ primitive \nodoc\ _SharedCount
         totals.to_sinks(first, [second])
       else totals.to_sink(output)
       end
-    f.Fitzroy.build_merged_application(env, "Counts", app, None)
+    if mode == "conflict" then
+      f.Fitzroy.build_merged_application_with_status(env, "Counts", app, extra)
+    elseif mode.at("status") then
+      f.Fitzroy.build_merged_application_with_status(env, "Counts", app, 0)
+    else
+      f.Fitzroy.build_merged_application(env, "Counts", app, None)
+    end
 
 primitive \nodoc\ _SkipFirst
   fun name(): String => "Skip first"
@@ -133,6 +144,8 @@ actor \nodoc\ _MergeClient is
     else _owner.failed("cannot queue frames")
     end
 
+  be close() => _socket.close()
+
   be finish() =>
     match _socket.send("a")
     | net.SendAccepted => _socket.close()
@@ -156,6 +169,9 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
   var _child: (proc.ProcessMonitor | None) = None
   var _first: (_MergeClient | None) = None
   var _second: (_MergeClient | None) = None
+  var _status: String = ""
+  var _initial: String = ""
+  var _checks: (_StatusChecks | None) = None
   var _other: String = ""
   var _reserved: String = ""
   var _extra: (_ExtraReceiver | None) = None
@@ -200,7 +216,7 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
     match \exhaustive\ proc.StartProcess(
       proc.StartProcessAuth(_h.env.root),
       bp.ApplyReleaseBackpressureAuth(_h.env.root),
-      _Capture(this),
+      _Capture(this where lines = if _mode.at("status") then 3 else 2 end),
       _path,
       args,
       [])
@@ -215,10 +231,25 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
       return
     end
     try
-      let lines = prefix.split("\n")
+      let addresses =
+        if _mode.at("status") then
+          if (_status != "") or (prefix.count("\n") < 3) then return end
+          (let status, let rest) = _StatusAddress(prefix)?
+          _status = status
+          rest
+        else prefix
+        end
+      let lines = addresses.split("\n")
       let a = _port(lines(0)?, "left")?
       let b = _port(lines(1)?, "right")?
       _h.assert_ne[String](a, b)
+      if _mode.at("status") then
+        _other = if _mode == "status-left" then b else a end
+        _initial = if _mode == "status-left" then a else b end
+        _checks = _StatusChecks.local_merge(_status, false)
+        _next()
+        return
+      end
       if _mode == "left" then _h.assert_eq[String](_reserved, a) end
       if _mode == "right" then _h.assert_eq[String](_reserved, b) end
       if _mode == "sink" then
@@ -240,6 +271,35 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
       _first =
         _MergeClient(this, net.TCPConnectAuth(_h.env.root), port, frames, hold)
     else _fail("invalid listener addresses")
+    end
+
+  be status_received() => _next()
+
+  fun ref _next() =>
+    if _stopped then return end
+    match _checks
+    | let checks: _StatusChecks =>
+      if checks.start_next(this, _h.env.root) then return end
+      _checks = None
+    else
+      _fail("unexpected status reply")
+      return
+    end
+    let auth = net.TCPConnectAuth(_h.env.root)
+    match _first
+    | let first: _MergeClient =>
+      first.close()
+      let data =
+        if _mode == "status-left" then "\x01b\x01a"
+        else "\x00\x00\x00\x01b\x00\x00\x00\x01a"
+        end
+      _second = _MergeClient(this, auth, _other, data, false)
+    else
+      let data =
+        if _mode == "status-left" then "\x00\x00\x00\x01a\x00\x00\x00\x01b"
+        else "\x01a\x01b"
+        end
+      _first = _MergeClient(this, auth, _initial, data, true)
     end
 
   fun _port(line: String, side: String): String ? =>
@@ -269,6 +329,11 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
     end
     if (_second is None) and (_got.size() >= 4) then
       _h.assert_eq[String]("a1b1", _got)
+      if _mode.at("status") then
+        _checks = _StatusChecks.local_merge(_status, true)
+        _next()
+        return
+      end
       if _mode == "missing" then return end
       let frames =
         if (_mode == "partial") or (_mode == "truncated") then "\x01"
@@ -356,7 +421,7 @@ actor \nodoc\ _SocketMerge is (_ReceiverOwner & _Observer)
       if (_mode == "bind") or (_mode == "sink") then ""
       elseif (_mode == "left") or (_mode == "right") or (_mode == "filter") then
         "a1b1b2a2"
-      elseif _mode == "outputs" then "a1b1b2a2"
+      elseif (_mode == "outputs") or (_mode.at("status")) then "a1b1b2a2"
       elseif _mode == "overlap" then "a1b1b2a2a3"
       else "a1b1"
       end
