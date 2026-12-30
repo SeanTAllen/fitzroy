@@ -44,4 +44,6 @@ jobs:
               for fault in source-pending sink-pending sink-current; do
                 grep -qF "Passed: integration/coord/seeded/$fault" /tmp/restarts
               done
+              "$runner" --ponymaxthreads=2 --sequential --only=integration/committed-launch/seeded | tee /tmp/committed
+              grep -qF "Passed: integration/committed-launch/seeded" /tmp/committed
             '
