@@ -285,7 +285,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       return
     end
     if (_round.fault == "refused") or (_round.fault == "peer-refused") then
-      _receiver.verify_unused()
+      _receiver.close_unused()
       return
     end
     if _round.fault.at("damage-") then
@@ -539,7 +539,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     if _round.startup() then
       if (not _sink_done) and _round.opens_sink() then return end
       if not _sink_done then
-        _receiver.verify_unused()
+        _receiver.verify_unused(_h.env.root)
         return
       end
     elseif (not _client_done) or (not _sink_done) then

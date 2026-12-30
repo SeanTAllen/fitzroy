@@ -7,6 +7,7 @@ actor \nodoc\ _Receiver is net.TCPListenerActor
   let _keep_bound: Bool
   var _socket: net.TCPListener = net.TCPListener.none()
   var _collector: (_Collector | None) = None
+  var _check: (_UnusedProbe | None) = None
   var _stopped: Bool = false
   var _released: Bool = false
 
@@ -33,8 +34,12 @@ actor \nodoc\ _Receiver is net.TCPListenerActor
 
   fun ref _on_accept(fd: U32): _Collector ? =>
     if _stopped or (_collector isnt None) then error end
+    let auth = net.TCPServerAuth(_auth)
     let collector =
-      _Collector(_probe, net.TCPServerAuth(_auth), fd, _stall and not _released)
+      match _check
+      | let probe: _UnusedProbe => _Collector(probe, auth, fd, false)
+      else _Collector(_probe, auth, fd, _stall and not _released)
+      end
     _collector = collector
     if not _keep_bound then dispose() end
     collector
@@ -45,12 +50,17 @@ actor \nodoc\ _Receiver is net.TCPListenerActor
     | let collector: _Collector => collector.release()
     end
 
-  be verify_unused() =>
-    if _collector isnt None then _probe.failed("unexpected sink connection")
+  be verify_unused(root: AmbientAuth) =>
+    if _stopped or (_check isnt None) then return end
+    let owner = _probe
+    if _collector isnt None then owner.failed("unexpected sink connection")
     else
-      _stopped = true
-      _socket.close()
-      _probe.receiver_closed()
+      _check =
+        _UnusedProbe(
+          root,
+          _socket.local_address().port(),
+          {() => owner.receiver_closed() },
+          {(reason: String) => owner.failed(reason) })
     end
 
   be shutdown() =>

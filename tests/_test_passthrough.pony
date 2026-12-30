@@ -458,7 +458,10 @@ actor \nodoc\ _Probe is
     _fail("could not connect to worker")
 
   be receiver_ready() =>
-    if _result is _WrongJob then
+    if _result is _OccupiedPort then
+      _fail("sink opened despite occupied peer port")
+      return
+    elseif _result is _WrongJob then
       _fail("sink opened before job agreement")
       return
     end
@@ -716,7 +719,7 @@ actor \nodoc\ _Probe is
       end
       _h.complete(true)
     elseif (_result is _WrongJob) or (_result is _OccupiedPort) then
-      _receiver.verify_unused()
+      _receiver.verify_unused(_h.env.root)
     end
 
   be failed(reason: String) => _fail(reason)

@@ -249,7 +249,7 @@ actor \nodoc\ _TotalsProbe is _ReceiverOwner
     if (_left isnt None) or (_right isnt None) then return end
     if _stopped then _h.complete(false)
     elseif (_mode == "mismatch") and (not _closed) then
-      _receiver.verify_unused()
+      _receiver.verify_unused(_h.env.root)
     elseif _closed then
       _stopped = true
       try _verify()? else _h.fail("unexpected output " + _bytes) end
