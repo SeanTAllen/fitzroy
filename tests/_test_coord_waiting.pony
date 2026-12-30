@@ -13,7 +13,7 @@ class \nodoc\ iso _TestWaitingConnector is pt.UnitTest
     h.long_test(time.Nanos.from_seconds(25))
     h.dispose_when_done(_WaitingConnector(h, root))
 
-// Hold the peer greeting until the connector answers the status queries.
+// Without a peer greeting, the connector cannot recover its key counts.
 actor \nodoc\ _WaitingConnector is (_Observer & _ReceiverOwner & _StatusProbe)
   let _h: pt.TestHelper
   let _root: files.FilePath
@@ -28,7 +28,7 @@ actor \nodoc\ _WaitingConnector is (_Observer & _ReceiverOwner & _StatusProbe)
   new create(h: pt.TestHelper, root: files.FilePath) =>
     _h = h
     _root = root
-    _peer = _Receiver(this, net.TCPListenAuth(h.env.root), true)
+    _peer = _Receiver(this, net.TCPListenAuth(h.env.root), false)
 
   be listened(port: U16) =>
     if _stopped then return end
