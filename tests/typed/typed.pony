@@ -135,6 +135,11 @@ actor \nodoc\ Main
       let launch: {(f.Application[f.Replayable], f.CheckpointConfig)} val =
         f.Fitzroy~build_recoverable_application(env, "Typed" where peer = None)
       let _ = launch
+      let status:
+        {(f.Application[f.Replayable], f.CheckpointConfig, U16)} val =
+        f.Fitzroy~build_recoverable_application_with_status(
+          env, "Typed" where peer = None)
+      let _ = status
       f.Fitzroy.build_recoverable_application(
         env, "Typed", replay_app, checkpoint)
     end

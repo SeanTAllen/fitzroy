@@ -45,7 +45,11 @@ primitive \nodoc\ _CoordLaunchTests
         1, 3, ["x,x"; "y,y"], [3], "x=20x:2=10y=10y:1=10"
         where queries' = _PairQueries((1, 2), (2, 5), true))
     test(_TestPair("status-split", [split; live]))
-    for fault in ["status-listen"; "status-connect"].values() do
+    test(_TestWaitingConnector)
+    for fault in
+      [ "status-listen"; "status-connect"; "status-conflict-listen"
+        "status-conflict-connect" ].values()
+    do
       let blocked = _Round(0, 1, [], [], "" where fault' = fault)
       test(_TestPair(fault, [blocked; words]))
     end
@@ -218,7 +222,8 @@ class \nodoc\ val _Round
     end
     match fault
     | "bind" | "mismatch" | "refused" | "damage-source" | "damage-sink"
-    | "peer-refused" | "epoch" | "status-listen" | "status-connect" => true
+    | "peer-refused" | "epoch" => true
+    | let reason: String if reason.at("status-") => true
     else false
     end
 
@@ -230,6 +235,8 @@ class \nodoc\ val _Round
       else lost
       end
     | "status-listen" | "status-connect" => "status / listen failed"
+    | "status-conflict-listen" | "status-conflict-connect" =>
+      "status / port conflict"
     | "bind" => "peer / listen failed"
     | "peer-refused" => "peer / connection failed"
     | "mismatch" => "peer / job mismatch"
@@ -339,7 +346,9 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       _launch(step.first())
       return
     end
-    if (_round.fault == "refused") or (_round.fault == "peer-refused") then
+    if (_round.fault == "refused") or (_round.fault == "peer-refused") or
+      _round.fault.at("status-conflict-")
+    then
       _receiver.close_unused()
       return
     end
@@ -373,7 +382,8 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     let role = if listener then "listen" else "connect" end
     let dir = if listener then _sink else _source end
     let port =
-      if _round.fault == "bind" then _port
+      if (_round.fault == "bind") or _round.fault.at("status-conflict-") then
+        _port
       elseif listener then U16(0)
       else _peer_port
       end
@@ -393,6 +403,9 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
         | let q: _PairQueries if listener or (not q.one) =>
           [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
             port.string(); "status"; "0" ]
+        | None if _round.fault.at("status-conflict-") =>
+          [ "1"; "checkpoint"; dir.path; interval; "ledger"; role
+            port.string(); "status"; port.string() ]
         | None if _round.fault.at("status-") =>
           [ _port.string(); "checkpoint"; dir.path; interval; "ledger"; role
             port.string(); "status"; _port.string() ]
@@ -570,7 +583,7 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
       return
     end
     _output.append(text)
-    // Withhold END until both workers report the unsaved keys.
+    // END would checkpoint the new keys before we could query live counts.
     match _round.queries
     | let q: _PairQueries if (_round.pause == 0) and
         (_output.size() == _round.limit()) =>
@@ -601,7 +614,8 @@ actor \nodoc\ _PairRunner is (_RecSinkOwner & _RecClientOwner & _RecProcOwner)
     if _stopping then return end
     _sink_done = true
     match _round.fault
-    | "refused" => _launch(1)
+    | "refused" | "status-conflict-listen" => _launch(1)
+    | "status-conflict-connect" => _launch(2)
     | "peer-refused" =>
       _peer_port = _port
       _launch(2)

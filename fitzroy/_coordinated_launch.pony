@@ -40,8 +40,7 @@ primitive _CoordinatedLaunch
         match \exhaustive\
           _OpenListenerSession(dir, spec where hooks = consume hooks)
         | let receiver: _ListenerSession iso =>
-          _Accept.coordinated(
-            env, label, job, port, consume receiver, status)
+          _Accept.coordinated(env, label, job, port, consume receiver, status)
           return
         | let err: String => err
         end

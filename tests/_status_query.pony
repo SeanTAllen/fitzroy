@@ -131,6 +131,11 @@ class \nodoc\ _StatusChecks
     _cases.push((port, 14, _StatusExpected.sources(false, false), 0))
     _partitions(port, true, true, count)
 
+  new connector_waiting(port: String) =>
+    _cases.push((port, 9, "\x00\x00\x00\x02\x00\x0b", 0))
+    _cases.push((port, 14, _StatusExpected.sources(true, true), 0))
+    _partitions(port, false, true, None)
+
   new peer_waiting(port: String, split: Bool) =>
     _cases.push((port, 9, "\x00\x00\x00\x02\x00\x0b", 0))
     _cases.push((port, 14, _StatusExpected.sources(true, true), 0))

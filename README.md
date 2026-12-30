@@ -382,6 +382,8 @@ f.Fitzroy.build_recoverable_application_with_status(
   env, "Word Count", replay_app, checkpoint, 0, peer)
 ```
 
+If you declare a structural interface for `build_recoverable_application_with_status`, include the sixth parameter `peer: (f.PeerConfig | None) = None`. To keep a local callback that takes the application, checkpoint configuration and status port, use `f.Fitzroy~build_recoverable_application_with_status(env, name where peer = None)`.
+
 The two workers need the peer connection to agree on a checkpoint. Each worker with status enabled opens its status listener before it opens the peer connection. Until that worker has a recovered session, it closes a key count query without a reply. Wait for the source worker to print its input address before you query restored counts.
 
 The worker prints `status 127.0.0.1 PORT` before its peer or source address. Keep track of which process printed each address. The status listener accepts up to eight simultaneous connections. Each connection has five seconds to complete one query. For cluster status, send the six bytes `00 00 00 02 00 09` in hexadecimal. The worker sends one reply and closes the connection. A malformed query stops only that connection.

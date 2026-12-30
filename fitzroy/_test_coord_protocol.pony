@@ -2249,7 +2249,9 @@ class \nodoc\ _LockstepPair
     | let p: _CoordReqPlan =>
       match \exhaustive\ c_sess.begin_plan(p.state, _gen)
       | let _: _ConnPlanReady =>
+        _h.assert_true(c_sess.key_counts() is _CountsUnavailable)
         let rmsg = c_sess.persist_handshake_epoch() as _RecoverMsg
+        _h.assert_true(c_sess.key_counts() is _CountsUnavailable)
         _apply_c(c_req.plan_ready(rmsg, c_link.output)?)?
       | let _: _ConnPlanRestoring =>
         while true do
@@ -2262,7 +2264,9 @@ class \nodoc\ _LockstepPair
             return
           end
         end
+        _h.assert_true(c_sess.key_counts() is _CountsUnavailable)
         let rmsg = c_sess.persist_handshake_epoch() as _RecoverMsg
+        _h.assert_true(c_sess.key_counts() is _CountsUnavailable)
         _apply_c(c_req.plan_ready(rmsg, c_link.output)?)?
       | let rej: _PlanReject =>
         _apply_c(c_req.plan_rejected(rej.reason, c_link.output)?)?
@@ -2340,6 +2344,7 @@ class \nodoc\ _LockstepPair
         _apply_l(l_rep.reject(err, l_link.output)?)?
       end
     | _CoordRepOpenSink =>
+      _h.assert_true(l_sess.key_counts() is _CountsUnavailable)
       match l_sess.persist_epoch()
       | let err: String =>
         l_failed = err
