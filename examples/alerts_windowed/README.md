@@ -128,6 +128,37 @@ The fourth transaction closes the first group. Closing the input flushes the wit
 
 The worker schedules a sweep five seconds after it starts reading input and five seconds after each sweep finishes. Pending work can delay the sweep. Each sweep closes partial groups even during active input. The worker resets the total even when it sends no alert. Two deposits of 1100 on opposite sides of a sweep produce no alert.
 
+## Count users
+
+Restart the receiver. Start a worker with a status port.
+
+```sh
+build/release/alerts_windowed 9001 count status 0
+```
+
+With `status 0`, the system selects an available port. Use the port on the `listening` line for transactions. Use the port on the `status` line for queries.
+
+In the third terminal, replace `PORT` with the transaction port. Send four deposits for user `a` and keep the connection open.
+
+```sh
+{
+  for i in 1 2 3 4; do
+    printf '\000\000\000\021\141\000\000\000\000\000\000\000\000\100\177\120\000\000\000\000\000'
+  done
+  read -r done
+} | nc -N 127.0.0.1 PORT
+```
+
+Wait for the receiver to print `DepositAlert for a: 2004`. In a fourth terminal, replace `STATUS_PORT` with the status port.
+
+```sh
+build/release/external_sender -j -e 127.0.0.1:STATUS_PORT -t state-entity-count-query
+```
+
+The reply is `{"1":1}`. Stage 1 still holds one user after the count window closes. Press Enter in the third terminal to close the input.
+
+You can append `status PORT` to a plain worker command, a `checkpoint` command or a committed `run` command. Put it after the optional frame count on `run`. Wait for the worker to print `listening` before you query restored keys. The count includes changes since the last checkpoint. A worker that restores a completed stream reports zero keys.
+
 ## Record format
 
 Send a four-byte big-endian length of 17. The body contains one lowercase ASCII letter for the user, an unsigned 64-bit timestamp in nanoseconds and an IEEE 754 binary64 amount. Both numbers use big-endian byte order. The decoder rejects NaN and infinite amounts. This example uses floating-point addition. The worker adds transactions in arrival order within each pane. Sliding windows combine the pane totals in time order. Floating-point addition is not associative. Regrouping the amounts can change the total enough to trigger or suppress an alert.

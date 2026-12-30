@@ -230,9 +230,11 @@ actor \nodoc\ _Probe is
 
   fun _word_count(): Bool => files.Path.base(_path.path) == "word_count"
 
+  fun _windows(): Bool => files.Path.base(_path.path) == "alerts_windowed"
+
   fun _status_enabled(): Bool =>
     match _mode
-    | "status" => true
+    | "status" | "count-status" => true
     else false
     end
 
@@ -252,7 +254,12 @@ actor \nodoc\ _Probe is
       _peer = _launch_child(_ListenerCapture(this), args)
     elseif _status_enabled() then
       let args: Array[String] val =
-        [_path.path; port.string(); "status"; "0"; "--ponymaxthreads=2"]
+        match _mode
+        | "count-status" =>
+          [ _path.path; port.string(); "count"; "status"; "0"
+            "--ponymaxthreads=2" ]
+        else [_path.path; port.string(); "status"; "0"; "--ponymaxthreads=2"]
+        end
       _child = _launch_child(this, args)
     elseif _second isnt None then
       let args: Array[String] val =
@@ -427,7 +434,10 @@ actor \nodoc\ _Probe is
         if _status_enabled() then
           _pending_input = port
           let checks =
-            _StatusChecks.before_input(_status_port, _paired, _word_count())
+            if _windows() then _StatusChecks.window(_status_port, 0)
+            else
+              _StatusChecks.before_input(_status_port, _paired, _word_count())
+            end
           _checks = checks
           if not checks.start_next(this, _h.env.root) then error end
           return
@@ -508,7 +518,9 @@ actor \nodoc\ _Probe is
               _StatusChecks.updated(_status_port, _listener_status, _paired)
           end
           let pending =
-            _StatusChecks(_status_port, _listener_status, _paired, words)
+            if _windows() then _StatusChecks.window(_status_port, 0, true)
+            else _StatusChecks(_status_port, _listener_status, _paired, words)
+            end
           _checks = pending
           pending
         end

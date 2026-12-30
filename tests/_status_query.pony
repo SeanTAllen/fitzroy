@@ -214,6 +214,16 @@ class \nodoc\ _StatusChecks
     | None => _cases.push((port, 21, "", 0))
     end
 
+  new window(port: String, count: USize, running: Bool = false) =>
+    _cluster(port, false, running)
+    _stages(
+      port,
+      "{}",
+      "{}",
+      "{\"1\":{\"initializer\":[\"1\"]}}",
+      "{\"1\":{\"initializer\":1}}")
+    _cases.push((port, 21, _frame(22, "{\"1\":" + count.string() + "}"), 0))
+
   new local_merge(port: String, running: Bool) =>
     _cluster(port, false, running)
     _sources(

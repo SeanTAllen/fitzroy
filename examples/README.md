@@ -44,7 +44,7 @@ Each of two workers keeps a subtotal per user for its own TCP source. Both branc
 
 ## [alerts_windowed](alerts_windowed/)
 
-Totals five seconds of transactions per user and drops late transactions by default. Use `fire` to check late transactions separately or `oldest` to add them to the open window. Use `sliding` to show the window end, `count` to group up to four transactions or `ephemeral` to expire keys. Use `checkpoint` to save totals with a `StateCodec`, or `init` and `run` to commit alerts with an optional checkpoint interval.
+Totals five seconds of transactions per user and drops late transactions by default. Use `fire` or `oldest` for late transactions, `sliding` to show the window end, `count` to group up to four transactions or `ephemeral` to expire keys. Use `checkpoint` to save totals with a `StateCodec`, or `init` and `run` to commit alerts with an optional checkpoint interval. Add `status PORT` to a worker command to [count users](alerts_windowed/#count-users).
 
 ## [market_spread](market_spread/)
 
