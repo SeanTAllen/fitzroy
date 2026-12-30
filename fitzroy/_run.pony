@@ -19,6 +19,27 @@ class _CommittedLaunch
     else report
     end
 
+// Delay the store reservation until the status listener binds.
+class _StartCommitted
+  let path: files.FilePath
+  let spec: _CommittedSpec
+  let lineage: _Bytes
+  let every: U64
+  var ops: (_LedgerOps iso | None)
+
+  new create(
+    path': files.FilePath,
+    spec': _CommittedSpec,
+    lineage': _Bytes,
+    every': U64,
+    ops': (_LedgerOps iso | None))
+  =>
+    path = path'
+    spec = spec'
+    lineage = lineage'
+    every = every'
+    ops = consume ops'
+
 actor _Run is net.TCPListenerActor
   let _env: Env
   let _label: String
@@ -33,7 +54,8 @@ actor _Run is net.TCPListenerActor
   var _records: U64 = 0
   var _merge: (_MergeStart | None) = None
   var _status: (_StatusListener | None) = None
-  var _pending_peer: (((_Job | _CoordinatedJob), U16) | None) = None
+  var _pending: (((_Job | _CoordinatedJob), U16) | _StartCommitted | None) =
+    None
 
   new create(
     env: Env,
@@ -83,7 +105,7 @@ actor _Run is net.TCPListenerActor
     _sink = None
     match (status, job)
     | (let requested: U16, let plain: _Job) =>
-      _pending_peer = (plain, port)
+      _pending = (plain, port)
       let parts = _Partitions.pair(plain.routes, true, plain.routes.preferred())
       _status = _StatusListener(env.root, this, requested, parts)
     else _connect_peer(job, port)
@@ -99,7 +121,7 @@ actor _Run is net.TCPListenerActor
   be status_bound(port: U16) =>
     if (_status is None) or (_sink isnt None) then return end
     let peer: U16 =
-      match _pending_peer
+      match _pending
       | (_, let p: U16) => p
       else 0
       end
@@ -109,7 +131,7 @@ actor _Run is net.TCPListenerActor
     end
     _env.out.print("status 127.0.0.1 " + port.string())
     _env.out.flush()
-    match \exhaustive\ _pending_peer = None
+    match \exhaustive\ _pending = None
     | (let job: _Job, let service: U16) => _connect_peer(job, service)
     | (let job: _CoordinatedJob, let service: U16) =>
       match _session = None
@@ -117,6 +139,9 @@ actor _Run is net.TCPListenerActor
         _connect_coordinated(job, service, consume session)
       else _Unreachable()
       end
+    | let start: _StartCommitted =>
+      _open_committed(
+        start.path, start.spec, start.lineage, start.every, start.ops = None)
     | None => _open_local()
     end
 
@@ -184,7 +209,7 @@ actor _Run is net.TCPListenerActor
     match status
     | let requested: U16 =>
       _session = consume session
-      _pending_peer = (job, port)
+      _pending = (job, port)
       let parts = _Partitions.pair(job.routes, true, job.cut_index)
       _status = _StatusListener(env.root, this, requested, parts)
     else _connect_coordinated(job, port, consume session)
@@ -225,19 +250,35 @@ actor _Run is net.TCPListenerActor
     spec: _CommittedSpec,
     lineage: _Bytes,
     every: U64,
-    ops: (_LedgerOps iso | None) = None)
+    ops: (_LedgerOps iso | None) = None,
+    status: ((U16, _Partitions) | None) = None)
   =>
     _env = env
     _label = label
     _config = config
     _input = None
     _life = _Lifecycle(_Connecting)
+    _sink = None
+    match status
+    | (let port: U16, let parts: _Partitions) =>
+      _pending = _StartCommitted(path, spec, lineage, every, consume ops)
+      _status = _StatusListener(env.root, this, port, parts)
+    else _open_committed(path, spec, lineage, every, consume ops)
+    end
+
+  fun ref _open_committed(
+    path: files.FilePath,
+    spec: _CommittedSpec,
+    lineage: _Bytes,
+    every: U64,
+    ops: (_LedgerOps iso | None))
+  =>
     _sink = _CommittedLaunch
     _source =
       _ReplaySource.committed(
         this,
-        net.TCPConnectAuth(env.root),
-        config.service,
+        net.TCPConnectAuth(_env.root),
+        _config.service,
         path,
         spec,
         lineage,
@@ -391,6 +432,7 @@ actor _Run is net.TCPListenerActor
           _report(err)
         else
           if _life.drained() then
+            _stop_status()
             _env.out.print("records " + _records.string())
           else
             _retire()

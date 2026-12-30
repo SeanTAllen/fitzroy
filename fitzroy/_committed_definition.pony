@@ -1,5 +1,6 @@
 interface val _CommittedDefinition
   fun source(): String
+  fun partitions(): _Partitions
   fun val routes(codecs: _Registrations): (_CommittedRoutes | String)
   fun val before(cut: _Cut, slots: Array[_StateSlot], epoch: U64): _Head ?
 
@@ -50,6 +51,7 @@ class val _CommittedTerminal[A: Any val] is
     _id = receiver_id
 
   fun source(): String => _name
+  fun partitions(): _Partitions => _Partitions.local(_input)
 
   fun endpoints(receiver_port: U16): (_Endpoints | String) =>
     match _endpoint_error(receiver_port)

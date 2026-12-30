@@ -186,8 +186,8 @@ actor _ReplaySource is
 
   be entity_count_query(client: _StatusClient) =>
     match _route
-    | (let local: (_ReplaySession | _ConnectorSession), _, _) =>
-      client.entities(local.key_counts())
+    | (let s: (_ReplaySession | _ConnectorSession | _CommittedReplay), _, _) =>
+      client.entities(s.key_counts())
     else client.dispose()
     end
 

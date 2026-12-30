@@ -59,6 +59,11 @@ class \nodoc\ iso _TestCommittedSettlement is pt.UnitTest
     x.until_stage(stage)?
     let s = x.owner
     let t = x.target
+    if stage == "connecting" then
+      h.assert_true(s.key_counts() is _CountsUnavailable)
+    else
+      h.assert_array_eq[USize]([], s.key_counts() as Array[USize] val)
+    end
     let count = t.commands.size()
     let stale = _TestReplayTarget
     h.assert_true(s.output(stale, x.turn) is None)
@@ -68,6 +73,7 @@ class \nodoc\ iso _TestCommittedSettlement is pt.UnitTest
       if exit == "stop" then _ReplayOps.fail(x.ctx, "first")
       else _ReplayOps.dispose(x.ctx)
       end
+      h.assert_true(s.key_counts() is _CountsUnavailable)
       h.assert_true(s.stop("again") is None)
       h.assert_true(s.output(t, x.turn) is None)
       h.assert_true(s.settled(stale, "stale") is None)
@@ -82,6 +88,7 @@ class \nodoc\ iso _TestCommittedSettlement is pt.UnitTest
       else _OutputFinished
       end
     let report = s.settled(t, outcome) as _ReplayResult
+    h.assert_true(s.key_counts() is _CountsUnavailable)
     if (stage == "drain") and (exit == "finished") then
       h.assert_true(report.failure is None)
     else
@@ -136,7 +143,9 @@ class \nodoc\ iso _TestCommittedSettlement is pt.UnitTest
     let job = _WorkerFrames.job()?
     _CommittedStorage.init(dir, job, f.gen()) as _Bytes
     let owner = _CommittedReplay(1, _CommittedStorage.open(dir, job, f.id()))
+    h.assert_true(owner.key_counts() is _CountsUnavailable)
     owner.step_open() as _WorkerDecision
+    h.assert_true(owner.key_counts() is _CountsUnavailable)
     _WorkerLocks(h, dir, false, true)?
     let report = owner.stop("setup failed") as _ReplayResult
     h.assert_eq[String]("setup failed", report.failure as String)
@@ -164,6 +173,7 @@ class \nodoc\ iso _TestCommittedSettlement is pt.UnitTest
     let probe = _TestRecoveryProbe(h, dir, "recover-close")
     let s = _CommittedReplay(1, image.open(dir, probe))
     h.assert_true(s.step_open() is _StepProgress)
+    h.assert_true(s.key_counts() is _CountsUnavailable)
     _WorkerLocks(h, dir, false, true)?
     let start = s.stop("stop") as _ReplayResult
     h.assert_eq[String](
@@ -212,6 +222,7 @@ class \nodoc\ iso _TestCommittedSettlement is pt.UnitTest
     let rival = _CommittedReplay(1, opening)
     let locked = rival.step_open() as String
     h.assert_eq[String]("checkpoint / storage / store locked", locked)
+    h.assert_true(rival.key_counts() is _CountsUnavailable)
     let rejected = rival.stop(locked) as _ReplayResult
     h.assert_eq[String](locked, rejected.failure as String)
     h.assert_true(rival.stop(locked) is None)

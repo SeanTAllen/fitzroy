@@ -23,6 +23,7 @@ class _ReservedWorker
   // view can include a receipt from the current session.
   fun decision(): _WorkerDecision => _confirmed
   fun completed(): U64 => _driver.completed()
+  fun key_counts(): Array[USize] val => _driver.key_counts()
   fun pending(): Bool => _driver.pending()
   fun idle(): Bool => _driver.idle()
   fun paused(): Bool => _driver.paused()

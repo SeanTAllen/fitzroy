@@ -78,13 +78,21 @@ printf 'a b\n!\n' >>counts/input || exit 1
 build/release/receiver serve counts/output "$id" --port 0 --quota 4096
 ```
 
-In terminal two, use the new receiver announcement and change the interval to one frame.
+In terminal two, use the new receiver announcement and change the interval to one frame. Add `status 0` to open a status listener on an available port. You can omit these two arguments to skip the query.
 
 ```sh
-build/release/committed_word_count run counts/worker "$id" "$lineage" RECEIVER_PORT 1
+build/release/committed_word_count run counts/worker "$id" "$lineage" RECEIVER_PORT 1 status 0
 ```
 
-In terminal three, use the new worker announcement.
+Wait for the worker to print `listening`. In terminal three, use the port from the earlier `status` line for `STATUS_PORT`. Run the query and start the sender within 30 seconds.
+
+```sh
+build/release/external_sender --json --external 127.0.0.1:STATUS_PORT --type state-entity-count-query
+```
+
+Expect `{"2":1}`. Stage 2 restored one key, `a`. During processing the count includes changes since the last commit. Use the ledger to check which results the receiver committed.
+
+Use the port from the new `listening` line for `INPUT_PORT`.
 
 ```sh
 build/release/replay_sender 127.0.0.1 INPUT_PORT counts/input lines
@@ -182,6 +190,6 @@ Check stderr and the exit status of each process. For a pair, follow the restart
 
 For a single worker, use the following procedure. If the worker fails before it connects, stop the unused receiver and wait for it to exit. If initialization fails, you can repeat it with the same arguments before any launch attempt. A retry returns the same published lineage. After any launch attempt, use `run` with the saved lineage. Even a failed worker launch can reserve an epoch or leave temporary files. Extra launches can change the epoch numbers in the snapshots.
 
-For a process crash, stop any remaining processes. Restart the receiver, worker and sender with the same directories, IDs and input. The worker resolves outstanding output before it listens. The sender resumes from the worker's saved position. A failed run can have committed results. Read the [receiver snapshot](../receiver/#interpret-a-snapshot) through its final `end` line and check the exit status. A later snapshot repeats earlier results.
+For a process crash, stop any remaining processes. Restart the receiver, worker and sender with the same directories, IDs and input. The worker resolves outstanding output before it listens for replay input. The sender resumes from the worker's saved position. A failed run can have committed results. Read the [receiver snapshot](../receiver/#interpret-a-snapshot) through its final `end` line and check the exit status. A later snapshot repeats earlier results.
 
 The 4096-byte quota covers these short intervals. Longer input can require a larger [receiver quota](../receiver/#serve-one-connection). This example assumes trusted processes and intact local files. The guarantee covers committed records in the ledger. It does not cover host failure, storage loss or external effects of computations.

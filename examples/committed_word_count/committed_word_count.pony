@@ -12,7 +12,7 @@ actor Main
       env.err.print(
         "usage: committed_word_count init DIR RECEIVER_ID\n" +
           "       committed_word_count run DIR RECEIVER_ID LINEAGE " +
-          "RECEIVER_PORT EVERY_FRAMES\n" +
+          "RECEIVER_PORT EVERY_FRAMES [status PORT]\n" +
           "       committed_word_count init-connector DIR RECEIVER_ID\n" +
           "       committed_word_count init-listener DIR RECEIVER_ID " +
           "CLUSTER\n" +
@@ -25,7 +25,7 @@ actor Main
     let args = env.args
     let verb = args(1)?
     match (verb, args.size())
-    | ("init", 4) | ("run", 7) | ("init-connector", 4)
+    | ("init", 4) | ("run", 7) | ("run", 9) | ("init-connector", 4)
     | ("init-listener", 5) | ("listen", 8) | ("connect", 8) => None
     else error
     end
@@ -58,7 +58,13 @@ actor Main
         | let config: f.CheckpointConfig => config
         | let _: f.CheckpointConfigError => error
         end
-      if verb == "run" then
+      if (verb == "run") and (args.size() == 9) then
+        if args(7)? != "status" then error end
+        let status = args(8)?.u16(10)?
+        if status.string() != args(8)? then error end
+        f.Fitzroy.build_committed_application_with_status(
+          env, name, app, checkpoint, args(4)?, port, status)
+      elseif verb == "run" then
         f.Fitzroy.build_committed_application(
           env, name, app, checkpoint, args(4)?, port)
       else

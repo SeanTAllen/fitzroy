@@ -71,6 +71,17 @@ class _CommittedReplay
     else 0
     end
 
+  fun key_counts(): (Array[USize] val | _CountsUnavailable) =>
+    match \exhaustive\ _state
+    | let a: _ActiveOutput box =>
+      match \exhaustive\ a.phase
+      | _Running | _Draining => a.worker.key_counts()
+      | _Connecting | let _: String => _CountsUnavailable
+      end
+    | let _: (_OpeningWorker box | _ReservedWorker box | String)
+    | _LedgerClosed => _CountsUnavailable
+    end
+
   fun driver_pending(): Bool =>
     match _state
     | let a: _ActiveOutput box => a.worker.pending()
