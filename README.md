@@ -660,17 +660,20 @@ make test config=debug
 
 `make test` includes `make typecheck`. `make typecheck` compiles a valid application and checks the expected compiler errors from [invalid calls](tests/negative/negative.pony).
 
-The longer topology tests and three checkpoint failure tests use seed 42 by default. Set `FITZROY_TEST_SEED` to a decimal U64 without leading zeros to vary the pipelines, checkpoint interval and words after the first two frames.
+The longer topology tests, three checkpoint failure tests and the committed pair restart test use seed 42 by default. Set `FITZROY_TEST_SEED` to a decimal U64 without leading zeros to vary the pipelines, checkpoint interval and input words.
 
 The topology tests check every combination of one to three stages from seven operations. In one fixed pipeline, each of the first three stages emits two values per input. Each of the next five emits one. They also use the seed to generate 32 pipelines with four to eight stages. The tests compare the final output with an independent model for direct execution and every possible split. They also check the number of transfers at each split.
 
-Daily and manual CI runs repeat the longer pipelines and the three checkpoint failures with the GitHub run ID as the seed. Copy the seed from the job log to repeat the run locally.
+The seeded committed pair test checks every record in the receiver snapshot. Both frames in the first interval produce multiple records. The record number continues across frames in an interval. The output number starts at one in each frame. The test also checks an empty interval and repeated words. Only the second frame produces output in the last interval of the first run. It checks the snapshot again after adding two frames on restart and after a restart with no new input.
+
+Daily and manual CI runs repeat these seeded tests with the GitHub run ID as the seed. Copy the seed from the job log to repeat the run locally.
 
 ```sh
 make config=debug build
 export FITZROY_TEST_SEED=42
 build/debug/tests --ponymaxthreads=2 --sequential --only=topology/seeded
 build/debug/tests --ponymaxthreads=2 --sequential --only=integration/coord/seeded
+build/debug/tests --ponymaxthreads=2 --sequential --only=integration/committed-launch/seeded
 ```
 
 The two-worker replay load test checks every output and checkpoint acknowledgment. It restarts the workers to check the saved counts and starts them again with no new input. Each full interval has 128 frames. The first run ends with three more frames to force a partial checkpoint.

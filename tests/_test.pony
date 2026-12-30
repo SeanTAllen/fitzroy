@@ -60,6 +60,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestPairLaunch)
     test(_TestCommittedLoadRows)
     test(_TestCommittedLoad)
+    test(_TestSeededCommittedLoad)
+    test(_TestSeededLoadRows)
     test(_TestCommittedCrash(false))
     test(_TestCommittedCrash(true))
     test(_TestWindowPublication(false))
