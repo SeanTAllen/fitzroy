@@ -83,8 +83,8 @@ primitive Fitzroy
     Start a replayable TCP pipeline with this input. Fitzroy records name in
     diagnostics and in the saved checkpoint description. Changing name
     invalidates existing checkpoints. Launch the completed application with
-    build_recoverable_application, build_committed_application or
-    build_committed_pair.
+    build_recoverable_application, build_recoverable_application_with_status,
+    build_committed_application or build_committed_pair.
     """
     Pipeline[A, Replayable]._create_replay(name, config)
 
@@ -189,6 +189,26 @@ primitive Fitzroy
     | let config: PeerConfig =>
       _CoordinatedLaunch(env, name, app, checkpoint, config)
     end
+
+  fun build_recoverable_application_with_status(
+    env: Env,
+    name: String,
+    app: Application[Replayable],
+    checkpoint: CheckpointConfig,
+    status_port: U16)
+  =>
+    """
+    Run one recoverable worker with a loopback status listener. The worker
+    binds the listener after restore and before it connects to the sink.
+    It prints the status address before the source address. Use zero for
+    an available port or choose a port distinct from the source and sink
+    ports. A conflict stops startup.
+
+    Use the same queries as for build_application_with_status. You can
+    count restored keys before a sender connects. During processing the
+    count includes changes since the last checkpoint.
+    """
+    app._launch_recoverable(env, name, checkpoint, status_port)
 
   fun verify_checkpoint(
     env: Env,

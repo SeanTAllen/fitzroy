@@ -10,6 +10,7 @@ type _StatusPhase is (_Uninitialized | _Running | _Draining | _Finished)
 primitive _ClusterQuery
 primitive _SourceIdsQuery
 primitive _EntityCountQuery
+primitive _CountsUnavailable
 primitive _AllQuery
 primitive _AllCountQuery
 primitive _StatelessQuery
@@ -79,18 +80,25 @@ primitive _StatusWire
 
   fun entities(
     positions: Array[USize] val,
-    counts: (Array[USize] val | None))
+    counts: (Array[USize] val | None | _CountsUnavailable))
     : Array[ByteSeq] val ?
   =>
-    match counts
-    | let live: Array[USize] val if live.size() != positions.size() => error
-    end
+    // A queued query can reach a replay session after it releases the store.
+    // None means a plain worker still has no keys.
+    let available =
+      match \exhaustive\ counts
+      | _CountsUnavailable => error
+      | let live: Array[USize] val =>
+        if live.size() != positions.size() then error end
+        live
+      | None => None
+      end
     let out = recover iso String end
     out.push('{')
     for (i, position) in positions.pairs() do
       if i > 0 then out.push(',') end
       let count: USize =
-        match \exhaustive\ counts
+        match \exhaustive\ available
         | let values: Array[USize] val => values(i)?
         | None => 0
         end
@@ -292,7 +300,7 @@ actor _StatusClient is
     else _socket.hard_close()
     end
 
-  be entities(counts: (Array[USize] val | None)) =>
+  be entities(counts: (Array[USize] val | None | _CountsUnavailable)) =>
     try _send(_StatusWire.entities(_parts.state, counts)?)
     else _socket.hard_close()
     end

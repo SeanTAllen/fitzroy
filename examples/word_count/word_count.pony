@@ -23,18 +23,18 @@ class val _RecoverableMode
   let port: U16
   let checkpoint: f.CheckpointConfig
   let stream_id: String
-  let peer: (f.PeerConfig | None)
+  let option: (f.PeerConfig | U16 | None)
 
   new val create(
     port': U16,
     checkpoint': f.CheckpointConfig,
     stream_id': String,
-    peer': (f.PeerConfig | None))
+    option': (f.PeerConfig | U16 | None))
   =>
     port = port'
     checkpoint = checkpoint'
     stream_id = stream_id'
-    peer = peer'
+    option = option'
 
 class val _VerifyMode
   let checkpoint: f.CheckpointConfig
@@ -75,12 +75,15 @@ actor Main
       else f.Fitzroy.build_application(env, "Word Count", app, mode.worker)
       end
     | let mode: _RecoverableMode =>
-      f.Fitzroy.build_recoverable_application(
-        env,
-        "Word Count",
-        _replay(mode.stream_id, mode.port),
-        mode.checkpoint,
-        mode.peer)
+      let app = _replay(mode.stream_id, mode.port)
+      match \exhaustive\ mode.option
+      | let port: U16 =>
+        f.Fitzroy.build_recoverable_application_with_status(
+          env, "Word Count", app, mode.checkpoint, port)
+      | let peer: (f.PeerConfig | None) =>
+        f.Fitzroy.build_recoverable_application(
+          env, "Word Count", app, mode.checkpoint, peer)
+      end
     | let mode: _ArchiveMode =>
       f.Fitzroy.archive_checkpoint(
         env,
@@ -97,7 +100,7 @@ actor Main
       env.err.print(
         "usage: word_count SINK_PORT " +
           "[[listen|connect PORT] [status PORT] | checkpoint DIR " +
-          "EVERY_FRAMES STREAM_ID [listen|connect PORT]]\n" +
+          "EVERY_FRAMES STREAM_ID [listen|connect|status PORT]]\n" +
           "       word_count verify DIR STREAM_ID\n" +
           "       word_count archive ARCHIVE LEAF STREAM_ID")
       env.exitcode(1)
@@ -145,25 +148,20 @@ actor Main
         if stream.size() == 0 then error end
         return _VerifyMode(_checkpoint(env, env.args(2)?, 1)?, stream)
       end
-      let port = arg.u16()?
-      if (port == 0) or (port.string() != arg) then error end
+      let port = _port(arg)?
+      if port == 0 then error end
       var argc = env.args.size()
       let status =
         if ((argc == 4) or (argc == 6)) and
           (env.args(2)? != "checkpoint") and (env.args(argc - 2)? == "status")
         then
           argc = argc - 2
-          let text = env.args(argc + 1)?
-          let value = text.u16()?
-          if text != value.string() then error end
-          value
+          _port(env.args(argc + 1)?)?
         end
       match argc
       | 2 => _PlainMode(port, None, status)
       | 4 =>
-        let peer = env.args(3)?
-        let number = peer.u16()?
-        if number.string() != peer then error end
+        let number = _port(env.args(3)?)?
         let worker =
           match env.args(2)?
           | "listen" => f.WorkerConfig.listen(_revision(), number)
@@ -181,19 +179,23 @@ actor Main
         let stream_id = env.args(5)?
         if stream_id.size() == 0 then error end
         let checkpoint = _checkpoint(env, dir_arg, every)?
-        let peer = if env.args.size() == 8 then _peer(env.args)? end
-        _RecoverableMode(port, checkpoint, stream_id, peer)
+        let option = if argc == 8 then _option(env.args)? end
+        _RecoverableMode(port, checkpoint, stream_id, option)
       else error
       end
     else
       None
     end
 
-  fun _peer(args: Array[String] val): f.PeerConfig ? =>
-    let text = args(7)?
+  fun _port(text: String): U16 ? =>
     let port = text.u16()?
     if port.string() != text then error end
+    port
+
+  fun _option(args: Array[String] val): (f.PeerConfig | U16) ? =>
+    let port = _port(args(7)?)?
     match args(6)?
+    | "status" => port
     | "listen" => f.MakePeerConfig.listen(port)
     | "connect" =>
       match \exhaustive\ f.MakePeerConfig.connect(port)

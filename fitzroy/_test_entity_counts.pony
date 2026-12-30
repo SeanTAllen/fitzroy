@@ -15,6 +15,12 @@ class \nodoc\ iso _TestEntityCounts is pt.UnitTest
         h.fail("accepted mismatched counts")
       end
     end
+    for stages in [as Array[USize] val: []; [1]].values() do
+      try
+        _StatusWire.entities(stages, _CountsUnavailable)?
+        h.fail("reported counts for an unavailable session")
+      end
+    end
     let positions = recover trn Array[USize] end
     var i: USize = 1
     while i <= 40 do

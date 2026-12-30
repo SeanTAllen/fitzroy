@@ -501,9 +501,13 @@ class \nodoc\ iso _TestLifecycle is pt.UnitTest
     h.assert_true(recoverable.drain())
     h.assert_false(recoverable.released())
     h.assert_true(recoverable.releasing())
+    h.assert_true(recoverable.source_bound())
+    h.assert_true(recoverable.status() is _Draining)
     h.assert_false(recoverable.releasing())
     h.assert_false(recoverable.fail())
     h.assert_true(recoverable.released())
+    h.assert_false(recoverable.source_bound())
+    h.assert_true(recoverable.status() is _Finished)
     h.assert_false(recoverable.released())
     h.assert_false(recoverable.fail())
 

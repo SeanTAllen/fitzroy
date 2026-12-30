@@ -48,9 +48,12 @@ actor _Run is net.TCPListenerActor
     _input = consume input
     _life = _Lifecycle(_Connecting)
     _sink = None
+    _start_local(status)
+
+  fun ref _start_local(status: ((U16, _Partitions) | None)) =>
     match status
     | (let port: U16, let parts: _Partitions) =>
-      _status = _StatusListener(env.root, this, port, parts)
+      _status = _StatusListener(_env.root, this, port, parts)
     else _open_local()
     end
 
@@ -116,10 +119,19 @@ actor _Run is net.TCPListenerActor
       client.dispose()
       return
     end
-    match _source
+    match \exhaustive\ _source
     | let worker: _Source => worker.entity_count_query(client)
-    | None => client.entities(None)
-    else client.dispose()
+    | let replay: _ReplaySource => replay.entity_count_query(client)
+    | None =>
+      match \exhaustive\ _session = None
+      | let local: _ReplaySession iso =>
+        client.entities(local.key_counts())
+        _session = consume local
+      | let peer: _ConnectorSession iso =>
+        _session = consume peer
+        client.dispose()
+      | None => client.entities(None)
+      end
     end
 
   be source_ids_query(client: _StatusClient) =>
@@ -170,23 +182,18 @@ actor _Run is net.TCPListenerActor
     env: Env,
     label: String,
     config: _Endpoints,
-    session: _ReplaySession iso)
+    session: _ReplaySession iso,
+    status: ((U16, _Partitions) | None) = None)
   =>
     _env = env
     _label = label
     _config = config
     _input = None
-    if session.needs_restore() then
-      _life = _Lifecycle(_Restoring)
-      _sink = None
-      _session = consume session
-      _step_restore()
-    else
-      _life = _Lifecycle(_Connecting)
-      _session = consume session
-      _sink = _Sink(this, net.TCPConnectAuth(env.root), config)
-      _startup.start()
-    end
+    let restoring = session.needs_restore()
+    _life = _Lifecycle(if restoring then _Restoring else _Connecting end)
+    _sink = None
+    _session = consume session
+    if restoring then _step_restore(status) else _start_local(status) end
 
   new committed(
     env: Env,
@@ -215,20 +222,17 @@ actor _Run is net.TCPListenerActor
         every,
         consume ops)
 
-  be _step_restore() =>
+  be _step_restore(status: ((U16, _Partitions) | None)) =>
     if not _life.restoring() then return end
     match _session = None
     | let s: _ReplaySession iso =>
       match \exhaustive\ s.step_restore()
       | _StepProgress =>
         _session = consume s
-        _step_restore()
+        _step_restore(status)
       | let _: U64 =>
         _session = consume s
-        if _life.restored() then
-          _sink = _Sink(this, net.TCPConnectAuth(_env.root), _config)
-          _startup.start()
-        end
+        if _life.restored() then _start_local(status) end
       | let err: String =>
         _fail(err)
       end
@@ -387,6 +391,7 @@ actor _Run is net.TCPListenerActor
 
   be store_released() =>
     if not _life.released() then return end
+    _stop_status()
     _env.out.print("records " + _records.string())
 
   be suspend_startup() =>

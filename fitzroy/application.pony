@@ -26,9 +26,10 @@ class val Application[R: SourceMode = Plain]
   fun _launch_recoverable(
     env: Env,
     name: String,
-    checkpoint: CheckpointConfig)
+    checkpoint: CheckpointConfig,
+    status: (U16 | None) = None)
   =>
-    _ReplayLaunch.start(env, name, _start, checkpoint)
+    _ReplayLaunch.start(env, name, _start, checkpoint, status)
 
   fun _prepare_recoverable(
     name: String,

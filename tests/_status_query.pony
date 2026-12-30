@@ -11,7 +11,7 @@ primitive \nodoc\ _StatusAddress
 
 actor \nodoc\ _StatusQuery is
   (net.TCPConnectionActor & net.ClientLifecycleEventReceiver)
-  let _probe: _Probe
+  let _probe: _StatusProbe
   let _expected: String
   let _root: AmbientAuth
   let _port: String
@@ -21,7 +21,7 @@ actor \nodoc\ _StatusQuery is
   embed _response: _Transcript = _Transcript(256)
 
   new create(
-    probe: _Probe,
+    probe: _StatusProbe,
     root: AmbientAuth,
     port: String,
     expected: String,
@@ -125,6 +125,15 @@ class \nodoc\ _StatusChecks
     _cases.push((port, 14, _StatusExpected.sources(paired, false), 0))
     _entities(port, words and (not paired), 0)
 
+  new replay(port: String, count: USize) =>
+    _cases.push((port, 9, "\x00\x00\x00\x02\x00\x0b", 0))
+    _cases.push((port, 14, _StatusExpected.sources(false, false), 0))
+    _partitions(port, true, true, count)
+
+  new live(port: String, count: USize) =>
+    _cases.push((port, 9, _StatusExpected.running(false), 0))
+    _entities(port, true, count)
+
   new updated(source: String, listener: String, paired: Bool) =>
     _entities(source, not paired, 2)
     if paired then _entities(listener, true, 2) end
@@ -135,7 +144,12 @@ class \nodoc\ _StatusChecks
     _cases.push((port, 14, _StatusExpected.sources(paired, listener), 0))
     _partitions(port, listener or (not paired), words)
 
-  fun ref _partitions(port: String, owns_stage: Bool, words: Bool) =>
+  fun ref _partitions(
+    port: String,
+    owns_stage: Bool,
+    words: Bool,
+    count: USize = 0)
+  =>
     let ids =
       if owns_stage then "{\"1\":{\"initializer\":[\"1\"]}}" else "{}" end
     let counts = if owns_stage then "{\"1\":{\"initializer\":1}}" else "{}" end
@@ -148,7 +162,7 @@ class \nodoc\ _StatusChecks
       if owns_state then "{\"2\":{\"initializer\":1}}" else "{}" end
     _cases.push((port, 7, _frame(8, _both(keyed_ids, ids)), 0))
     _cases.push((port, 12, _frame(13, _both(keyed_counts, counts)), 0))
-    _entities(port, owns_state, 0)
+    _entities(port, owns_state, count)
 
   fun _both(keyed: String, plain: String): String =>
     "{\"state_partitions\":" + keyed + ",\"stateless_partitions\":" +
@@ -162,7 +176,7 @@ class \nodoc\ _StatusChecks
   fun _frame(id: U8, body: String): String =>
     String.from_array([0; 0; 0; body.size().u8() + 2; 0; id]) + body
 
-  fun ref start_next(probe: _Probe, root: AmbientAuth): Bool =>
+  fun ref start_next(probe: _StatusProbe, root: AmbientAuth): Bool =>
     if _index >= _cases.size() then return false end
     try
       (let port, let id, let expected, let retries) = _cases(_index)?
