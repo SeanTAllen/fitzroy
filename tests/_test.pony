@@ -60,6 +60,8 @@ actor \nodoc\ Main is pt.TestList
     test(_TestCommittedLoad)
     test(_TestCommittedCrash(false))
     test(_TestCommittedCrash(true))
+    test(_TestWindowPublication(false))
+    test(_TestWindowPublication(true))
     test(_TestPublicationLedger)
     for cut in [as USize: 0; 1; 2; 3; 4; 5].values() do
       test(_TestPairedCrash(cut))

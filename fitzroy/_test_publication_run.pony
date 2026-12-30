@@ -41,8 +41,12 @@ primitive \nodoc\ _TestPublicationRun
           app._prepare("Job", "1", lineage, port)
             as (_CommittedSpec, _Endpoints, _Bytes)
         let observer: _LedgerOps iso =
-          if replies then recover iso _KillLedger(root, "worker-confirmed") end
-          else recover iso _PublicationCrash(root, round == 1) end
+          if replies then
+            recover iso _KillLedger(root, "worker-confirmed") end
+          elseif round == 1 then
+            recover iso _PublicationCrash(root, "publish-close", 2) end
+          else
+            recover iso _KillLedger(root, "publish-confirm") end
           end
         _Run.committed(
           env, app._label("Job"), config, worker, job, id, 2, consume observer)
@@ -73,19 +77,21 @@ primitive \nodoc\ _TestPublicationRun
       counts, _TestOutputText, _TestDeclaration.id())
 
 class \nodoc\ _PublicationCrash is _LedgerOps
-  let _kill: _KillLedger
-  let _before: Bool
-  var _synced: USize = 0
+  embed _kill: _KillLedger
+  let _count: String
+  var _remaining: USize
 
-  new create(root: files.FilePath, before: Bool) =>
-    _before = before
-    let target = if before then "publish-close" else "publish-confirm" end
-    _kill = _KillLedger(root, target)
+  new create(root: files.FilePath, point: String, occurrence: USize) =>
+    _kill = _KillLedger(root, point)
+    // An aborted publication can also close a file.
+    _count = if point == "publish-close" then "publish-sync" else point end
+    _remaining = occurrence
 
   fun ref fail_unlock(): Bool => false
   fun ref fail(point: String): Bool => false
 
   fun ref after(point: String) =>
-    // Abort can close an incomplete file. Only count successful syncs.
-    if point == "publish-sync" then _synced = _synced + 1 end
-    if (not _before) or (_synced == 2) then _kill.after(point) end
+    if (point == _count) and (_remaining > 0) then
+      _remaining = _remaining - 1
+    end
+    if _remaining == 0 then _kill.after(point) end

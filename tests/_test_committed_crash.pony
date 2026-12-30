@@ -18,6 +18,22 @@ class \nodoc\ iso _TestCommittedCrash is pt.UnitTest
     h.long_test(time.Nanos.from_seconds(60))
     h.dispose_when_done(_PublicationRun(h, root, _SinglePublication(_replies)))
 
+class \nodoc\ iso _TestWindowPublication is pt.UnitTest
+  let _crash: Bool
+
+  new iso create(crash: Bool) => _crash = crash
+
+  fun name(): String =>
+    if _crash then "integration/committed-crash/window-recovery"
+    else "integration/committed-crash/window-live"
+    end
+
+  fun apply(h: pt.TestHelper) ? =>
+    let root = _RecDir.make(files.FileAuth(h.env.root), "fitz-window-")?
+    h.long_test(time.Nanos.from_seconds(60))
+    h.dispose_when_done(
+      _PublicationRun(h, root, _SinglePublication.windows(_crash)))
+
 primitive \nodoc\ _PublicationTrace
   fun sender(replies: Bool): Array[String] val =>
     let start = "resume 0 s1\nsubmit 1\nsubmit 2\n"
@@ -47,6 +63,8 @@ primitive \nodoc\ _PublicationTrace
 
 class \nodoc\ _SinglePublication
   let _replies: Bool
+  let _action: String
+  let _kills: USize
   let _senders: Array[String] val
   let _snapshots: Array[String] val
   var _server: String = ""
@@ -54,16 +72,49 @@ class \nodoc\ _SinglePublication
 
   new iso create(replies: Bool) =>
     _replies = replies
+    _action = if replies then "committed-replies:" else "committed-crash:" end
+    _kills = 2
     _senders = _PublicationTrace.sender(replies)
     _snapshots = _PublicationTrace.snapshots(replies)
 
+  new iso windows(crash: Bool) =>
+    _replies = false
+    _action =
+      if crash then "committed-window-crash:" else "committed-window-live:" end
+    _kills = if crash then 3 else 1 end
+    let start =
+      "resume 0 s1\nsubmit 1\nsubmit 2\nack 2\nsubmit 3\nsubmit 4\nclosed\n"
+    let tail =
+      "resume 4 s1\nsubmit 5\nsubmit 6\nack 6\nsubmit 7\nend 7\nack 7\nclosed\n"
+    let repeat_end = "resume 7 s1\nend 7\nclosed\n"
+    _senders =
+      if crash then [start; tail; repeat_end; repeat_end; repeat_end]
+      else [start; tail; repeat_end]
+      end
+    // The first window totals 7 bytes. END closes the 3-byte partial window.
+    let first: String =
+      "interval 1 1 2 0\ninterval 1 2 4 1\n" +
+        "record 1 4 1=group/1/7\n"
+    let prefix: String = "head 4\n" + first + "end\n"
+    let data: String =
+      "head 7\n" + first +
+        "interval 2 3 6 0\ninterval 2 4 7 0\n"
+    let waiting: String = data + "end\n"
+    let epoch = if crash then "3" else "2" end
+    let final: String =
+      data + "interval " + epoch + " 5 7 1\n" +
+        "record 1 0 1=group/1/3\nend\n"
+    _snapshots =
+      if crash then [prefix; waiting; waiting; final; final]
+      else [prefix; final; final]
+      end
+
   fun sender(): USize => 2
-  fun rounds(): USize => 4
+  fun rounds(): USize => _senders.size()
 
   fun read(round: USize): String => "read:" + round.string()
 
-  fun action(): String =>
-    if _replies then "committed-replies:" else "committed-crash:" end
+  fun action(): String => _action
 
   fun ref reset() =>
     _server = ""
@@ -109,7 +160,7 @@ class \nodoc\ _SinglePublication
         return
       end
     end
-    let crash = round <= 2
+    let crash = round <= _kills
     if (role == 1) and crash then
       if ((status as proc.Signaled).signal() != 9) or (_worker == "") or
         (err != "")
